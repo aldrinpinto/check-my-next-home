@@ -900,12 +900,13 @@ export function checkGolden(processed) {
  * and a real client is opened as before.
  *
  * @param {import("./progress.mjs").ProgressLogger | null} [progress]
- * @param {{ restart?: boolean, client?: any, diskGate?: { stagedBytes?: number | null, freeBytes?: number | null } | null }} [options]
+ * @param {{ restart?: boolean, client?: any, diskGate?: { stagedBytes?: number | null, freeBytes?: number | null } | null, backup?: { enabled?: boolean, dir?: string, spawn?: any } | null }} [options]
  *   BUG-412: diskGate pins the gate's measurements in tests (freeBytes/stagedBytes); production passes none.
+ *   Step 6: backup passes through to the resume handle; the main run enables it, tests pass a fake spawn or nothing.
  */
 export async function beginFiling(
   progress = null,
-  { restart = false, client: injectedClient = null, diskGate = null } = {},
+  { restart = false, client: injectedClient = null, diskGate = null, backup = null } = {},
 ) {
   // The client is injectable so the resume tests can file
   // against a fake database; production passes none and a
@@ -920,6 +921,7 @@ export async function beginFiling(
     progress,
     restart,
     diskGate,
+    backup,
   });
   const pending = [];
   let pendingBytes = 0;
@@ -1149,7 +1151,7 @@ async function main() {
   if (!verifyOnly) {
     if (!process.env.DATABASE_URL)
       throw new Error("DATABASE_URL is not set — filing requires a database");
-    filer = await beginFiling(progress, { restart });
+    filer = await beginFiling(progress, { restart, backup: { enabled: true } });
   }
 
   let processed;

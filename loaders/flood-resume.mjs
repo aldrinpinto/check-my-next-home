@@ -76,6 +76,7 @@ import {
   clearStagingBatched,
   stagingHasOtherLayers,
 } from "./disk-gate.mjs";
+import { BACKUP_DIR_DEFAULT, spawnBackupCopy } from "./flood-backup.mjs";
 
 export const FLOOD_RESUME_CHECKPOINT_TABLE = "flood_loader_checkpoint";
 export const FLOOD_RESUME_WINDOW_METRES = GOLDEN_WINDOW_MILES * 1609.344;
@@ -312,7 +313,12 @@ export async function stagedGoldenRows(
  * what the failure line's resume note reports).
  *
  * @param {any} client
- * @param {{ loader: string, layerType: string, stageTable: string, liveTable?: string | null, progress?: import("./progress.mjs").ProgressLogger | null, restart?: boolean, diskGate?: { stagedBytes?: number | null, freeBytes?: number | null } | null }} [options]
+ * @param {{ loader: string, layerType: string, stageTable: string, liveTable?: string | null, progress?: import("./progress.mjs").ProgressLogger | null, restart?: boolean, diskGate?: { stagedBytes?: number | null, freeBytes?: number | null } | null, backup?: { enabled?: boolean, dir?: string, spawn?: ((args: { table: string, dir: string }) => { spawned: boolean, pid?: number, reason?: string }) | null } | null }} [options]
+ *   Step 6 (3 Dec 2026): backup kicks off the compressed copy of
+ *   the live table after a successful swap, in the background.
+ *   Opt-in — the loader's main run passes backup.enabled; tests
+ *   pass a fake spawn or nothing (disabled by default, so a
+ *   filing test never spawns a real backup runner).
  */
 export function createFloodResume(
   client,
@@ -324,6 +330,7 @@ export function createFloodResume(
     progress = null,
     restart = false,
     diskGate = null,
+    backup = null,
   } = {},
 ) {
   let seqNext = 0;
@@ -332,6 +339,19 @@ export function createFloodResume(
   // the staged-golden rebuild is capped at it, so rows
   // flushed past the checkpoint are never returned twice.
   let resumedFiledCount = null;
+  // Step 6: the post-swap backup copy. Fire-and-forget — the
+  // spawn never throws and the copy never blocks the run; a
+  // spawn failure is logged by spawnBackupCopy and the run is
+  // unaffected. No-op unless the loader opted in AND the live
+  // table is one of the two flood tables on the new disk.
+  const spawnBackup = () =>
+    spawnBackupCopy({
+      table: liveTable,
+      dir: backup?.dir ?? BACKUP_DIR_DEFAULT,
+      progress,
+      spawnFn: backup?.spawn ?? null,
+      enabled: backup?.enabled ?? false,
+    });
   return {
     get loader() {
       return loader;
@@ -515,22 +535,28 @@ export function createFloodResume(
               String(error?.message ?? error ?? "").split(/\r?\n/)[0],
           );
         }
-        return;
+      } else {
+        try {
+          await client.query("BEGIN");
+          await client.query(`TRUNCATE ${stageTable}`);
+          await clearCheckpoint(client, loader);
+          await client.query("COMMIT");
+          lastCheckpoint = null;
+          progress?.stage("staging cleared · checkpoint removed");
+        } catch (error) {
+          await client.query("ROLLBACK").catch(() => {});
+          progress?.stage(
+            "staging cleanup failed — left for the next run to discard · " +
+              String(error?.message ?? error ?? "").split(/\r?\n/)[0],
+          );
+        }
       }
-      try {
-        await client.query("BEGIN");
-        await client.query(`TRUNCATE ${stageTable}`);
-        await clearCheckpoint(client, loader);
-        await client.query("COMMIT");
-        lastCheckpoint = null;
-        progress?.stage("staging cleared · checkpoint removed");
-      } catch (error) {
-        await client.query("ROLLBACK").catch(() => {});
-        progress?.stage(
-          "staging cleanup failed — left for the next run to discard · " +
-            String(error?.message ?? error ?? "").split(/\r?\n/)[0],
-        );
-      }
+      // Step 6: the swap committed, so the live table is new —
+      // kick off its compressed backup copy in the background.
+      // Runs even when the staging cleanup above failed (the
+      // swap already committed; leftovers are the next run's
+      // problem, the backup is this table's). Fire-and-forget.
+      spawnBackup();
     },
   };
 }

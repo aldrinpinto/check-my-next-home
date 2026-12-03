@@ -1515,3 +1515,40 @@ describe("BUG-391 — file the rest, name the emptied shapes loudly", () => {
     await expect(filer.finishFiling(3)).rejects.toThrow(/does not match/);
   });
 });
+
+// Step 6 backup copy (3 Dec 2026): after a successful swap the
+// loader kicks off a compressed backup copy of the live table in
+// the background. The hook lives in the resume handle's clear(),
+// so a filing that completes must call the injected spawner once
+// with the live table. The default is disabled (no backup option
+// passed), so the existing filing tests never spawn a runner.
+describe("Step 6 — the post-swap backup copy hook", () => {
+  it("kicks off the backup copy after a successful swap", { timeout: 30_000 }, async () => {
+    const db = createFakeDb();
+    const { progress } = collect();
+    const calls: { table: string; dir: string }[] = [];
+    const filer = await beginFiling(progress, {
+      client: db as never,
+      backup: {
+        enabled: true,
+        dir: "/home/ubuntu/cmnh-backups",
+        spawn: (args: { table: string; dir: string }) => {
+          calls.push(args);
+          return { spawned: true, pid: 7 };
+        },
+      },
+    });
+    const result = await readFixture(FIXTURE_DIR, {
+      onItems: (items, edition) => filer.stageItems(items, edition),
+      progress,
+      resume: filer,
+    });
+    expect(result.read).toBe(EXPECTED);
+    expect(await filer.finishFiling(EXPECTED)).toEqual({
+      invalidCount: 65,
+      emptiedSeqs: [],
+    });
+    expect(db.layers).toHaveLength(EXPECTED);
+    expect(calls).toEqual([{ table: "flood_layers", dir: "/home/ubuntu/cmnh-backups" }]);
+  });
+});
