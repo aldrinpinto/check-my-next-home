@@ -284,6 +284,9 @@ describe("Pollution Inventory filing — the transaction", () => {
       calls,
       async query(text: string, params?: unknown[]) {
         calls.push({ text, params });
+        // BUG-413: prepare() checks the staging table exists
+        // (to_regclass) before touching it — answer present.
+        if (text === "SELECT to_regclass($1) AS oid") return { rows: [{ oid: 12345 }] };
         if (text.includes("FROM industrial_site_releases") && text.includes("count(*)"))
           return { rows: [{ n: filedReleases }] };
         if (text.includes("FROM industrial_sites") && text.includes("count(*)"))
@@ -441,6 +444,9 @@ describe("progress logging (BUG-265)", () => {
       calls,
       async query(text: string, params?: unknown[]) {
         calls.push({ text, params });
+        // BUG-413: prepare() checks the staging table exists
+        // (to_regclass) before touching it — answer present.
+        if (text === "SELECT to_regclass($1) AS oid") return { rows: [{ oid: 12345 }] };
         if (failOn && text.includes(failOn)) throw new Error(`forced failure: ${failOn}`);
         if (text.includes("FROM industrial_site_releases") && text.includes("count(*)"))
           return { rows: [{ n: filedReleases }] };
@@ -528,6 +534,12 @@ describe("resume (BUG-368)", () => {
       calls: [] as { text: string; params?: unknown[] }[],
       async query(text: string, params: unknown[] = []) {
         const head = text.trim().replace(/\s+/g, " ");
+        // BUG-413: prepare() checks the staging table exists
+        // (to_regclass) before touching it. The table is there
+        // — the loader's own CREATE ran first — so the check
+        // answers "present".
+        if (head === "SELECT to_regclass($1) AS oid")
+          return { rows: [{ oid: 12345 }], rowCount: 1 };
         this.calls.push({ text: head, params: [...params] });
         if (head === "BEGIN") {
           snapshot = { sites: structuredClone(liveSites), releases: structuredClone(liveReleases) };

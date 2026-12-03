@@ -77,6 +77,7 @@ import {
   stagingHasOtherLayers,
 } from "./disk-gate.mjs";
 import { BACKUP_DIR_DEFAULT, spawnBackupCopy } from "./flood-backup.mjs";
+import { ensureStageTable } from "./stage-tables.mjs";
 
 export const FLOOD_RESUME_CHECKPOINT_TABLE = "flood_loader_checkpoint";
 export const FLOOD_RESUME_WINDOW_METRES = GOLDEN_WINDOW_MILES * 1609.344;
@@ -376,6 +377,17 @@ export function createFloodResume(
     // sit under its seqs and pass the swap's staged-count check
     // for data this run never read.
     async prepare({ edition, expected }) {
+      // BUG-413: a launch must never die on a missing staging
+      // table. The Step-1 disk prep dropped all eight stage
+      // tables, and layer 4 failed at filed 0 on the missing
+      // flood_climate_stage — no loader created its own. Recreate
+      // the table from the migration DDL (in staging_space)
+      // when it is gone; a no-op when it is there, so an
+      // existing table and its rows are never touched. This
+      // runs before anything else here — the restart branch's
+      // clearStaging and the checkpoint read both query the
+      // stage table, so they would die on a missing one.
+      await ensureStageTable(client, stageTable, progress);
       // --restart: the operator's explicit fresh start — discard
       // whatever a previous run left, checkpoint or not, and say so.
       if (restart) {

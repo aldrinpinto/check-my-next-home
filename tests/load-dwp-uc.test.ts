@@ -371,6 +371,12 @@ describe("filing — statement order and the schema contract", () => {
     const client = {
       async query(sql: string, params: unknown[] = []) {
         const head = sql.trim().replace(/\s+/g, " ");
+        // BUG-413: prepare() checks the staging table exists
+        // (to_regclass) before touching it. The table is there
+        // — the loader's own CREATE ran first — so the check
+        // answers "present".
+        if (head === "SELECT to_regclass($1) AS oid")
+          return { rows: [{ oid: 12345 }], rowCount: 1 };
         statements.push(head);
         calls.push({ sql: head, params: [...params] });
         if (/INSERT INTO uc_stage/.test(sql)) {
@@ -580,6 +586,12 @@ describe("resume (BUG-368)", () => {
     const client = {
       async query(sql: string, params: unknown[] = []) {
         const head = sql.trim().replace(/\s+/g, " ");
+        // BUG-413: prepare() checks the staging table exists
+        // (to_regclass) before touching it. The table is there
+        // — the loader's own CREATE ran first — so the check
+        // answers "present".
+        if (head === "SELECT to_regclass($1) AS oid")
+          return { rows: [{ oid: 12345 }], rowCount: 1 };
         if (head === "BEGIN") {
           snapshot = structuredClone(live);
           return { rows: [] };

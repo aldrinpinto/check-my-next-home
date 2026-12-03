@@ -175,6 +175,12 @@ describe("filing — statement order and the schema contract", () => {
     const client = {
       async query(sql: string, params: unknown[] = []) {
         const head = sql.trim().replace(/\s+/g, " ");
+        // BUG-413: prepare() checks the staging table exists
+        // (to_regclass) before touching it. The table is there
+        // — the loader's own CREATE ran first — so the check
+        // answers "present".
+        if (head === "SELECT to_regclass($1) AS oid")
+          return { rows: [{ oid: 12345 }], rowCount: 1 };
         statements.push(head);
         calls.push({ sql: head, params: [...params] });
         if (failOn && head.startsWith(failOn)) throw new Error(`forced failure: ${failOn}`);
@@ -360,6 +366,12 @@ describe("BUG-265 progress logging", () => {
     const client = {
       async query(sql: string) {
         const head = sql.trim().replace(/\s+/g, " ");
+        // BUG-413: prepare() checks the staging table exists
+        // (to_regclass) before touching it. The table is there
+        // — the loader's own CREATE ran first — so the check
+        // answers "present".
+        if (head === "SELECT to_regclass($1) AS oid")
+          return { rows: [{ oid: 12345 }], rowCount: 1 };
         statements.push(head);
         if (head.startsWith("INSERT INTO benefits_stage"))
           throw new Error("forced failure: INSERT INTO benefits_stage");
@@ -406,6 +418,12 @@ describe("resume (BUG-368)", () => {
     const client = {
       async query(sql: string, params: unknown[] = []) {
         const head = sql.trim().replace(/\s+/g, " ");
+        // BUG-413: prepare() checks the staging table exists
+        // (to_regclass) before touching it. The table is there
+        // — the loader's own CREATE ran first — so the check
+        // answers "present".
+        if (head === "SELECT to_regclass($1) AS oid")
+          return { rows: [{ oid: 12345 }], rowCount: 1 };
         if (head === "BEGIN") {
           snapshot = structuredClone(live);
           return { rows: [] };

@@ -214,6 +214,11 @@ describe("resume (BUG-368)", () => {
     } | null = null;
     const query = async (sql: string, params: unknown[] = []) => {
       const text = sql.replace(/\s+/g, " ");
+      // BUG-413: prepare() checks the staging table exists
+      // (to_regclass) before touching it. The table is there
+      // in these tests — the loader's own CREATE ran first —
+      // so the check answers "present".
+      if (text === "SELECT to_regclass($1) AS oid") return { rows: [{ oid: 12345 }] };
       if (text === "BEGIN") {
         snapshot = {
           stagedSchools: [...stagedSchools],

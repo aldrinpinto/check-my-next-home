@@ -73,6 +73,7 @@ import {
   clearStagingBatched,
   stagingHasOtherLayers,
 } from "./disk-gate.mjs";
+import { ensureStageTable } from "./stage-tables.mjs";
 
 export const LOADER_RESUME_CHECKPOINT_TABLE = "loader_checkpoint";
 
@@ -314,6 +315,21 @@ export function createLoaderResume(
      * @returns {Promise<{ resumed: boolean, reason?: string, checkpoint?: any, prefix?: boolean }>}
      */
     async prepare({ edition, expected = null, stagedCheck = null }) {
+      // BUG-413: a launch must never die on a missing staging
+      // table. The Step-1 disk prep dropped all eight stage
+      // tables, and layer 4 failed at filed 0 on the missing
+      // flood_climate_stage. Recreate the table from the
+      // migration DDL (in staging_space) when it is gone; a
+      // no-op when it is there, so an existing table and its
+      // rows are never touched. This runs before anything
+      // else here — the restart branch's clearStaging and
+      // the checkpoint read both query the stage table, so
+      // they would die on a missing one. (Most generic
+      // loaders also CREATE their own stage table in the
+      // filer, before the handle; this is the backstop for
+      // any path that does not, and the only creation the
+      // flood loaders have.)
+      await ensureStageTable(client, stageTable, progress);
       // --restart: the operator's explicit fresh start — discard
       // whatever a previous run left, checkpoint or not, and say so.
       if (restart) {

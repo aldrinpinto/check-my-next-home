@@ -106,6 +106,12 @@ class FakeClient {
       this.#snapshot = null;
       return { rows: [] };
     }
+    // BUG-413: prepare() checks the staging table exists
+    // (to_regclass) before touching it. The fake models the
+    // table's existence with this.stage (null = absent).
+    if (sql === "SELECT to_regclass($1) AS oid") {
+      return { rows: [{ oid: this.stage === null ? null : 12345 }] };
+    }
     if (sql.startsWith("CREATE TABLE IF NOT EXISTS sold_prices_legacy_stage")) {
       if (this.stage === null) this.stage = [];
       return { rows: [] };

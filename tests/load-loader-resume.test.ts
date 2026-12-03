@@ -69,6 +69,17 @@ function createFakeClient() {
       statements.push(sql);
       if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK")
         return { rows: [], rowCount: 0 };
+      // BUG-413: the prepare() self-repair — the stage table
+      // exists in this fake, so the existence check answers
+      // "present" and no CREATE is ever issued. A CREATE that
+      // did arrive is accepted (recorded in statements like
+      // every other query) and changes nothing.
+      if (sql.includes("to_regclass")) return { rows: [{ oid: 12345 }], rowCount: 1 };
+      if (
+        sql.startsWith("CREATE TABLE IF NOT EXISTS ") ||
+        sql.startsWith("CREATE INDEX IF NOT EXISTS ")
+      )
+        return { rows: [], rowCount: 0 };
       // BUG-412: the clear TRUNCATE — the whole stage table goes.
       if (sql.startsWith("TRUNCATE ")) {
         stage = [];

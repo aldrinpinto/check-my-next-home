@@ -202,6 +202,17 @@ function createFakeDb() {
       statements.push(sql);
       calls.push({ sql, params });
       if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+      // BUG-413: the prepare() self-repair — the stage tables
+      // exist in this fake, so the existence check answers
+      // "present" and no CREATE is ever issued. A CREATE that
+      // did arrive is accepted (recorded in statements/calls
+      // like every other query) and changes nothing.
+      if (sql.includes("to_regclass")) return { rows: [{ oid: 12345 }] };
+      if (
+        sql.startsWith("CREATE TABLE IF NOT EXISTS ") ||
+        sql.startsWith("CREATE INDEX IF NOT EXISTS ")
+      )
+        return { rows: [] };
       // BUG-412: the clear TRUNCATE — the whole stage table
       // goes, every layer in it.
       if (sql === "TRUNCATE flood_stage" || sql === "TRUNCATE flood_climate_stage") {

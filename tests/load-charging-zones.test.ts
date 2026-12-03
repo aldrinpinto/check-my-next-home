@@ -299,6 +299,11 @@ function recordingClient(
     async query(sql: string) {
       const head = sql.trim().replace(/\s+/g, " ");
       statements.push(head);
+      // BUG-413: prepare() checks the staging table exists
+      // (to_regclass) before touching it. The table is there
+      // — the loader's own CREATE ran first — so the check
+      // answers "present".
+      if (head === "SELECT to_regclass($1) AS oid") return { rows: [{ oid: 12345 }], rowCount: 1 };
       if (head.includes("ST_Area(ST_Transform")) {
         return {
           rows: SOURCED_SCHEMES.map((s) => ({
@@ -538,6 +543,11 @@ describe("resume (BUG-368)", () => {
     } | null = null;
     const query = async (sql: string, params: unknown[] = []) => {
       const text = sql.replace(/\s+/g, " ");
+      // BUG-413: prepare() checks the staging table exists
+      // (to_regclass) before touching it. The table is there
+      // in these tests — the loader's own CREATE ran first —
+      // so the check answers "present".
+      if (text === "SELECT to_regclass($1) AS oid") return { rows: [{ oid: 12345 }] };
       if (text === "BEGIN") {
         snapshot = {
           staged: new Map(staged),

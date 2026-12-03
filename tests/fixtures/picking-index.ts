@@ -294,6 +294,13 @@ export class FakePickingDb {
       this.epcStage = [];
       return { rows: [] };
     }
+    // BUG-413: prepare() checks the staging table exists
+    // (to_regclass) before touching it. The tables are there
+    // by then — beginPickingStaging creates them before the
+    // resume handle — so the check answers "present".
+    if (sql === "SELECT to_regclass($1) AS oid") {
+      return { rows: [{ oid: 12345 }] };
+    }
 
     // BUG-368: the resume staging setup — the persistent
     // stage table (with its seq column) and the column

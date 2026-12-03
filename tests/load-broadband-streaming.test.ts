@@ -99,6 +99,12 @@ function createFakeClient() {
         }
         return { rows: [], rowCount: 0 };
       }
+      // BUG-413: prepare() checks the staging table exists
+      // (to_regclass) before touching it. The fake models the
+      // table's existence with stage (null = absent).
+      if (sql === "SELECT to_regclass($1) AS oid") {
+        return { rows: [{ oid: stage === null ? null : 12345 }], rowCount: 1 };
+      }
       if (/DROP TABLE IF EXISTS broadband_stage/.test(sql)) {
         stage = null;
         return { rows: [], rowCount: 0 };
