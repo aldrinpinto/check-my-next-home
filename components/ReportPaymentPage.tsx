@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { loadStripe, type Stripe } from "@stripe/stripe-js";
+import { loadStripe, type Stripe, type StripeError } from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 
 import { isEmailShape, normaliseEmail, type GiftGoneReason } from "../lib/gift";
@@ -165,6 +165,7 @@ function PaySection({
   consented,
   starting,
   onElementReady,
+  onElementLoadError,
   orderRef,
   preferredMethod,
   onPaid,
@@ -190,6 +191,11 @@ function PaySection({
   // starting state on it, and on nothing else, once
   // a payment has started.
   onElementReady: () => void;
+  // BUG-398 onLoadError wiring: fired by the element
+  // when it fails to load — the parent shows the
+  // failed UI and records the error, and the payment
+  // stands for the retry.
+  onElementLoadError: (event: { elementType: "payment"; error: StripeError }) => void;
   // BUG-367: the method the buyer tapped on the
   // method rows, or null where no row was tapped
   // (Pay itself carries no preference) — handed
@@ -312,6 +318,13 @@ function PaySection({
           // knows the fields are actually there.
           onElementReady();
         }}
+        // BUG-398 onLoadError wiring: the element
+        // itself failed to load — the parent shows
+        // the failed UI and records the error (see
+        // onElementLoadError, below), instead of
+        // leaving the page stuck on "Starting…" with
+        // no record of why.
+        onLoadError={onElementLoadError}
         onChange={(event) => {
           // BUG-341: the change event carries no error
           // — only empty, complete, collapsed and value
@@ -452,12 +465,13 @@ export default function ReportPaymentPage({
   // follow-up: it clears at the intent's settlement
   // ONLY where no payment was started — a payment
   // that stands keeps it until its element reports
-  // ready (onElementReady), its load fails (the
-  // watcher below), or the payment is retired before
-  // ready (the guard below). The one-payment-per-
-  // attempt rule is unchanged: the creatingFor guard
-  // stays first, and this state mirrors it, never
-  // replaces it.
+  // ready (onElementReady), its load fails — the
+  // script watcher below, or the element's own load
+  // error (onElementLoadError) — or the payment is
+  // retired before ready (the guard below). The
+  // one-payment-per-attempt rule is unchanged: the
+  // creatingFor guard stays first, and this state
+  // mirrors it, never replaces it.
   const [starting, setStarting] = useState(false);
   // BUG-325: the visit's gift, lost at intent time —
   // the server answered a payment for a gift visit, so
@@ -640,6 +654,39 @@ export default function ReportPaymentPage({
   // it once a payment has started.
   function onElementReady() {
     setStarting(false);
+  }
+
+  // BUG-398 onLoadError wiring: the element itself
+  // failed to load — the provider's own load error,
+  // not a script failure. The panel says so
+  // (stripeFailed renders the existing failed UI
+  // with its retry) and the starting state leaves,
+  // so the page never sticks on "Starting…". The
+  // failure is recorded as a page_error — error name
+  // and message only, the route's accepted shape (a
+  // client details object is not stored by
+  // app/api/events/route.ts) — named as an element
+  // load error, so the next collapse is
+  // distinguishable from the /search/home "Script
+  // error." records (BUG-416): the name is a
+  // spaceless class (the server stores nothing with
+  // whitespace as a name) and the route is /report,
+  // which the server files under step "report". The
+  // standing payment is left alone — the retry
+  // re-mounts a fresh element against it.
+  function onElementLoadError(event: { elementType: "payment"; error: StripeError }) {
+    const error = event.error;
+    const message =
+      error?.message ??
+      (error?.code
+        ? `Payment Element load failed (${error.code})`
+        : "Payment Element failed to load");
+    setStripeFailed(true);
+    setStarting(false);
+    fireJourneyEvent("page_error", {
+      error_name: "PaymentElementLoadError",
+      error_message: message,
+    });
   }
 
   // BUG-335: the paid flow starts ONLY here, on the
@@ -1187,6 +1234,7 @@ export default function ReportPaymentPage({
                         consented={consentAt !== null}
                         starting={starting}
                         onElementReady={onElementReady}
+                        onElementLoadError={onElementLoadError}
                         orderRef={activeIntent.intentId || null}
                         preferredMethod={preferredMethod}
                         onPaid={() => {

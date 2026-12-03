@@ -56,8 +56,16 @@ import { loadStripe } from "@stripe/stripe-js";
 // the value the mocked useStripe returns. Both
 // default to null — the existing tests' world,
 // where the provider never resolves.
+//
+// BUG-398 onLoadError wiring (4 Dec 2026): the
+// mocked element also captures its onLoadError, so
+// the tests can fire a load failure the way the
+// provider would.
 const stripeTestState = vi.hoisted(() => ({
   onReady: null as (() => void) | null,
+  onLoadError: null as
+    | ((event: { elementType: "payment"; error: { message?: string; code?: string } }) => void)
+    | null,
   stripe: null as unknown,
 }));
 
@@ -72,8 +80,15 @@ vi.mock("@stripe/stripe-js", () => ({
 }));
 vi.mock("@stripe/react-stripe-js", () => ({
   Elements: (props: { children?: ReactNode }) => props.children ?? null,
-  PaymentElement: (props: { onReady?: () => void }) => {
+  PaymentElement: (props: {
+    onReady?: () => void;
+    onLoadError?: (event: {
+      elementType: "payment";
+      error: { message?: string; code?: string };
+    }) => void;
+  }) => {
     stripeTestState.onReady = props.onReady ?? null;
+    stripeTestState.onLoadError = props.onLoadError ?? null;
     return null;
   },
   useStripe: () => stripeTestState.stripe,
@@ -120,6 +135,7 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
     });
     container.remove();
     stripeTestState.onReady = null;
+    stripeTestState.onLoadError = null;
     stripeTestState.stripe = null;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -283,6 +299,7 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
   describe("element-ready follow-up — starting lives until the element is ready", () => {
     beforeEach(() => {
       stripeTestState.onReady = null;
+      stripeTestState.onLoadError = null;
       stripeTestState.stripe = null;
     });
 
@@ -454,6 +471,122 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
       expect(pay.textContent).toContain("Pay £4.99");
       expect(pay.disabled).toBe(false);
       expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
+    });
+
+    describe("element load-error wiring — the next collapse names itself", () => {
+      // BUG-398 (4 Dec 2026): the panel can drop
+      // back to the rows with no error shown — the
+      // founder's video — and no channel could name
+      // the cause: Sentry is not wired, and the
+      // PaymentElement's onLoadError was not wired
+      // either (the open gap from 28 Nov). This wires
+      // the reporting, so the next collapse records
+      // its own error instead of failing silently.
+      // It does NOT explain or fix that collapse —
+      // its cause is still unknown.
+
+      function pageErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return fetchMock.mock.calls
+          .filter(([url]) => url === "/api/events")
+          .map(([, init]) => {
+            const body = (init as { body?: unknown } | undefined)?.body;
+            return JSON.parse(String(body ?? "{}")) as Record<string, unknown>;
+          })
+          .filter((body) => body.event === "page_error");
+      }
+
+      function tryAgainButton(): HTMLButtonElement {
+        const retry = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
+          button.textContent?.includes("Try again"),
+        );
+        if (!retry) throw new Error("expected the Try again button");
+        return retry;
+      }
+
+      it("an element load error renders the failed UI, clears Starting…, and records a page_error naming the element", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk("pk_test_element_load_fails");
+        await act(async () => {});
+        // The element is mounted and its load-error
+        // handler is wired — the wiring itself is the
+        // first assert: on unfixed code the mock never
+        // captures it.
+        expect(stripeTestState.onLoadError).not.toBeNull();
+        expect(payButton().textContent).toContain(PAYMENT_STARTING_LINE);
+        // The element fails to load: the provider's
+        // own load error, not a script failure.
+        act(() => {
+          stripeTestState.onLoadError?.({
+            elementType: "payment",
+            error: { message: "Failed to load the Payment Element", code: "load_error" },
+          });
+        });
+        expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
+        expect(container.textContent).toContain(PAYMENT_CARD_LOAD_FAILED_LINE);
+        const retry = tryAgainButton();
+        expect(retry.disabled).toBe(false);
+        // The panel stands on the failed UI, not back
+        // on the rows — the payment stands, and the
+        // retry is against it.
+        expect(methodRows()).toHaveLength(0);
+        expect(intentCalls()).toHaveLength(1);
+        // And the failure is recorded, named as an
+        // element load error — distinguishable from
+        // the /search/home "Script error." records
+        // (BUG-416): a spaceless class (the server
+        // stores nothing with whitespace as a name),
+        // on the /report route.
+        const beacons = pageErrorBeacons();
+        expect(beacons).toHaveLength(1);
+        expect(beacons[0]?.error_name).toBe("PaymentElementLoadError");
+        expect(beacons[0]?.error_message).toContain("Failed to load the Payment Element");
+      });
+
+      it("Try again after a load error stands starting again until onReady, against the same payment", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk("pk_test_element_load_retry");
+        await act(async () => {});
+        expect(stripeTestState.onLoadError).not.toBeNull();
+        act(() => {
+          stripeTestState.onLoadError?.({
+            elementType: "payment",
+            error: { message: "Failed to load the Payment Element", code: "load_error" },
+          });
+        });
+        expect(container.textContent).toContain(PAYMENT_CARD_LOAD_FAILED_LINE);
+        act(() => {
+          tryAgainButton().click();
+        });
+        await act(async () => {});
+        // The retry stands starting again until the
+        // fresh element reports ready — and no second
+        // intent was created: the retry re-mounts
+        // against the same payment.
+        expect(intentCalls()).toHaveLength(1);
+        const pay = payButton();
+        expect(pay.textContent).toContain(PAYMENT_STARTING_LINE);
+        expect(pay.disabled).toBe(true);
+        act(() => {
+          stripeTestState.onReady?.();
+        });
+        expect(pay.textContent).toContain("Pay £4.99");
+        expect(pay.disabled).toBe(false);
+        expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
+      });
     });
   });
 });
