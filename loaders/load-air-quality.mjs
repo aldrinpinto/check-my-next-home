@@ -57,6 +57,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import proj4 from "proj4";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import {
   createBatchWatch,
@@ -350,6 +351,11 @@ export async function fileAirGrid(client, rows, { progress = null, restart = fal
     }
     stageTally?.finish(chunks);
   } catch (err) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(err)) throw err;
     // BUG-368: the staging is durable per chunk — no
     // transaction to roll back, and the staged rows +
     // checkpoint STAY for the next run to resume from.
@@ -366,6 +372,12 @@ export async function fileAirGrid(client, rows, { progress = null, restart = fal
     const stagedRes = await client.query("SELECT count(*)::int AS n FROM air_stage");
     if (stagedRes.rows[0].n !== expected)
       throw new Error("the staged square count does not match — rolling back");
+    // BUG-412: the pre-filing disk gate — measure what
+    // this filing will cost against the disk before the
+    // swap starts. A refusal throws DiskGateRefusal and
+    // leaves staging + checkpoint standing; nothing live
+    // is touched.
+    await resume.checkDiskGate();
     await client.query("BEGIN");
     try {
       await client.query(`DELETE FROM air_grid WHERE year = $1`, [rows[0].year]);
@@ -512,6 +524,14 @@ async function run() {
 const invokedAsScript = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (invokedAsScript) {
   run().catch((err) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(err)) {
+      console.error(`load-air-quality disk gate refused: ${err.message}`);
+      process.exit(DISK_GATE_REFUSAL_EXIT_CODE);
+    }
     console.error(`load-air-quality FAILED: ${err.message}`);
     process.exit(1);
   });

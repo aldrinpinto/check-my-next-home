@@ -42,6 +42,7 @@
 // below; createLoaderResume for the two passes' resume
 // staging, BUG-368.)
 import { createLoaderResume } from "./loader-resume.mjs";
+import { checkDiskGate, isDiskGateRefusal } from "./disk-gate.mjs";
 import { formatCount } from "./progress.mjs";
 
 // The home key's own normalisation, mirrored from
@@ -604,6 +605,18 @@ export async function fileStagedExtract(client, { source, edition, progress = nu
       previousHomes: current?.homes ?? null,
     };
   }
+  // BUG-412: the pre-filing disk gate — measure what
+  // this filing will cost against the disk before the
+  // swap starts. A refusal throws DiskGateRefusal and
+  // leaves staging + checkpoint standing; nothing live
+  // is touched.
+  await checkDiskGate(client, {
+    stageTable: stageTableFor(source),
+    progress,
+    // The helper serves both index loaders: sales files
+    // through load-picking-index, epc through load-epc-index.
+    loaderName: source === "epc" ? "load-epc-index" : "load-picking-index",
+  });
   await client.query("BEGIN");
   try {
     await swapStagedExtract(client, source);
@@ -617,6 +630,14 @@ export async function fileStagedExtract(client, { source, edition, progress = nu
     await client.query("COMMIT");
     return { filed: true, counts, previousHomes: current?.homes ?? null };
   } catch (error) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(error)) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
     // BUG-248: the swap is atomic — on a rollback nothing
     // is filed, and the filed edition keeps serving.
     progress?.failed({

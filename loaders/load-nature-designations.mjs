@@ -106,6 +106,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import { createGoldenSift } from "./flood-stream.mjs";
 import {
@@ -1449,6 +1450,20 @@ export async function beginFiling(
         // filing previously printed one line and then went
         // silent while the single INSERT...SELECT ran.
         progress?.stage(`filing · staged count verified · ${formatCount(expectedCount)} layers`);
+        // BUG-412: the pre-filing disk gate — measure what
+        // this filing will cost against the disk before the
+        // swap starts. A refusal throws DiskGateRefusal and
+        // leaves staging + checkpoint standing; nothing live
+        // is touched.
+        // One stage table, one transaction — the
+        // per-layer handles would each measure only
+        // their layer's share, so the gate measures
+        // the whole table directly.
+        await checkDiskGate(client, {
+          stageTable: "nature_stage",
+          progress,
+          loaderName: "load-nature-designations",
+        });
         await client.query("BEGIN");
         try {
           await client.query(
@@ -1857,6 +1872,15 @@ async function main() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(error)) {
+      console.error(`load-nature-designations disk gate refused: ${error.message}`);
+      process.exitCode = DISK_GATE_REFUSAL_EXIT_CODE;
+      return;
+    }
     console.error(
       `load-nature-designations FAILED: ${error.message}${error.cause ? ` (${error.cause.message ?? error.cause})` : ""}`,
     );

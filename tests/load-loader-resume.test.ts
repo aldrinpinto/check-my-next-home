@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createProgressLogger } from "../loaders/progress.mjs";
 import { createLoaderResume, validateCheckpoint } from "../loaders/loader-resume.mjs";
+import {
+  DISK_GATE_SAFETY_MARGIN_BYTES,
+  DiskGateRefusal,
+  evaluateDiskGate,
+} from "../loaders/disk-gate.mjs";
 
 // Resume support for the non-flood loaders (BUG-368), tested
 // against a stateful in-memory stand-in for Postgres — the
@@ -24,10 +29,36 @@ function createFakeClient() {
   let stage: number[] = [];
   const checkpoints = new Map<string, CheckpointRow>();
   const statements: string[] = [];
+  // BUG-412: the staged bytes the gate's
+  // pg_total_relation_size query answers with. Null means
+  // "derive it": 1 KB per staged row. Tests pin it with
+  // setRelationBytes to drive the gate's pass/refuse cases.
+  let relationBytes: number | null = null;
+  // BUG-412 follow-up: the live table's tablespace, as the
+  // gate's pg_tablespace_location query answers it. The
+  // fake's live tables sit in pg_default (location null)
+  // unless a test moves one with setLiveTablespace.
+  let liveTablespace: { tablespace: string; location: string | null } = {
+    tablespace: "pg_default",
+    location: null,
+  };
+  // BUG-412: the rows another layer holds in the stage table,
+  // as the clear guard counts them. Tests pin it with
+  // setOtherLayerRows to drive the batched-DELETE fallback.
+  let otherLayerRows = 0;
   return {
     statements,
     stageRows: () => [...stage],
     checkpoint: (loader: string) => checkpoints.get(loader),
+    setRelationBytes(value: number) {
+      relationBytes = value;
+    },
+    setLiveTablespace(tablespace: string, location: string | null) {
+      liveTablespace = { tablespace, location };
+    },
+    setOtherLayerRows(value: number) {
+      otherLayerRows = value;
+    },
     seedStage(seqs: number[]) {
       stage = [...seqs];
     },
@@ -38,6 +69,40 @@ function createFakeClient() {
       statements.push(sql);
       if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK")
         return { rows: [], rowCount: 0 };
+      // BUG-412: the clear TRUNCATE — the whole stage table goes.
+      if (sql.startsWith("TRUNCATE ")) {
+        stage = [];
+        return { rows: [], rowCount: 0 };
+      }
+      // BUG-412: the gate's staged-bytes measurement.
+      if (sql.includes("pg_total_relation_size")) {
+        return { rows: [{ bytes: relationBytes ?? stage.length * 1024 }] };
+      }
+      // BUG-412 follow-up: the gate's tablespace lookup for
+      // the live table.
+      if (sql.includes("pg_tablespace_location")) {
+        return {
+          rows: [{ tablespace: liveTablespace.tablespace, location: liveTablespace.location }],
+        };
+      }
+      // BUG-412: the clear guard — rows for another layer.
+      if (sql.includes("<> $1")) {
+        return { rows: [{ n: otherLayerRows }], rowCount: 1 };
+      }
+      // BUG-412: the gate's total staged-row count.
+      if (/^SELECT count\(\*\)::int AS n FROM \w+$/.test(sql.trim())) {
+        return { rows: [{ n: stage.length }], rowCount: 1 };
+      }
+      // BUG-412: the batched-DELETE fallback — at most LIMIT
+      // rows go per statement, and the rowCount is what ends
+      // the loop. This must match before the generic DELETE
+      // below, which deletes the whole stage at once.
+      if (sql.includes("ctid IN (SELECT ctid FROM")) {
+        const limit = params[params.length - 1] as number;
+        const deleted = Math.min(limit, stage.length);
+        stage = stage.slice(deleted);
+        return { rows: [], rowCount: deleted };
+      }
       if (/FROM loader_checkpoint WHERE loader =/.test(sql) && sql.trim().startsWith("SELECT")) {
         const row = checkpoints.get(params[0] as string);
         return { rows: row ? [{ ...row }] : [], rowCount: row ? 1 : 0 };
@@ -362,5 +427,202 @@ describe("createLoaderResume (the per-run handle)", () => {
     });
     await resume.prepare({ edition: EDITION, expected: 2_000 });
     expect(resume.resumeNote()).toMatch(/^the swap — the staged read stands checkpointed/);
+  });
+});
+
+describe("BUG-412 — the pre-filing disk gate and the TRUNCATE clear (generic path)", () => {
+  const GB = 1024 ** 3;
+  // Same live scale as the flood test: the surface-water
+  // staging measured 3 Dec 2026, against today's 3.4 GB
+  // free on the play server's main disk.
+  const STAGED_BYTES = 20_651_991_040;
+  const DISK_FREE_TODAY = 3_400_000_000;
+
+  const collectProgress = () => {
+    const lines: string[] = [];
+    const progress = createProgressLogger({
+      name: "load-test",
+      log: (line: string) => lines.push(line),
+    });
+    return { lines, progress };
+  };
+
+  it("gate passes when headroom suffices, and logs the numbers", async () => {
+    const fake = createFakeClient();
+    const { lines, progress } = collectProgress();
+    fake.seedStage(Array.from({ length: 100 }, (_, i) => i));
+    fake.setRelationBytes(100 * 1024);
+    const resume = createLoaderResume(fake as never, {
+      loader: LOADER,
+      stageTable: "test_stage",
+      progress,
+    });
+    const verdict = await resume.checkDiskGate({ freeBytes: 100 * GB });
+    expect(verdict.ok).toBe(true);
+    expect(
+      lines.some((l) =>
+        /disk gate passed · staged 100\.0 KB \(100 rows\) · live \+100\.0 KB · WAL ~200\.0 KB · margin 5\.0 GB · needs 5\.0 GB · free 100\.0 GB/.test(
+          l,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("gate refuses a surface-water-scale filing on today's disk, staging untouched", async () => {
+    const fake = createFakeClient();
+    const { lines, progress } = collectProgress();
+    fake.seedStage(Array.from({ length: 10 }, (_, i) => i));
+    fake.setRelationBytes(STAGED_BYTES);
+    const resume = createLoaderResume(fake as never, {
+      loader: LOADER,
+      stageTable: "test_stage",
+      progress,
+    });
+    let caught: unknown;
+    try {
+      await resume.checkDiskGate({ freeBytes: DISK_FREE_TODAY });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(DiskGateRefusal);
+    expect((caught as DiskGateRefusal).code).toBe("DISK_GATE_REFUSED");
+    expect(
+      lines.some((l) =>
+        /disk gate refused · staged 19\.2 GB \(10 rows\) · live \+19\.2 GB · WAL ~38\.5 GB · margin 5\.0 GB · needs 62\.7 GB · free 3\.2 GB/.test(
+          l,
+        ),
+      ),
+    ).toBe(true);
+    // Distinct from a load failure: no "failed" line anywhere.
+    expect(lines.every((l) => !/fail/i.test(l))).toBe(true);
+    expect(fake.stageRows()).toHaveLength(10);
+  });
+
+  it("a refused gate leaves the checkpoint standing too", async () => {
+    const fake = createFakeClient();
+    fake.seedStage(Array.from({ length: 5 }, (_, i) => i));
+    fake.seedCheckpoint({
+      loader: LOADER,
+      edition: EDITION,
+      expected: 5,
+      next_start_index: 5,
+      read_count: 5,
+      filed_count: 5,
+      state: {},
+    });
+    fake.setRelationBytes(STAGED_BYTES);
+    const resume = createLoaderResume(fake as never, {
+      loader: LOADER,
+      stageTable: "test_stage",
+    });
+    await expect(resume.checkDiskGate({ freeBytes: DISK_FREE_TODAY })).rejects.toBeInstanceOf(
+      DiskGateRefusal,
+    );
+    expect(fake.stageRows()).toHaveLength(5);
+    expect(fake.checkpoint(LOADER)).toBeDefined();
+  });
+
+  it("margin boundary: free exactly the required amount passes, one byte less refuses", () => {
+    const stagedBytes = 1_000_000;
+    const required = stagedBytes + 2 * stagedBytes + DISK_GATE_SAFETY_MARGIN_BYTES;
+    expect(evaluateDiskGate({ stagedBytes, freeBytes: required }).ok).toBe(true);
+    expect(evaluateDiskGate({ stagedBytes, freeBytes: required - 1 }).ok).toBe(false);
+    expect(evaluateDiskGate({ stagedBytes, freeBytes: required - 1 }).shortfallBytes).toBe(1);
+  });
+
+  it("TRUNCATE issued when the guard passes, checkpoint deleted in the same transaction", async () => {
+    const fake = createFakeClient();
+    const { lines, progress } = collectProgress();
+    fake.seedStage(Array.from({ length: 250 }, (_, i) => i));
+    fake.seedCheckpoint({
+      loader: LOADER,
+      edition: EDITION,
+      expected: 250,
+      next_start_index: 250,
+      read_count: 250,
+      filed_count: 250,
+      state: {},
+    });
+    const resume = createLoaderResume(fake as never, {
+      loader: LOADER,
+      stageTable: "test_stage",
+      progress,
+    });
+    const before = fake.statements.length;
+    await resume.clear();
+    const after = fake.statements.slice(before);
+    expect(after).toContain("TRUNCATE test_stage");
+    expect(after.some((s) => s.startsWith("DELETE FROM test_stage"))).toBe(false);
+    expect(fake.stageRows()).toHaveLength(0);
+    expect(fake.checkpoint(LOADER)).toBeUndefined();
+    const order = [
+      "BEGIN",
+      "TRUNCATE test_stage",
+      "DELETE FROM loader_checkpoint WHERE loader = $1",
+      "COMMIT",
+    ].map((s) => after.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(lines.some((l) => /staging cleared · checkpoint removed$/.test(l))).toBe(true);
+  });
+
+  it("batched-DELETE fallback when another layer's rows share the stage table", async () => {
+    const fake = createFakeClient();
+    const { lines, progress } = collectProgress();
+    fake.seedStage(Array.from({ length: 10_005 }, (_, i) => i));
+    fake.setOtherLayerRows(2);
+    fake.seedCheckpoint({
+      loader: LOADER,
+      edition: EDITION,
+      expected: 10_005,
+      next_start_index: 10_005,
+      read_count: 10_005,
+      filed_count: 10_005,
+      state: {},
+    });
+    const resume = createLoaderResume(fake as never, {
+      loader: LOADER,
+      stageTable: "test_stage",
+      layerColumn: "kind",
+      layerValue: "a",
+      progress,
+    });
+    const before = fake.statements.length;
+    await resume.clear();
+    const after = fake.statements.slice(before);
+    expect(after).not.toContain("TRUNCATE test_stage");
+    const deletes = after.filter((s) => s.includes("ctid IN (SELECT ctid FROM test_stage"));
+    expect(deletes).toHaveLength(3);
+    expect(fake.stageRows()).toHaveLength(0);
+    expect(fake.checkpoint(LOADER)).toBeUndefined();
+    expect(
+      lines.some((l) => /staging cleared in batches · 10,005 rows · checkpoint removed/.test(l)),
+    ).toBe(true);
+  });
+
+  it("liveTable forwards to the gate: the tablespace disk is measured (BUG-412 follow-up)", async () => {
+    const fake = createFakeClient();
+    const { lines, progress } = collectProgress();
+    fake.seedStage(Array.from({ length: 10 }, (_, i) => i));
+    fake.setRelationBytes(STAGED_BYTES);
+    fake.setLiveTablespace("live_space", "/mnt/additional-disk/pg_live");
+    const resume = createLoaderResume(fake as never, {
+      loader: LOADER,
+      stageTable: "test_stage",
+      liveTable: "test_live",
+      progress,
+    });
+    const verdict = await resume.checkDiskGate({
+      liveFreeBytes: 99 * GB,
+      walFreeBytes: 99 * GB,
+      walDir: "/mnt/additional-disk/pg_wal",
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.dataDir).toBe("/mnt/additional-disk/pg_live");
+    expect(verdict.dataDirSource).toBe("tablespace live_space");
+    expect(fake.statements.some((s) => s.includes("pg_tablespace_location"))).toBe(true);
+    expect(lines.some((l) => /free live 99\.0 GB on \/mnt\/additional-disk\/pg_live/.test(l))).toBe(
+      true,
+    );
   });
 });

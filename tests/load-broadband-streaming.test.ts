@@ -220,6 +220,19 @@ function createFakeClient() {
         }
         return { rows: [], rowCount: n };
       }
+      // BUG-412: the disk gate measures the stage with
+      // pg_total_relation_size, and clearStaging TRUNCATEs the
+      // stage instead of DELETEing it - the fake must answer both.
+      if (/^TRUNCATE (\w+)$/.test(sql)) {
+        const table = sql.split(" ")[1];
+        if (table === "broadband_stage") stage?.clear();
+        return { rows: [] };
+      }
+      if (/pg_total_relation_size/.test(sql)) {
+        return { rows: [{ bytes: (stage?.size ?? 0) * 1024 }] };
+      }
+      if (/SELECT count\(\*\)::int AS n FROM broadband_stage/.test(sql))
+        return { rows: [{ n: stage?.size ?? 0 }], rowCount: 1 };
       throw new Error(`fake client: unhandled statement: ${sql.slice(0, 80)}`);
     },
   };
@@ -513,6 +526,8 @@ describe("the filer's failure semantics (BUG-191)", () => {
 
       // BUG-248: the merge reports itself before the error
       // propagates — one failure line, first error line only.
+      // BUG-412: the disk gate passes before the merge, so its
+      // pass line precedes the failure line.
       const lines: string[] = [];
       const progress = createProgressLogger({
         name: "load-broadband",
@@ -521,8 +536,9 @@ describe("the filer's failure semantics (BUG-191)", () => {
       await expect(fileBroadband(fake as never, rows as never, { progress })).rejects.toThrow(
         /simulated mid-merge failure/,
       );
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toMatch(
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toMatch(/disk gate passed · staged/);
+      expect(lines[1]).toMatch(
         /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d\.\d\d\dZ load-broadband failed · merge · filed 5,000 of 12,000 · simulated mid-merge failure · resume from re-run from scratch \(merge is idempotent, staged rows re-merge\)$/,
       );
       expect(lines.every((l) => !l.startsWith("load-"))).toBe(true);

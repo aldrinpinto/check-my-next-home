@@ -339,7 +339,7 @@ describe("charging zones filing — staged, validated, then swapped (BUG-368)", 
     expect(at("INSERT INTO charging_zones")).toBeGreaterThan(at("DELETE FROM charging_zones"));
     expect(rec.statements.at(-1)).toBe("COMMIT");
     expect(rec.statements).not.toContain("ROLLBACK");
-    expect(rec.statements.lastIndexOf("DELETE FROM cz_stage")).toBeGreaterThan(
+    expect(rec.statements.lastIndexOf("TRUNCATE cz_stage")).toBeGreaterThan(
       rec.statements.indexOf("COMMIT"),
     );
     expect(
@@ -480,9 +480,10 @@ describe("progress logging (BUG-265)", () => {
     expect(result).toEqual({ filedCount: 11, pendingCount: 1 });
     // BUG-368: the filing stage line is joined by one
     // checkpoint line per staged scheme (11), the ten
-    // BUG-390 filing sub-step lines, and the
+    // BUG-390 filing sub-step lines, the BUG-412 disk-gate
+    // line between the overlap check and the swap, and the
     // staging-cleared line after the swap.
-    expect(lines).toHaveLength(23);
+    expect(lines).toHaveLength(24);
     expect(lines[0]).toMatch(
       /progress · filing 11 schemes — validity, area and disjointness checks, then the swap$/,
     );
@@ -491,12 +492,13 @@ describe("progress logging (BUG-265)", () => {
         /checkpoint \d+\/11 schemes \(\d+%\) · staged \d+ · resume from \d+/.test(l),
       ),
     ).toHaveLength(11);
-    expect(lines.slice(12, 22)).toEqual([
+    expect(lines.slice(12, 23)).toEqual([
       expect.stringMatching(/filing · staged count verified · 11 schemes$/),
       expect.stringMatching(/filing · checking staged boundaries for validity and area$/),
       expect.stringMatching(/filing · validity and area checked · 11 schemes$/),
       expect.stringMatching(/filing · checking staged boundaries for overlaps$/),
       expect.stringMatching(/filing · no overlapping boundaries$/),
+      expect.stringMatching(/disk gate passed · staged/),
       expect.stringMatching(/filing · live rows deleted$/),
       expect.stringMatching(/filing · copying 11 schemes into charging_zones$/),
       expect.stringMatching(/filing · copy done · 11 schemes$/),
@@ -639,6 +641,17 @@ describe("resume (BUG-368)", () => {
       }
       if (/SELECT count\(\*\)::int AS n FROM charging_zones/.test(text))
         return { rows: [{ n: live.size }] };
+      // BUG-412: the disk gate measures the stage with
+      // pg_total_relation_size, and clearStaging TRUNCATEs the
+      // stage instead of DELETEing it - the fake must answer both.
+      if (/^TRUNCATE (\w+)$/.test(text)) {
+        const table = text.split(" ")[1];
+        if (table === "cz_stage") staged.clear();
+        return { rows: [] };
+      }
+      if (/pg_total_relation_size/.test(text)) {
+        return { rows: [{ bytes: staged.size * 1024 }] };
+      }
       throw new Error(`fake client: unhandled SQL: ${sql}`);
     };
     return {

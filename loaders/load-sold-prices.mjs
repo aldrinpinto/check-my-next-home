@@ -143,6 +143,7 @@ import {
   formatDuration,
 } from "./progress.mjs";
 import { createLoaderResume, writeCheckpoint } from "./loader-resume.mjs";
+import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import pg from "pg";
 
@@ -1214,6 +1215,16 @@ export async function runNational(
   // and the edition ride as parameters — the staging never
   // stored either (BUG-201).
   progress?.stage(`swap started — filing ${formatCount(total)} staged rows into the live register`);
+  // BUG-412: the pre-filing disk gate — measure what
+  // this filing will cost against the disk before the
+  // swap starts. A refusal throws DiskGateRefusal and
+  // leaves staging + checkpoint standing; nothing live
+  // is touched.
+  await checkDiskGate(client, {
+    stageTable: STAGE_TABLE,
+    progress,
+    loaderName: "load-sold-prices",
+  });
   try {
     await client.query("BEGIN");
     await client.query("TRUNCATE price_paid");
@@ -1813,6 +1824,16 @@ export async function runLegacy(
   // whole, proved by a read-back before commit. A failed load
   // files nothing and the previous data keeps serving.
   progress?.stage(`filing ${formatCount(targets.size)} postcode sets — swap and proof`);
+  // BUG-412: the pre-filing disk gate — measure what
+  // this filing will cost against the disk before the
+  // swap starts. A refusal throws DiskGateRefusal and
+  // leaves staging + checkpoint standing; nothing live
+  // is touched.
+  await checkDiskGate(client, {
+    stageTable: LEGACY_STAGE_TABLE,
+    progress,
+    loaderName: "load-sold-prices",
+  });
   try {
     await client.query("BEGIN");
     for (const [pc, rows] of stagedByPostcode) {
@@ -2372,6 +2393,15 @@ async function main() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(error)) {
+      console.error(`load-sold-prices disk gate refused: ${error.message}`);
+      process.exitCode = DISK_GATE_REFUSAL_EXIT_CODE;
+      return;
+    }
     console.error(`load-sold-prices FAILED: ${error.message}`);
     process.exitCode = 1;
   });

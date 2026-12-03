@@ -129,6 +129,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { createProgressLogger, formatCount } from "./progress.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 
@@ -1043,6 +1044,17 @@ export async function createUcFiler(pool, retrievedAt, { progress = null, restar
       // BUG-265: the swap is the last long step — a stage
       // marker naming the series-month pairs it swaps.
       progress?.stage(`swapping ${formatCount(pairs.length)} series-months into benefits_stats`);
+      // BUG-412: the pre-filing disk gate — measure what
+      // this filing will cost against the disk before the
+      // swap starts. A refusal throws DiskGateRefusal and
+      // leaves staging + checkpoint standing; nothing live
+      // is touched.
+      // The swap covers every series in one
+      // transaction, so the gate measures the whole
+      // stage table through the base handle — the
+      // per-series handles would each see only
+      // their series' share.
+      await baseHandle.checkDiskGate();
       await client.query("BEGIN");
       try {
         for (const pair of pairs) {
@@ -1741,6 +1753,14 @@ async function main() {
     try {
       await filer.finishFiling();
     } catch (err) {
+      // BUG-412: a disk-gate refusal is not a filing failure —
+      // nothing was filed and the staging + checkpoint stand
+      // for the next run. Skip the failure line (and the
+      // watch's auto-resume budget) but keep the cleanup.
+      if (isDiskGateRefusal(err)) {
+        await filer.abortFiling();
+        throw err;
+      }
       progress.failed({
         stage: "file",
         filed: 0,
@@ -1761,6 +1781,14 @@ async function main() {
 // Run only as a script (run-loaders / npm), never on import.
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   main().catch((err) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(err)) {
+      console.error(`load-dwp-uc disk gate refused: ${err.message}`);
+      process.exit(DISK_GATE_REFUSAL_EXIT_CODE);
+    }
     console.error(`load-dwp-uc FAILED: ${err.message}`);
     process.exit(1);
   });

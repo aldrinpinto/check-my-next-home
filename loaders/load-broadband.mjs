@@ -80,6 +80,7 @@ import {
   formatDuration,
 } from "./progress.mjs";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import pg from "pg";
 import yauzl from "yauzl";
@@ -562,6 +563,19 @@ export async function createBroadbandFiler(
     },
     async finishFiling() {
       await flushPending();
+      // BUG-412: the pre-filing disk gate — measure what
+      // this filing will cost against the disk before the
+      // swap starts. A refusal throws DiskGateRefusal and
+      // leaves staging + checkpoint standing; nothing live
+      // is touched.
+      // The resume handle is nullable here (the
+      // no-edition path stages without one), so the
+      // gate measures the stage table directly.
+      await checkDiskGate(client, {
+        stageTable: "broadband_stage",
+        progress,
+        loaderName: "load-broadband",
+      });
       let updated = 0;
       const chunks = Math.ceil(staged / MERGE_CHUNK);
       // BUG-204: the merge is the first long phase a run
@@ -1220,6 +1234,14 @@ async function run() {
 const invokedAsScript = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (invokedAsScript) {
   run().catch((err) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(err)) {
+      console.error(`load-broadband disk gate refused: ${err.message}`);
+      process.exit(DISK_GATE_REFUSAL_EXIT_CODE);
+    }
     console.error(`load-broadband FAILED: ${err.message}`);
     process.exit(1);
   });

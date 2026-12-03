@@ -94,6 +94,7 @@ import {
   isTransientFetchError,
   TRANSIENT_RETRY_BUDGET_MS,
 } from "./flood-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { assessShortRead, shortReadNotice } from "./read-tolerance.mjs";
 
 export const ITEM = "load-flood-defences";
@@ -578,14 +579,16 @@ const CHECKPOINT_EVERY_ROWS = 1000;
 export async function createDefencesFiler(
   client,
   edition,
-  { progress = null, restart = false } = {},
+  { progress = null, restart = false, diskGate = null } = {},
 ) {
   const resume = createFloodResume(client, {
     loader: ITEM,
     layerType: DEFENCES_LAYER_TYPE,
     stageTable: "flood_defences_stage",
+    liveTable: "flood_defences",
     progress,
     restart,
+    diskGate,
   });
   const pending = [];
   // Rows staged in total across runs — seeded from the
@@ -680,6 +683,10 @@ export async function createDefencesFiler(
     async finish(expectedCount) {
       try {
         await flush();
+        // BUG-412: the pre-filing disk gate — before the swap
+        // transaction starts, so a refusal leaves staging,
+        // checkpoint and live all untouched.
+        await resume.checkDiskGate();
         await client.query("BEGIN");
         const stagedRows = await client.query(
           "SELECT count(*)::int AS n FROM flood_defences_stage WHERE layer_type = $1",
@@ -1017,6 +1024,10 @@ async function main() {
     try {
       invalidCount = await filer.finish(read);
     } catch (error) {
+      // BUG-412: a disk-gate refusal is not a load failure —
+      // its line is already logged; rethrow without the failed
+      // line so the progress watch does not count it.
+      if (isDiskGateRefusal(error)) throw error;
       progress.failed({
         stage: "filing",
         filed: 0,
@@ -1045,6 +1056,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (result?.summary) console.log(result.summary);
     },
     (error) => {
+      // BUG-412: a gate refusal is not a failure — its own
+      // line (no "FAILED") and its own exit code, so the
+      // progress watch does not count it toward the resume
+      // guard.
+      if (isDiskGateRefusal(error)) {
+        console.error(`${ITEM} disk gate refused: ${error.message}`);
+        process.exitCode = DISK_GATE_REFUSAL_EXIT_CODE;
+        return;
+      }
       console.error(`${ITEM} FAILED: ${error.message}`);
       process.exitCode = 1;
     },

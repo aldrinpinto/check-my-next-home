@@ -464,6 +464,18 @@ describe("resume (BUG-368)", () => {
             { n: livePolygons.filter((r) => r.constraintType === (params[0] as string)).length },
           ],
         };
+      // BUG-412: the disk gate measures the stage with
+      // pg_total_relation_size, and clearStaging TRUNCATEs the
+      // stage instead of DELETEing it - the fake must answer both.
+      if (/^TRUNCATE (\w+)$/.test(text)) {
+        const table = text.split(" ")[1];
+        if (table === "heritage_listed_stage") stagedListed = [];
+        if (table === "heritage_polygon_stage") stagedPolygons = [];
+        return { rows: [] };
+      }
+      if (/pg_total_relation_size/.test(text)) {
+        return { rows: [{ bytes: (stagedListed.length + stagedPolygons.length) * 1024 }] };
+      }
       throw new Error(`fake client: unhandled SQL: ${sql}`);
     };
     return {

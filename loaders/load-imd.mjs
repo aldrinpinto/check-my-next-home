@@ -50,6 +50,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import {
   createBatchWatch,
   createProgressLogger,
@@ -397,6 +398,16 @@ export async function fileImd(client, rows, { progress = null, resume: resumeOpt
       }
     }
     fileTally?.finish(chunkNo);
+    // BUG-412: the pre-filing disk gate — measure what
+    // this filing will cost against the disk before the
+    // swap starts. A refusal throws DiskGateRefusal and
+    // leaves staging + checkpoint standing; nothing live
+    // is touched.
+    await checkDiskGate(client, {
+      stageTable: "imd_stage",
+      progress,
+      loaderName: "load-imd",
+    });
     if (resume) {
       const stagedRes = await client.query("SELECT count(*)::int AS n FROM imd_stage");
       if (stagedRes.rows[0].n !== rows.length)
@@ -425,6 +436,14 @@ export async function fileImd(client, rows, { progress = null, resume: resumeOpt
       await client.query("COMMIT");
     }
   } catch (err) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(err)) {
+      if (!resumeOpts) await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    }
     progress?.failed({
       stage: "file",
       filed: staged,
@@ -557,6 +576,14 @@ async function run() {
 const invokedAsScript = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (invokedAsScript) {
   run().catch((err) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(err)) {
+      console.error(`load-imd disk gate refused: ${err.message}`);
+      process.exit(DISK_GATE_REFUSAL_EXIT_CODE);
+    }
     console.error(`load-imd FAILED: ${err.message}`);
     process.exit(1);
   });

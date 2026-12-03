@@ -101,6 +101,7 @@ import {
   isTransientFetchError,
   TRANSIENT_RETRY_BUDGET_MS,
 } from "./flood-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import {
   createBatchWatch,
   createProgressLogger,
@@ -842,11 +843,12 @@ export function checkGolden(processed) {
  * and a real client is opened as before.
  *
  * @param {import("./progress.mjs").ProgressLogger | null} [progress]
- * @param {{ restart?: boolean, client?: any }} [options]
+ * @param {{ restart?: boolean, client?: any, diskGate?: { stagedBytes?: number | null, freeBytes?: number | null } | null }} [options]
+ *   BUG-412: diskGate pins the gate's measurements in tests (freeBytes/stagedBytes); production passes none.
  */
 export async function beginFiling(
   progress = null,
-  { restart = false, client: injectedClient = null } = {},
+  { restart = false, client: injectedClient = null, diskGate = null } = {},
 ) {
   // The client is injectable so the resume tests can file
   // against a fake database; production passes none and a
@@ -857,8 +859,10 @@ export async function beginFiling(
     loader: "load-flood-surface-water",
     layerType: LAYER_TYPE,
     stageTable: "flood_stage",
+    liveTable: "flood_layers",
     progress,
     restart,
+    diskGate,
   });
   const pending = [];
   let pendingBytes = 0;
@@ -925,6 +929,10 @@ export async function beginFiling(
     async finishFiling(expectedCount) {
       try {
         await flushPending();
+        // BUG-412: the pre-filing disk gate — before the swap
+        // transaction starts, so a refusal leaves staging,
+        // checkpoint and live all untouched.
+        await resume.checkDiskGate();
         await client.query("BEGIN");
         const staged = await client.query(
           "SELECT count(*)::int AS n FROM flood_stage WHERE layer_type = $1",
@@ -1129,6 +1137,10 @@ async function main() {
   try {
     invalidCount = await activeFiler.finishFiling(processed.filed);
   } catch (err) {
+    // BUG-412: a disk-gate refusal is not a load failure —
+    // its line is already logged; rethrow without the failed
+    // line so the progress watch does not count it.
+    if (isDiskGateRefusal(err)) throw err;
     // BUG-248: the filing swap is atomic — on a rollback
     // the live layer is untouched.
     progress.failed({
@@ -1147,6 +1159,15 @@ async function main() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(error)) {
+      console.error(`load-flood-surface-water disk gate refused: ${error.message}`);
+      process.exitCode = DISK_GATE_REFUSAL_EXIT_CODE;
+      return;
+    }
     console.error(
       `load-flood-surface-water FAILED: ${error.message}${error.cause ? ` (${error.cause.message ?? error.cause})` : ""}`,
     );

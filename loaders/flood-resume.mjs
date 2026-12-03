@@ -71,6 +71,11 @@
 
 import { GOLDEN_WINDOW_MILES } from "./flood-stream.mjs";
 import { formatCount } from "./progress.mjs";
+import {
+  checkDiskGate as runDiskGate,
+  clearStagingBatched,
+  stagingHasOtherLayers,
+} from "./disk-gate.mjs";
 
 export const FLOOD_RESUME_CHECKPOINT_TABLE = "flood_loader_checkpoint";
 export const FLOOD_RESUME_WINDOW_METRES = GOLDEN_WINDOW_MILES * 1609.344;
@@ -189,8 +194,31 @@ export async function stagingCount(client, stageTable, layerType) {
   return { count: rows[0].n, sum: Number(rows[0].s) };
 }
 
+// BUG-412: TRUNCATE, not DELETE. A DELETE of the staged rows
+// logs ~1.0x the staged data in WAL — the BUG-410/411 crash
+// shape (a 405,438-row DELETE against 2.2 GB free). TRUNCATE
+// logs ~0 (option-4 lab). But the stage tables are shared —
+// flood_stage by zones/rivers-sea/surface-water,
+// flood_climate_stage by the two climate loaders — so only
+// TRUNCATE when no other layer's rows are present; when they
+// are, delete this layer in committed batches instead (each
+// batch its own implicit transaction, so the WAL recycles).
+// CALL ONLY outside an explicit transaction on the fallback
+// path: clear() branches before BEGIN for exactly this reason.
 export async function clearStaging(client, stageTable, layerType) {
-  await client.query(`DELETE FROM ${stageTable} WHERE layer_type = $1`, [layerType]);
+  const shared = await stagingHasOtherLayers(client, stageTable, {
+    layerColumn: "layer_type",
+    layerValue: layerType,
+  });
+  if (!shared) {
+    await client.query(`TRUNCATE ${stageTable}`);
+    return { method: "truncate", deleted: null };
+  }
+  const deleted = await clearStagingBatched(client, stageTable, {
+    layerColumn: "layer_type",
+    layerValue: layerType,
+  });
+  return { method: "batched-delete", deleted };
 }
 
 // --- validation --------------------------------------------------------
@@ -284,11 +312,19 @@ export async function stagedGoldenRows(
  * what the failure line's resume note reports).
  *
  * @param {any} client
- * @param {{ loader: string, layerType: string, stageTable: string, progress?: import("./progress.mjs").ProgressLogger | null, restart?: boolean }} [options]
+ * @param {{ loader: string, layerType: string, stageTable: string, liveTable?: string | null, progress?: import("./progress.mjs").ProgressLogger | null, restart?: boolean, diskGate?: { stagedBytes?: number | null, freeBytes?: number | null } | null }} [options]
  */
 export function createFloodResume(
   client,
-  { loader, layerType, stageTable, progress = null, restart = false } = {},
+  {
+    loader,
+    layerType,
+    stageTable,
+    liveTable = null,
+    progress = null,
+    restart = false,
+    diskGate = null,
+  } = {},
 ) {
   let seqNext = 0;
   let lastCheckpoint = null;
@@ -421,14 +457,69 @@ export function createFloodResume(
       return `checkpoint ${formatCount(lastCheckpoint.next_start_index)}/${formatCount(lastCheckpoint.expected)} features (edition ${lastCheckpoint.edition})`;
     },
 
-    // Clear staging + checkpoint after a successful swap, in one
-    // transaction so the two cannot diverge. A failure here must
-    // never fail the run — the swap has already committed, and
-    // leftovers are discarded by the next run's validation.
+    // BUG-412: the pre-filing disk gate — measure what filing
+    // will cost against what the disk has, before the swap
+    // starts. Refuses (DiskGateRefusal) when it does not fit;
+    // staging and checkpoint are left intact and no live table
+    // is touched. Options pass through to the shared gate
+    // (tests pin freeBytes/stagedBytes through them, or
+    // through the handle's diskGate option at creation).
+    // liveTable names the table being filed into, so the gate
+    // measures that table's tablespace disk (follow-up fix,
+    // 3 Dec 2026: the flood tables move to live_space on the
+    // new disk — measuring the data-root would refuse a
+    // filing that fits, or pass one that does not).
+    async checkDiskGate(options = {}) {
+      return runDiskGate(client, {
+        stageTable,
+        layerColumn: "layer_type",
+        layerValue: layerType,
+        liveTable,
+        progress,
+        loaderName: loader,
+        ...(diskGate ?? {}),
+        ...options,
+      });
+    },
+
+    // Clear staging + checkpoint after a successful swap. The
+    // guard runs first, outside any transaction: when no other
+    // layer shares the table the TRUNCATE + checkpoint delete
+    // go in one transaction so the two cannot diverge (the
+    // BUG-248 close-out, unchanged); when another layer's rows
+    // are present the batched DELETE runs first — each batch
+    // its own transaction, so the WAL recycles — and the
+    // checkpoint delete follows on its own. A failure in
+    // either path must never fail the run — the swap has
+    // already committed, and leftovers are discarded by the
+    // next run's validation.
     async clear() {
+      const shared = await stagingHasOtherLayers(client, stageTable, {
+        layerColumn: "layer_type",
+        layerValue: layerType,
+      });
+      if (shared) {
+        try {
+          const deleted = await clearStagingBatched(client, stageTable, {
+            layerColumn: "layer_type",
+            layerValue: layerType,
+          });
+          await clearCheckpoint(client, loader);
+          lastCheckpoint = null;
+          progress?.stage(
+            `staging cleared in batches · ${formatCount(deleted)} rows · checkpoint removed`,
+          );
+        } catch (error) {
+          progress?.stage(
+            "staging cleanup failed — left for the next run to discard · " +
+              String(error?.message ?? error ?? "").split(/\r?\n/)[0],
+          );
+        }
+        return;
+      }
       try {
         await client.query("BEGIN");
-        await clearStaging(client, stageTable, layerType);
+        await client.query(`TRUNCATE ${stageTable}`);
         await clearCheckpoint(client, loader);
         await client.query("COMMIT");
         lastCheckpoint = null;

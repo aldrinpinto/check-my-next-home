@@ -175,6 +175,7 @@ import { StringDecoder } from "node:string_decoder";
 import yauzl from "yauzl";
 import pg from "pg";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import {
   createBatchWatch,
@@ -1003,6 +1004,12 @@ export async function fileTitles(
     );
     if (expected !== null && stagedRes.rows[0].n !== expected)
       throw new Error(`the ${dataset.toUpperCase()} staged count does not match — rolling back`);
+    // BUG-412: the pre-filing disk gate — measure what
+    // this filing will cost against the disk before the
+    // swap starts. A refusal throws DiskGateRefusal and
+    // leaves staging + checkpoint standing; nothing live
+    // is touched.
+    await resume.checkDiskGate();
     try {
       await client.query("BEGIN");
       try {
@@ -1159,6 +1166,12 @@ export async function fileSnapshots(
     const stagedRes = await client.query("SELECT count(*)::int AS n FROM company_snapshots_stage");
     if (expected !== null && stagedRes.rows[0].n !== expected)
       throw new Error("the staged snapshot count does not match — rolling back");
+    // BUG-412: the pre-filing disk gate — measure what
+    // this filing will cost against the disk before the
+    // swap starts. A refusal throws DiskGateRefusal and
+    // leaves staging + checkpoint standing; nothing live
+    // is touched.
+    await resume.checkDiskGate();
     try {
       await client.query("BEGIN");
       try {
@@ -1662,6 +1675,14 @@ async function main() {
 // Run only as a script (run-loaders / npm), never on import.
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   main().catch((err) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(err)) {
+      console.error(`load-company-ownership disk gate refused: ${err.message}`);
+      process.exit(DISK_GATE_REFUSAL_EXIT_CODE);
+    }
     console.error(`load-company-ownership FAILED: ${err.message}`);
     process.exit(1);
   });

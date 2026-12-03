@@ -57,6 +57,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import {
   createBatchWatch,
@@ -460,6 +461,12 @@ export async function beginFiling(
     // carries the resume note.
     async finishFiling(postcodes, answers, latest) {
       progress?.stage(`filing ${formatCount(postcodes.length)} crime answers`);
+      // BUG-412: the pre-filing disk gate — measure what
+      // this filing will cost against the disk before the
+      // swap starts. A refusal throws DiskGateRefusal and
+      // leaves staging + checkpoint standing; nothing live
+      // is touched.
+      await resume.checkDiskGate();
       await client.query("BEGIN");
       try {
         // BUG-390: the update loop previously ran silent —
@@ -725,6 +732,15 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   main().catch((error) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(error)) {
+      console.error(`load-crime disk gate refused: ${error.message}`);
+      process.exitCode = DISK_GATE_REFUSAL_EXIT_CODE;
+      return;
+    }
     console.error(`load-crime FAILED: ${error.message}`);
     process.exitCode = 1;
   });

@@ -102,10 +102,25 @@ function scriptedClient({ countFor, rowsFor }: { countFor?: CountFor; rowsFor?: 
     query: async (sql: string, params: unknown[] = []) => {
       queries.push(sql);
       if (/SELECT count\(\*\)/i.test(sql)) {
+        // BUG-412: the clear guard asks whether another
+        // layer's rows share the stage table — in this
+        // scripted world there are none, so the TRUNCATE
+        // path is taken. (Without this, the countFor below
+        // would answer 3 and the batched-DELETE fallback
+        // would loop forever: this client returns rowCount
+        // 1 for every DELETE.)
+        if (sql.includes("<> $1")) return { rows: [{ n: 0 }], rowCount: 1 };
         return { rows: [{ n: countFor?.(sql, params) ?? 0 }], rowCount: 1 };
       }
       const rows = rowsFor?.(sql, params);
       if (rows !== undefined) return { rows, rowCount: rows.length };
+      // BUG-412 follow-up: the gate's tablespace lookup for
+      // the live table — in this scripted world every live
+      // table sits in pg_default, so the gate measures the
+      // data directory, as before.
+      if (sql.includes("pg_tablespace_location")) {
+        return { rows: [{ tablespace: "pg_default", location: null }], rowCount: 1 };
+      }
       // BUG-391 (rebase onto BUG-390): the zones delete
       // of the emptied shapes removes exactly the named
       // set — in this fake world the ST_IsEmpty count is

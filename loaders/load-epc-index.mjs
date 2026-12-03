@@ -73,6 +73,7 @@ import {
   COUNT_MOVEMENT_TOLERANCE,
 } from "./picking-index-filing.mjs";
 import { createProgressLogger, formatCount } from "./progress.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 
 export const EPC_INDEX_FILE = "certificates.csv";
 
@@ -781,6 +782,10 @@ const invokedAsScript =
 if (invokedAsScript) {
   loadEpcIndex(parseArgs(process.argv.slice(2))).catch((error) => {
     console.error(error);
-    process.exitCode = 1;
+    // BUG-412: a gate refusal is not a failure — its own
+    // exit code (the message itself already says "disk gate
+    // refused", with no "FAILED" line), so the progress
+    // watch does not count it toward the resume guard.
+    process.exitCode = isDiskGateRefusal(error) ? DISK_GATE_REFUSAL_EXIT_CODE : 1;
   });
 }

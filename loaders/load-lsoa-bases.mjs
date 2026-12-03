@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import yauzl from "yauzl";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import {
   createBatchWatch,
   createProgressLogger,
@@ -341,6 +342,16 @@ export async function fileLsoaBases(
     }
     await flush();
     stageTally?.finish(flushCount);
+    // BUG-412: the pre-filing disk gate — measure what
+    // this filing will cost against the disk before the
+    // swap starts. A refusal throws DiskGateRefusal and
+    // leaves staging + checkpoint standing; nothing live
+    // is touched.
+    await checkDiskGate(client, {
+      stageTable: "lsoa_bases_stage",
+      progress,
+      loaderName: "load-lsoa-bases",
+    });
     if (resume) {
       const staged = await client.query("SELECT count(*)::int AS n FROM lsoa_bases_stage");
       if (staged.rows[0].n !== rows.length)
@@ -371,6 +382,14 @@ export async function fileLsoaBases(
       await client.query("COMMIT");
     }
   } catch (err) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(err)) {
+      if (!resumeOpts) await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    }
     progress?.failed({
       stage: "file",
       filed: stagedRows,
@@ -572,6 +591,14 @@ async function main() {
 // Run only as a script (run-loaders / npm), never on import.
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   main().catch((err) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(err)) {
+      console.error(`load-lsoa-bases disk gate refused: ${err.message}`);
+      process.exit(DISK_GATE_REFUSAL_EXIT_CODE);
+    }
     console.error(`load-lsoa-bases FAILED: ${err.message}`);
     process.exit(1);
   });

@@ -103,6 +103,7 @@ import { pathToFileURL } from "node:url";
 import pg from "pg";
 import yauzl from "yauzl";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import {
   createBatchWatch,
   createProgressLogger,
@@ -1989,6 +1990,14 @@ export async function fileSeedRows(pool, rows, taxYear, { progress = null } = {}
     await client.query("COMMIT");
     fileTally?.finish(rows.length);
   } catch (error) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(error)) {
+      if (!resumeOpts) await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    }
     progress?.failed({
       stage: "file",
       filed: 0,
@@ -2103,6 +2112,16 @@ export async function fileAllRows(
       }
     }
     fileTally?.finish(rows.length);
+    // BUG-412: the pre-filing disk gate — measure what
+    // this filing will cost against the disk before the
+    // swap starts. A refusal throws DiskGateRefusal and
+    // leaves staging + checkpoint standing; nothing live
+    // is touched.
+    await checkDiskGate(client, {
+      stageTable: stageTable,
+      progress,
+      loaderName: "load-council-tax",
+    });
     if (resume) {
       // The staged row count must match before the year's
       // rows are swapped in.
@@ -2473,6 +2492,10 @@ const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(pro
 if (invokedDirectly) {
   await main().catch((error) => {
     console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
+    // BUG-412: a gate refusal is not a failure — its own
+    // exit code (the message itself already says "disk gate
+    // refused", with no "FAILED" line), so the progress
+    // watch does not count it toward the resume guard.
+    process.exit(isDiskGateRefusal(error) ? DISK_GATE_REFUSAL_EXIT_CODE : 1);
   });
 }

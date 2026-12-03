@@ -73,6 +73,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import {
   createBatchWatch,
@@ -854,6 +855,13 @@ export async function beginFiling(
         progress?.stage(
           `filing · staged counts verified · ${formatCount(expectedListed)} listed buildings, ${formatCount(expectedPolygons)} polygons`,
         );
+        // BUG-412: the pre-filing disk gate — measure what
+        // this filing will cost against the disk before the
+        // swap starts. A refusal throws DiskGateRefusal and
+        // leaves staging + checkpoint standing; nothing live
+        // is touched.
+        await listedResume.checkDiskGate();
+        await polygonResume.checkDiskGate();
         await client.query("BEGIN");
         try {
           await client.query("DELETE FROM listed_buildings");
@@ -1158,6 +1166,14 @@ async function main() {
     );
     await filer.finishFiling(lb.filed.length, expectedPolygons, polygonSets);
   } catch (error) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(error)) {
+      await filer.abortFiling();
+      throw error;
+    }
     // BUG-368: the failure line carries the resume note,
     // so it names the point the next run resumes from.
     progress.failed({
@@ -1175,6 +1191,15 @@ async function main() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(error)) {
+      console.error(`load-heritage disk gate refused: ${error.message}`);
+      process.exitCode = DISK_GATE_REFUSAL_EXIT_CODE;
+      return;
+    }
     console.error(`load-heritage FAILED: ${error.message}`);
     process.exitCode = 1;
   });

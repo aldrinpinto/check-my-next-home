@@ -650,6 +650,17 @@ describe("resume (BUG-368)", () => {
           live = stage.map((r) => ({ ...r }));
           return { rows: [], rowCount: 0 };
         }
+        // BUG-412: the disk gate measures the stage with
+        // pg_total_relation_size, and clearStaging TRUNCATEs the
+        // stage instead of DELETEing it - the fake must answer both.
+        if (/^TRUNCATE (\w+)$/.test(head)) {
+          const table = head.split(" ")[1];
+          if (table === "tribunal_building_safety_stage") stage = [];
+          return { rows: [] };
+        }
+        if (/pg_total_relation_size/.test(head)) {
+          return { rows: [{ bytes: stage.length * 1024 }] };
+        }
         throw new Error(`fake client: unhandled SQL: ${sql}`);
       },
       release() {},

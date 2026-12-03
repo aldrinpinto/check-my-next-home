@@ -821,6 +821,18 @@ export class FakePickingDb {
       };
     }
 
+    // BUG-412: the disk gate measures the stage with
+    // pg_total_relation_size and a plain row count.
+    if (sql.startsWith("SELECT pg_total_relation_size")) {
+      const stage = p[0] === "picking_epc_stage" ? this.epcStage : this.salesStage;
+      return { rows: [{ bytes: stage.length * 1024 }] };
+    }
+    if (sql === "SELECT count(*)::int AS n FROM picking_sales_stage") {
+      return { rows: [{ n: this.salesStage.length }] };
+    }
+    if (sql === "SELECT count(*)::int AS n FROM picking_epc_stage") {
+      return { rows: [{ n: this.epcStage.length }] };
+    }
     throw new Error(`fake picking db: unrecognised statement: ${sql}`);
   }
 }

@@ -126,6 +126,7 @@ import {
   readCheckpoint,
   writeCheckpoint,
 } from "./loader-resume.mjs";
+import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import {
   createBatchWatch,
@@ -701,7 +702,7 @@ export async function beginNationalStaging(pool, { progress = null, restart = fa
     // (its ensure recreates the dropped stage table first,
     // so the prefix proof reads an empty stage and discards).
     async finishStaging() {
-      const filed = await swapStagedStreets(pool);
+      const filed = await swapStagedStreets(pool, { progress });
       if (pool) {
         try {
           await clearCheckpoint(pool, "load-streets");
@@ -726,9 +727,19 @@ export async function beginNationalStaging(pool, { progress = null, restart = fa
 // inside one transaction, and the stage is dropped — a
 // crash anywhere before the commit leaves the last good
 // table serving, and no stale stage survives a success.
-export async function swapStagedStreets(pool) {
+export async function swapStagedStreets(pool, { progress = null } = {}) {
   const client = await pool.connect();
   try {
+    // BUG-412: the pre-filing disk gate — measure what
+    // this filing will cost against the disk before the
+    // swap starts. A refusal throws DiskGateRefusal and
+    // leaves staging + checkpoint standing; nothing live
+    // is touched.
+    await checkDiskGate(client, {
+      stageTable: "street_lines_stage",
+      progress,
+      loaderName: "load-streets",
+    });
     await client.query("BEGIN");
     const { rows } = await client.query("SELECT count(*)::int AS n FROM street_lines_stage");
     const staged = Number(rows[0]?.n ?? 0);
@@ -1430,6 +1441,11 @@ async function main() {
       try {
         filed = await staging.finishStaging();
       } catch (err) {
+        // BUG-412: a disk-gate refusal is not a filing failure —
+        // nothing was filed and the staging + checkpoint stand
+        // for the next run. Skip the failure line (and the
+        // watch's auto-resume budget) but keep the cleanup.
+        if (isDiskGateRefusal(err)) throw err;
         // BUG-248: the swap is atomic — on a failure the
         // live table is untouched.
         progress.failed({
@@ -1456,6 +1472,14 @@ async function main() {
 // the tests import the pure helpers above.
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   main().catch((err) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(err)) {
+      console.error(`load-streets disk gate refused: ${err.message}`);
+      process.exit(DISK_GATE_REFUSAL_EXIT_CODE);
+    }
     console.error(`load-streets FAILED: ${err.message}`);
     process.exit(1);
   });

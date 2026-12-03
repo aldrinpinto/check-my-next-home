@@ -639,6 +639,19 @@ describe("resume (BUG-368)", () => {
         const row = cache.get(params[0] as string);
         return { rows: row?.epc ? [{ epc: row.epc }] : [] };
       }
+      // BUG-412: the disk gate measures the stage with
+      // pg_total_relation_size, and clearStaging TRUNCATEs the
+      // stage instead of DELETEing it - the fake must answer both.
+      if (/^TRUNCATE (\w+)$/.test(text)) {
+        const table = text.split(" ")[1];
+        if (table === "epc_stage") staged = [];
+        return { rows: [] };
+      }
+      if (/pg_total_relation_size/.test(text)) {
+        return { rows: [{ bytes: staged.length * 1024 }] };
+      }
+      if (/SELECT count\(\*\)::int AS n FROM epc_stage/.test(text))
+        return { rows: [{ n: staged.length }] };
       throw new Error(`fake client: unhandled SQL: ${sql}`);
     };
     return {

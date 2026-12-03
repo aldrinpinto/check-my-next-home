@@ -297,6 +297,11 @@ describe("the filer — statement order and full replacement", () => {
       query: async (sql: string, params: unknown[] = []) => {
         queries.push(sql.replace(/\s+/g, " ").trim());
         if (/INSERT INTO company_titles_stage/.test(sql)) stagedTitles += params.length / 20;
+        // BUG-412: the clear guard asks for other datasets' rows;
+        // this probe stages one dataset only, so the answer is 0
+        // and the clear takes the TRUNCATE path.
+        if (/SELECT count\(\*\)::int AS n FROM company_titles_stage WHERE dataset <> \$1/.test(sql))
+          return { rows: [{ n: 0 }], rowCount: 1 };
         if (/SELECT count\(\*\)::int AS n FROM company_titles_stage/.test(sql))
           return { rows: [{ n: stagedTitles }], rowCount: 1 };
         return { rows: [], rowCount: 0 };
@@ -518,9 +523,19 @@ describe("resume (BUG-368)", () => {
         stagedTitles = stagedTitles.filter((r) => r.dataset !== (params[0] as string));
         return { rows: [] };
       }
+      if (/SELECT count\(\*\)::int AS n FROM company_titles_stage WHERE dataset <> \$1/.test(text))
+        return {
+          rows: [{ n: stagedTitles.filter((r) => r.dataset !== (params[0] as string)).length }],
+        };
       if (/SELECT count\(\*\)::int AS n FROM company_titles_stage/.test(text))
         return {
-          rows: [{ n: stagedTitles.filter((r) => r.dataset === (params[0] as string)).length }],
+          rows: [
+            {
+              n: text.includes("WHERE dataset = $1")
+                ? stagedTitles.filter((r) => r.dataset === (params[0] as string)).length
+                : stagedTitles.length,
+            },
+          ],
         };
       if (/DELETE FROM company_snapshots_stage WHERE seq >=/.test(text)) {
         stagedSnapshots = stagedSnapshots.filter((r) => r.seq < (params[0] as number));
@@ -550,6 +565,18 @@ describe("resume (BUG-368)", () => {
       if (/INSERT INTO company_snapshots \(/.test(text)) {
         liveSnapshots = [...stagedSnapshots];
         return { rows: [] };
+      }
+      // BUG-412: the disk gate measures the stage with
+      // pg_total_relation_size, and clearStaging TRUNCATEs the
+      // stage instead of DELETEing it - the fake must answer both.
+      if (/^TRUNCATE (\w+)$/.test(text)) {
+        const table = text.split(" ")[1];
+        if (table === "company_titles_stage") stagedTitles = [];
+        if (table === "company_snapshots_stage") stagedSnapshots = [];
+        return { rows: [] };
+      }
+      if (/pg_total_relation_size/.test(text)) {
+        return { rows: [{ bytes: (stagedTitles.length + stagedSnapshots.length) * 1024 }] };
       }
       throw new Error(`fake client: unhandled SQL: ${sql}`);
     };

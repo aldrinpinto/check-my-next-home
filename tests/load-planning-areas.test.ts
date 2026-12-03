@@ -322,6 +322,18 @@ describe("resume (BUG-368)", () => {
       }
       if (/SELECT count\(\*\)::int AS n FROM article4_publishers/.test(text))
         return { rows: [{ n: liveGate.length }] };
+      // BUG-412: the disk gate measures the stage with
+      // pg_total_relation_size, and clearStaging TRUNCATEs the
+      // stage instead of DELETEing it - the fake must answer both.
+      if (/^TRUNCATE (\w+)$/.test(text)) {
+        const table = text.split(" ")[1];
+        if (table === "planning_areas_stage") staged = [];
+        if (table === "article4_gate_stage") gateStaged = [];
+        return { rows: [] };
+      }
+      if (/pg_total_relation_size/.test(text)) {
+        return { rows: [{ bytes: (staged.length + gateStaged.length) * 1024 }] };
+      }
       throw new Error(`fake client: unhandled SQL: ${sql}`);
     };
     return {

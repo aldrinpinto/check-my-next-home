@@ -205,6 +205,9 @@ describe("the union rebuild — build under a fresh name, swap by rename", () =>
       // cleanup earns the last — both are progress lines
       // on the same logger as the rebuild's markers.
       "checkpoint 40 transactions · staged 40 · resume from 40",
+      // BUG-412: the pre-filing disk gate logs its pass line
+      // before the union build.
+      expect.stringMatching(/^disk gate passed · staged/),
       "building union from the sales + EPC extracts",
       "union built",
       "indexing the built union",

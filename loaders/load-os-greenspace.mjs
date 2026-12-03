@@ -124,6 +124,7 @@ import pg from "pg";
 import proj4 from "proj4";
 import yauzl from "yauzl";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import {
   createBatchWatch,
@@ -737,6 +738,12 @@ export async function createGreenspaceFiler(
       stageTally?.finish(flushCount);
       await flush();
       try {
+        // BUG-412: the pre-filing disk gate — measure what
+        // this filing will cost against the disk before the
+        // swap starts. A refusal throws DiskGateRefusal and
+        // leaves staging + checkpoint standing; nothing live
+        // is touched.
+        await resume.checkDiskGate();
         await client.query("BEGIN");
         await client.query("DELETE FROM greenspace_points");
         // BUG-390: one progress line per sub-step — the
@@ -823,6 +830,14 @@ export async function fileGreenspace(
     progress?.count({ label: "file", done: rows.length, total: rows.length, unit: "points" });
     await filer.finishFiling();
   } catch (err) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(err)) {
+      await filer.abortFiling();
+      throw err;
+    }
     progress?.failed({
       stage: "file",
       filed: filer.stagedCount(),
@@ -1145,6 +1160,14 @@ async function main() {
 // Run only as a script (run-loaders / npm), never on import.
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   main().catch((err) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(err)) {
+      console.error(`load-os-greenspace disk gate refused: ${err.message}`);
+      process.exit(DISK_GATE_REFUSAL_EXIT_CODE);
+    }
     console.error(`load-os-greenspace FAILED: ${err.message}`);
     process.exit(1);
   });

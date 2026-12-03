@@ -545,13 +545,13 @@ describe("filing — the stage-table transaction", () => {
     expect(rec.statements[0].startsWith("CREATE TABLE IF NOT EXISTS ev_stage")).toBe(true);
     expect(at("INSERT INTO ev_stage")).toBeGreaterThan(0);
     // The swap's BEGIN comes after the staging, before the
-    // DELETE; the clear's DELETEs come after the swap's
+    // DELETE; the clear's TRUNCATE comes after the swap's
     // COMMIT, and the clear's COMMIT is the last statement.
     expect(at("BEGIN")).toBeGreaterThan(at("INSERT INTO ev_stage"));
     expect(at("DELETE FROM ev_points")).toBeGreaterThan(at("BEGIN"));
     expect(at("INSERT INTO ev_points")).toBeGreaterThan(at("DELETE FROM ev_points"));
     const lastAt = (prefix: string) => rec.statements.findLastIndex((s) => s.startsWith(prefix));
-    expect(lastAt("DELETE FROM ev_stage")).toBeGreaterThan(at("INSERT INTO ev_points"));
+    expect(lastAt("TRUNCATE ev_stage")).toBeGreaterThan(at("INSERT INTO ev_points"));
     expect(rec.statements.at(-1)).toBe("COMMIT");
     expect(rec.released()).toBe(true);
   });
@@ -906,6 +906,17 @@ describe("resume (BUG-368)", () => {
         if (/INSERT INTO ev_points/.test(text)) {
           live = [...staged];
           return { rows: [] };
+        }
+        // BUG-412: the disk gate measures the stage with
+        // pg_total_relation_size, and clearStaging TRUNCATEs the
+        // stage instead of DELETEing it - the fake must answer both.
+        if (/^TRUNCATE (\w+)$/.test(text)) {
+          const table = text.split(" ")[1];
+          if (table === "ev_stage") staged = [];
+          return { rows: [] };
+        }
+        if (/pg_total_relation_size/.test(text)) {
+          return { rows: [{ bytes: staged.length * 1024 }] };
         }
         throw new Error(`fake client: unhandled SQL: ${sql}`);
       },

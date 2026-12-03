@@ -367,12 +367,47 @@ describe("filing — statement order and the schema contract", () => {
     const calls: { sql: string; params: unknown[] }[] = [];
     let released = false;
     let staged = 0;
+    const seriesCounts = new Map<string, number>();
     const client = {
       async query(sql: string, params: unknown[] = []) {
         const head = sql.trim().replace(/\s+/g, " ");
         statements.push(head);
         calls.push({ sql: head, params: [...params] });
-        if (/INSERT INTO uc_stage/.test(sql)) staged += params.length / 7;
+        if (/INSERT INTO uc_stage/.test(sql)) {
+          staged += params.length / 7;
+          for (let at = 0; at < params.length; at += 7)
+            seriesCounts.set(
+              params[at + 2] as string,
+              (seriesCounts.get(params[at + 2] as string) ?? 0) + 1,
+            );
+        }
+        // BUG-412: the gate's layer count and the clear guard
+        // ask per series — answer from the per-series tally,
+        // not the whole-stage total.
+        if (head.startsWith("SELECT count(*)::int AS n FROM uc_stage WHERE series <> $1"))
+          return {
+            rows: [
+              {
+                n: [...seriesCounts.entries()]
+                  .filter(([s]) => s !== params[0])
+                  .reduce((a, [, c]) => a + c, 0),
+              },
+            ],
+            rowCount: 1,
+          };
+        if (head.startsWith("SELECT count(*)::int AS n FROM uc_stage WHERE series = $1"))
+          return { rows: [{ n: seriesCounts.get(params[0] as string) ?? 0 }], rowCount: 1 };
+        if (head.startsWith("DELETE FROM uc_stage WHERE series = $1 AND ctid IN")) {
+          const n = seriesCounts.get(params[0] as string) ?? 0;
+          seriesCounts.set(params[0] as string, 0);
+          staged -= n;
+          return { rows: [], rowCount: n };
+        }
+        if (head === "TRUNCATE uc_stage") {
+          seriesCounts.clear();
+          staged = 0;
+          return { rows: [], rowCount: 0 };
+        }
         if (/SELECT count\(\*\)::int AS n FROM uc_stage/.test(sql))
           return { rows: [{ n: staged }], rowCount: 1 };
         if (failOn && head.startsWith(failOn)) throw new Error(`forced failure: ${failOn}`);
@@ -575,6 +610,10 @@ describe("resume (BUG-368)", () => {
             });
           return { rows: [], rowCount: params.length / 7 };
         }
+        if (head.startsWith("SELECT count(*)::int AS n FROM uc_stage WHERE series <> $1"))
+          return { rows: [{ n: stage.filter((r) => r.series !== params[0]).length }], rowCount: 1 };
+        if (head.startsWith("SELECT count(*)::int AS n FROM uc_stage WHERE series = $1"))
+          return { rows: [{ n: stage.filter((r) => r.series === params[0]).length }], rowCount: 1 };
         if (head.startsWith("SELECT count(*)::int AS n FROM uc_stage"))
           return { rows: [{ n: stage.length }], rowCount: 1 };
         if (head.startsWith("SELECT count(*)::int AS n, coalesce(sum(seq)")) {
@@ -659,6 +698,17 @@ describe("resume (BUG-368)", () => {
             .slice(0, 13);
           live = live.filter((r) => r.series !== params[0] || months.includes(r.reference_month));
           return { rows: [], rowCount: 0 };
+        }
+        // BUG-412: the disk gate measures the stage with
+        // pg_total_relation_size, and clearStaging TRUNCATEs the
+        // stage instead of DELETEing it - the fake must answer both.
+        if (/^TRUNCATE (\w+)$/.test(head)) {
+          const table = head.split(" ")[1];
+          if (table === "uc_stage") stage = [];
+          return { rows: [] };
+        }
+        if (/pg_total_relation_size/.test(head)) {
+          return { rows: [{ bytes: stage.length * 1024 }] };
         }
         throw new Error(`fake client: unhandled SQL: ${sql}`);
       },

@@ -83,6 +83,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { createGoldenSift, GOLDEN_WINDOW_MILES } from "./flood-stream.mjs";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import { createProgressLogger, formatCount, withFilingPulse } from "./progress.mjs";
 import { createShortPageTracker } from "./read-tolerance.mjs";
@@ -817,6 +818,12 @@ export async function beginFiling(
         // filing previously printed one line and then went
         // silent while the single INSERT...SELECT ran.
         progress?.stage(`filing · staged count verified · ${formatCount(expectedCount)} areas`);
+        // BUG-412: the pre-filing disk gate — measure what
+        // this filing will cost against the disk before the
+        // swap starts. A refusal throws DiskGateRefusal and
+        // leaves staging + checkpoint standing; nothing live
+        // is touched.
+        await resume.checkDiskGate();
         await client.query("BEGIN");
         try {
           await client.query("DELETE FROM planning_layers WHERE constraint_type = 'aqma'");
@@ -955,6 +962,11 @@ async function main() {
   try {
     await activeFiler.finishFiling(processed.filed);
   } catch (error) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(error)) throw error;
     progress.failed({
       stage: "filing",
       filed: 0,
@@ -971,6 +983,15 @@ async function main() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(error)) {
+      console.error(`load-aqma disk gate refused: ${error.message}`);
+      process.exitCode = DISK_GATE_REFUSAL_EXIT_CODE;
+      return;
+    }
     console.error(`load-aqma FAILED: ${error.message}`);
     process.exitCode = 1;
   });

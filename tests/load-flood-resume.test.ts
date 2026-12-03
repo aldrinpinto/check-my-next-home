@@ -22,6 +22,12 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createProgressLogger } from "../loaders/progress.mjs";
 import {
+  DISK_GATE_SAFETY_MARGIN_BYTES,
+  DiskGateRefusal,
+  evaluateDiskGate,
+  evaluateDiskGateTwo,
+} from "../loaders/disk-gate.mjs";
+import {
   GOLDEN_WINDOW_MILES,
   bboxDistanceMiles,
   bboxOfPolygons,
@@ -164,6 +170,19 @@ function createFakeDb() {
   // no-ops are not recorded): the distinct set proves the
   // read staged every seq exactly once.
   const insertedSeqs: number[] = [];
+  // BUG-412: the staged bytes the gate's
+  // pg_total_relation_size query answers with. Null means
+  // "derive it": 1 KB per staged row. Tests pin it with
+  // setRelationBytes to drive the gate's pass/refuse cases.
+  let relationBytes: number | null = null;
+  // BUG-412 follow-up: the live table's tablespace, as the
+  // gate's pg_tablespace_location query answers it. The
+  // fake's live tables sit in pg_default (location null)
+  // unless a test moves one with setLiveTablespace.
+  let liveTablespace: { tablespace: string; location: string | null } = {
+    tablespace: "pg_default",
+    location: null,
+  };
   const client = {
     checkpoint,
     stage,
@@ -171,12 +190,49 @@ function createFakeDb() {
     statements,
     calls,
     insertedSeqs,
+    setRelationBytes(value: number) {
+      relationBytes = value;
+    },
+    setLiveTablespace(tablespace: string, location: string | null) {
+      liveTablespace = { tablespace, location };
+    },
     connect: async () => {},
     end: async () => {},
     query: async (sql: string, params: unknown[] = []) => {
       statements.push(sql);
       calls.push({ sql, params });
       if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
+      // BUG-412: the clear TRUNCATE — the whole stage table
+      // goes, every layer in it.
+      if (sql === "TRUNCATE flood_stage" || sql === "TRUNCATE flood_climate_stage") {
+        stage.length = 0;
+        return { rows: [] };
+      }
+      // BUG-412: the gate's staged-bytes measurement.
+      if (sql.includes("pg_total_relation_size")) {
+        return { rows: [{ bytes: relationBytes ?? stage.length * 1024 }] };
+      }
+      // BUG-412 follow-up: the gate's tablespace lookup for
+      // the live table.
+      if (sql.includes("pg_tablespace_location")) {
+        return {
+          rows: [{ tablespace: liveTablespace.tablespace, location: liveTablespace.location }],
+        };
+      }
+      // BUG-412: the clear guard — rows for another layer.
+      if (
+        sql.includes("FROM flood_stage WHERE layer_type <> $1") ||
+        sql.includes("FROM flood_climate_stage WHERE layer_type <> $1")
+      ) {
+        return { rows: [{ n: stage.filter((r) => r.layerType !== (params[0] as string)).length }] };
+      }
+      // BUG-412: the gate's total staged-row count.
+      if (
+        sql === "SELECT count(*)::int AS n FROM flood_stage" ||
+        sql === "SELECT count(*)::int AS n FROM flood_climate_stage"
+      ) {
+        return { rows: [{ n: stage.length }] };
+      }
       // The DELETE must match before the SELECT below: its
       // text contains the SELECT's FROM ... WHERE fragment.
       if (sql.includes("DELETE FROM flood_loader_checkpoint WHERE loader = $1")) {
@@ -319,15 +375,51 @@ function createFakeDb() {
         return {
           rows: [{ n: stage.filter((r) => r.layerType === (params[0] as string)).length }],
         };
+      // BUG-412: the batched-DELETE fallback — at most LIMIT
+      // rows of the layer go per statement, and the rowCount
+      // is what ends the loop. This must match before the
+      // plain DELETE below: its text contains the plain
+      // fragment, and the plain handler deletes the whole
+      // layer with no rowCount, which would loop forever.
+      if (sql.includes("ctid IN (SELECT ctid FROM flood_stage")) {
+        const limit = params[1] as number;
+        let deleted = 0;
+        for (let i = stage.length - 1; i >= 0 && deleted < limit; i -= 1) {
+          if (stage[i].layerType === (params[0] as string)) {
+            stage.splice(i, 1);
+            deleted += 1;
+          }
+        }
+        return { rows: [], rowCount: deleted };
+      }
+      if (sql.includes("ctid IN (SELECT ctid FROM flood_climate_stage")) {
+        const limit = params[1] as number;
+        let deleted = 0;
+        for (let i = stage.length - 1; i >= 0 && deleted < limit; i -= 1) {
+          if (stage[i].layerType === (params[0] as string)) {
+            stage.splice(i, 1);
+            deleted += 1;
+          }
+        }
+        return { rows: [], rowCount: deleted };
+      }
       if (sql.includes("DELETE FROM flood_stage WHERE layer_type = $1")) {
+        let deleted = 0;
         for (let i = stage.length - 1; i >= 0; i -= 1)
-          if (stage[i].layerType === (params[0] as string)) stage.splice(i, 1);
-        return { rows: [] };
+          if (stage[i].layerType === (params[0] as string)) {
+            stage.splice(i, 1);
+            deleted += 1;
+          }
+        return { rows: [], rowCount: deleted };
       }
       if (sql.includes("DELETE FROM flood_climate_stage WHERE layer_type = $1")) {
+        let deleted = 0;
         for (let i = stage.length - 1; i >= 0; i -= 1)
-          if (stage[i].layerType === (params[0] as string)) stage.splice(i, 1);
-        return { rows: [] };
+          if (stage[i].layerType === (params[0] as string)) {
+            stage.splice(i, 1);
+            deleted += 1;
+          }
+        return { rows: [], rowCount: deleted };
       }
       // BUG-391: the post-INSERT removal of the emptied
       // shapes — only the degenerate rows go, and the
@@ -917,6 +1009,429 @@ describe("checkpoint after an unflushed tail — the filer flushes before the ch
       expect(outcome.checkpoint?.next_start_index).toBe(10);
     },
   );
+});
+
+describe("BUG-412 — the pre-filing disk gate and the TRUNCATE clear", () => {
+  const GB = 1024 ** 3;
+  // The live staged size, measured 3 Dec 2026:
+  // pg_total_relation_size('flood_stage') for the 405,438
+  // staged rofsw rows. The gate's refusal case replays it.
+  const SURFACE_WATER_STAGED_BYTES = 20_651_991_040;
+  // The main disk's free space after the 3 Dec temp cleanup
+  // (df -h): the filing that crashed Postgres twice ran
+  // against 23 GB free; the gate must refuse at 3.4 GB too.
+  const DISK_FREE_TODAY = 3_400_000_000;
+
+  const stageRow = (db: ReturnType<typeof createFakeDb>, seq: number, layer = "flood_zone") => {
+    db.stage.push({
+      layerType: layer,
+      label: "FZ2",
+      wkt: "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)))",
+      edition: EDITION,
+      detail: "staged",
+      source: "x",
+      sourceDate: EDITION,
+      seq,
+    });
+  };
+
+  it("gate passes when headroom suffices, and logs the numbers", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    for (let seq = 0; seq < 100; seq += 1) stageRow(db, seq);
+    db.setRelationBytes(100 * 1024);
+    const handle = createFloodResume(db as never, {
+      loader: "load-flood-zones",
+      layerType: "flood_zone",
+      stageTable: "flood_stage",
+      progress,
+    });
+    const verdict = await handle.checkDiskGate({ freeBytes: 100 * GB });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.stagedBytes).toBe(100 * 1024);
+    expect(
+      lines.some((l) =>
+        /disk gate passed · staged 100\.0 KB \(100 rows\) · live \+100\.0 KB · WAL ~200\.0 KB · margin 5\.0 GB · needs 5\.0 GB · free 100\.0 GB/.test(
+          l,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("gate refuses a surface-water-scale filing on today's disk", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    for (let seq = 0; seq < 10; seq += 1) stageRow(db, seq, "rofsw");
+    db.setRelationBytes(SURFACE_WATER_STAGED_BYTES);
+    // Live rows the refusal must leave alone.
+    for (let seq = 0; seq < 5; seq += 1)
+      db.layers.push({
+        layerType: "rofsw",
+        label: "Low",
+        wkt: "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)))",
+        edition: EDITION,
+        detail: "live",
+        source: "x",
+        sourceDate: EDITION,
+        seq,
+      });
+    const handle = createFloodResume(db as never, {
+      loader: "load-flood-surface-water",
+      layerType: "rofsw",
+      stageTable: "flood_stage",
+      progress,
+    });
+    let caught: unknown;
+    try {
+      await handle.checkDiskGate({ freeBytes: DISK_FREE_TODAY });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(DiskGateRefusal);
+    expect((caught as DiskGateRefusal).code).toBe("DISK_GATE_REFUSED");
+    // The refusal names the numbers: ~19.2 GB staged, ~62.7
+    // GB needed, 3.4 GB free.
+    expect(
+      lines.some((l) =>
+        /disk gate refused · staged 19\.2 GB \(10 rows\) · live \+19\.2 GB · WAL ~38\.5 GB · margin 5\.0 GB · needs 62\.7 GB · free 3\.2 GB/.test(
+          l,
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      lines.some((l) => /staging and checkpoint left intact · resume from the swap/.test(l)),
+    ).toBe(true);
+    // Distinct from a load failure: no "failed" line anywhere.
+    expect(lines.every((l) => !/fail/i.test(l))).toBe(true);
+    expect(db.layers).toHaveLength(5);
+    expect(db.stage).toHaveLength(10);
+  });
+
+  it("margin boundary: free exactly the required amount passes, one byte less refuses", () => {
+    const stagedBytes = 1_000_000;
+    const required = stagedBytes + 2 * stagedBytes + DISK_GATE_SAFETY_MARGIN_BYTES;
+    expect(evaluateDiskGate({ stagedBytes, freeBytes: required }).ok).toBe(true);
+    expect(evaluateDiskGate({ stagedBytes, freeBytes: required - 1 }).ok).toBe(false);
+    expect(evaluateDiskGate({ stagedBytes, freeBytes: required - 1 }).shortfallBytes).toBe(1);
+  });
+
+  it("a refused filing leaves the live table untouched and the staged read standing", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    for (let seq = 0; seq < 8; seq += 1) stageRow(db, seq, "flood_zone");
+    stageRow(db, 8, "flood_zone");
+    for (let seq = 0; seq < 2; seq += 1)
+      db.layers.push({
+        layerType: "flood_zone",
+        label: "FZ2",
+        wkt: "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)))",
+        edition: EDITION,
+        detail: "live",
+        source: "x",
+        sourceDate: EDITION,
+        seq,
+      });
+    db.setRelationBytes(SURFACE_WATER_STAGED_BYTES);
+    const filer = await beginFiling(progress, {
+      client: db as never,
+      diskGate: { freeBytes: DISK_FREE_TODAY },
+    });
+    await filer.checkpoint({
+      edition: EDITION,
+      expected: 9,
+      nextStartIndex: 9,
+      totals: { read: 9, filed: 9, geoless: 0, perLabel: {} },
+    });
+    expect(db.checkpoint.get("load-flood-zones")).toBeDefined();
+    await expect(filer.finishFiling(9)).rejects.toBeInstanceOf(DiskGateRefusal);
+    expect(db.layers).toHaveLength(2);
+    expect(db.stage).toHaveLength(9);
+    expect(db.checkpoint.get("load-flood-zones")).toBeDefined();
+    expect(lines.some((l) => /disk gate refused/.test(l))).toBe(true);
+    expect(lines.every((l) => !/fail/i.test(l))).toBe(true);
+  });
+
+  it("TRUNCATE issued when the guard passes, checkpoint deleted in the same transaction", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    for (let seq = 0; seq < 250; seq += 1) stageRow(db, seq);
+    const handle = createFloodResume(db as never, {
+      loader: "load-flood-zones",
+      layerType: "flood_zone",
+      stageTable: "flood_stage",
+      progress,
+    });
+    await handle.checkpoint({
+      edition: EDITION,
+      expected: EXPECTED,
+      nextStartIndex: 250,
+      totals: { read: 250, filed: 250, geoless: 0, perLabel: {} },
+    });
+    const before = db.statements.length;
+    await handle.clear();
+    const after = db.statements.slice(before);
+    expect(after).toContain("TRUNCATE flood_stage");
+    expect(after.some((s) => s.includes("DELETE FROM flood_stage"))).toBe(false);
+    expect(db.stage).toHaveLength(0);
+    expect(db.checkpoint.size).toBe(0);
+    const order = [
+      "BEGIN",
+      "TRUNCATE flood_stage",
+      "DELETE FROM flood_loader_checkpoint WHERE loader = $1",
+      "COMMIT",
+    ].map((s) => after.indexOf(s));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(lines.some((l) => /staging cleared · checkpoint removed$/.test(l))).toBe(true);
+  });
+
+  it("batched-DELETE fallback when another layer_type is present — its rows survive", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    // 10,005 flood_zone rows (two full 10,000-row batches
+    // plus a tail) and 3 rofsw rows sharing the table.
+    for (let seq = 0; seq < 10_005; seq += 1) stageRow(db, seq, "flood_zone");
+    for (let seq = 0; seq < 3; seq += 1) stageRow(db, seq, "rofsw");
+    const handle = createFloodResume(db as never, {
+      loader: "load-flood-zones",
+      layerType: "flood_zone",
+      stageTable: "flood_stage",
+      progress,
+    });
+    await handle.checkpoint({
+      edition: EDITION,
+      expected: EXPECTED,
+      nextStartIndex: 250,
+      totals: { read: 250, filed: 250, geoless: 0, perLabel: {} },
+    });
+    const before = db.statements.length;
+    await handle.clear();
+    const after = db.statements.slice(before);
+    expect(after).not.toContain("TRUNCATE flood_stage");
+    const deletes = after.filter((s) => s.includes("ctid IN (SELECT ctid FROM flood_stage"));
+    expect(deletes).toHaveLength(3);
+    expect(db.stage).toHaveLength(3);
+    expect(db.stage.every((r) => r.layerType === "rofsw")).toBe(true);
+    expect(db.checkpoint.size).toBe(0);
+    expect(
+      lines.some((l) => /staging cleared in batches · 10,005 rows · checkpoint removed/.test(l)),
+    ).toBe(true);
+  });
+});
+
+describe("BUG-412 follow-up — the tablespace-aware disk gate", () => {
+  const GB = 1024 ** 3;
+  // The post-move layout (decided 3 Dec 2026): the flood
+  // live tables sit in live_space on the 200 GB additional
+  // disk, and pg_wal is a symlink to the same disk. The gate
+  // must measure THOSE disks — the main disk's 3.4 GB free is
+  // not where a filing lands any more.
+  const LIVE_SPACE_DIR = "/mnt/additional-disk/pg_live";
+  const WAL_DIR = "/mnt/additional-disk/pg_wal";
+  // The surface-water staging measured 3 Dec 2026, reused
+  // here as the layer-4 shape: ~19.2 GB staged, live needs
+  // 19.2 + 5 = 24.2 GB, WAL needs 38.5 + 5 = 43.5 GB.
+  const SURFACE_WATER_STAGED_BYTES = 20_651_991_040;
+  const NEW_DISK_FREE = 99 * GB;
+
+  const stageRow = (db: ReturnType<typeof createFakeDb>, seq: number, layer = "rofsw") => {
+    db.stage.push({
+      layerType: layer,
+      label: "Low",
+      wkt: "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)))",
+      edition: EDITION,
+      detail: "staged",
+      source: "x",
+      sourceDate: EDITION,
+      seq,
+    });
+  };
+
+  const stageSurfaceWater = (db: ReturnType<typeof createFakeDb>) => {
+    for (let seq = 0; seq < 10; seq += 1) stageRow(db, seq);
+    db.setRelationBytes(SURFACE_WATER_STAGED_BYTES);
+    db.setLiveTablespace("live_space", LIVE_SPACE_DIR);
+  };
+
+  const gateHandle = (
+    db: ReturnType<typeof createFakeDb>,
+    progress: ReturnType<typeof collect>["progress"],
+  ) =>
+    createFloodResume(db as never, {
+      loader: "load-flood-surface-water",
+      layerType: "rofsw",
+      stageTable: "flood_stage",
+      liveTable: "flood_layers",
+      progress,
+    });
+
+  it("gate measures the tablespace disk, not the data-root — layer 4 passes on the new disk", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    stageSurfaceWater(db);
+    const handle = gateHandle(db, progress);
+    const verdict = await handle.checkDiskGate({
+      liveFreeBytes: NEW_DISK_FREE,
+      walFreeBytes: NEW_DISK_FREE,
+      walDir: WAL_DIR,
+    });
+    expect(verdict.ok).toBe(true);
+    // The verdict names the tablespace disk, not the
+    // data-root: this filing lands on the new disk, and a
+    // gate measuring the main disk's 3.4 GB would have
+    // refused it outright.
+    expect(verdict.dataDir).toBe(LIVE_SPACE_DIR);
+    expect(verdict.dataDirSource).toBe("tablespace live_space");
+    expect(verdict.walDir).toBe(WAL_DIR);
+    expect(verdict.sameFilesystem).toBe(false);
+    expect(
+      db.calls.some(
+        (c) => c.sql.includes("pg_tablespace_location") && c.params[0] === "flood_layers",
+      ),
+    ).toBe(true);
+    expect(
+      lines.some((l) =>
+        /disk gate passed · staged 19\.2 GB \(10 rows\) · live \+19\.2 GB · WAL ~38\.5 GB · margin 5\.0 GB · needs live 24\.2 GB \+ WAL 43\.5 GB · free live 99\.0 GB on \/mnt\/additional-disk\/pg_live \(tablespace live_space\) · free WAL 99\.0 GB on \/mnt\/additional-disk\/pg_wal \(override\)/.test(
+          l,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("refusal when the live (tablespace) disk is short — the WAL disk's room does not save it", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    stageSurfaceWater(db);
+    const handle = gateHandle(db, progress);
+    let caught: unknown;
+    try {
+      await handle.checkDiskGate({
+        liveFreeBytes: 10 * GB,
+        walFreeBytes: NEW_DISK_FREE,
+        walDir: WAL_DIR,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(DiskGateRefusal);
+    expect((caught as DiskGateRefusal).code).toBe("DISK_GATE_REFUSED");
+    expect(
+      lines.some((l) =>
+        /disk gate refused · staged 19\.2 GB \(10 rows\) · live \+19\.2 GB · WAL ~38\.5 GB · margin 5\.0 GB · needs live 24\.2 GB \+ WAL 43\.5 GB · free live 10\.0 GB on \/mnt\/additional-disk\/pg_live \(tablespace live_space\) · free WAL 99\.0 GB/.test(
+          l,
+        ),
+      ),
+    ).toBe(true);
+    expect(lines.some((l) => /short live 14\.2 GB/.test(l))).toBe(true);
+    expect(
+      lines.some((l) => /staging and checkpoint left intact · resume from the swap/.test(l)),
+    ).toBe(true);
+    expect(lines.every((l) => !/fail/i.test(l))).toBe(true);
+    expect(db.stage).toHaveLength(10);
+  });
+
+  it("refusal when the WAL disk is short — the live disk's room does not save it", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    stageSurfaceWater(db);
+    const handle = gateHandle(db, progress);
+    let caught: unknown;
+    try {
+      await handle.checkDiskGate({
+        liveFreeBytes: NEW_DISK_FREE,
+        walFreeBytes: 10 * GB,
+        walDir: WAL_DIR,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(DiskGateRefusal);
+    expect((caught as DiskGateRefusal).code).toBe("DISK_GATE_REFUSED");
+    expect(lines.some((l) => /short WAL 33\.5 GB/.test(l))).toBe(true);
+    expect(
+      lines.some((l) =>
+        /free live 99\.0 GB on \/mnt\/additional-disk\/pg_live \(tablespace live_space\)/.test(l),
+      ),
+    ).toBe(true);
+    expect(lines.every((l) => !/fail/i.test(l))).toBe(true);
+    expect(db.stage).toHaveLength(10);
+  });
+
+  it("same filesystem: the combined check applies — one margin, not two", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collect();
+    stageSurfaceWater(db);
+    const handle = gateHandle(db, progress);
+    const combined =
+      SURFACE_WATER_STAGED_BYTES + 2 * SURFACE_WATER_STAGED_BYTES + DISK_GATE_SAFETY_MARGIN_BYTES;
+    const sameDir = "/fake/same-disk";
+    const verdict = await handle.checkDiskGate({
+      liveFreeBytes: combined,
+      walFreeBytes: combined,
+      liveDir: sameDir,
+      walDir: sameDir,
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.sameFilesystem).toBe(true);
+    expect(
+      lines.some((l) =>
+        /disk gate passed · staged 19\.2 GB \(10 rows\) · live \+19\.2 GB · WAL ~38\.5 GB · margin 5\.0 GB · needs 62\.7 GB · free 62\.7 GB on \/fake\/same-disk \(override\) · WAL on the same filesystem/.test(
+          l,
+        ),
+      ),
+    ).toBe(true);
+    await expect(
+      handle.checkDiskGate({
+        liveFreeBytes: combined - 1,
+        walFreeBytes: combined - 1,
+        liveDir: sameDir,
+        walDir: sameDir,
+      }),
+    ).rejects.toBeInstanceOf(DiskGateRefusal);
+  });
+
+  it("pg_default falls back to the data directory", async () => {
+    const db = createFakeDb();
+    const { progress } = collect();
+    stageSurfaceWater(db);
+    db.setLiveTablespace("pg_default", null);
+    const handle = gateHandle(db, progress);
+    const verdict = await handle.checkDiskGate({
+      liveFreeBytes: NEW_DISK_FREE,
+      walFreeBytes: NEW_DISK_FREE,
+      walDir: WAL_DIR,
+      resolveDir: () => ({ dir: "/var/lib/docker", source: "test-root" }),
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.dataDir).toBe("/var/lib/docker");
+    expect(verdict.dataDirSource).toBe("test-root");
+  });
+
+  it("evaluateDiskGateTwo boundary: each side's exact requirement passes, one byte less refuses", () => {
+    const stagedBytes = 1_000_000;
+    const liveRequired = stagedBytes + DISK_GATE_SAFETY_MARGIN_BYTES;
+    const walRequired = 2 * stagedBytes + DISK_GATE_SAFETY_MARGIN_BYTES;
+    expect(
+      evaluateDiskGateTwo({ stagedBytes, liveFreeBytes: liveRequired, walFreeBytes: walRequired })
+        .ok,
+    ).toBe(true);
+    const liveShort = evaluateDiskGateTwo({
+      stagedBytes,
+      liveFreeBytes: liveRequired - 1,
+      walFreeBytes: walRequired,
+    });
+    expect(liveShort.ok).toBe(false);
+    expect(liveShort.liveShortfallBytes).toBe(1);
+    expect(liveShort.walShortfallBytes).toBe(0);
+    const walShort = evaluateDiskGateTwo({
+      stagedBytes,
+      liveFreeBytes: liveRequired,
+      walFreeBytes: walRequired - 1,
+    });
+    expect(walShort.ok).toBe(false);
+    expect(walShort.walShortfallBytes).toBe(1);
+    expect(walShort.liveShortfallBytes).toBe(0);
+  });
 });
 
 describe("BUG-391 — file the rest, name the emptied shapes loudly", () => {

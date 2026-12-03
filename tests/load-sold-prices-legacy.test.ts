@@ -277,6 +277,12 @@ class FakeClient {
         .sort();
       return { rows: [{ edition: editions[editions.length - 1] ?? null }] as Row[] };
     }
+    // BUG-412: the disk gate measures the stage with
+    // pg_total_relation_size, and clearStaging TRUNCATEs the
+    // stage instead of DELETEing it - the fake must answer both.
+    if (/pg_total_relation_size/.test(sql)) {
+      return { rows: [{ bytes: (this.stage ?? []).length * 1024 }] };
+    }
     throw new Error(`FakeClient: unhandled SQL: ${sql}`);
   }
 }

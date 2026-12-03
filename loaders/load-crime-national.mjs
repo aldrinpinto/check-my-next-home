@@ -64,6 +64,7 @@ import yauzl from "yauzl";
 
 import { monthIndex, nationalForWindow, windowMonths } from "./load-crime.mjs";
 import { createLoaderResume } from "./loader-resume.mjs";
+import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import {
   createBatchWatch,
@@ -477,6 +478,12 @@ export async function runCountAndEmbed(
     // embedding is missing or stale.
     let embedded = 0;
     if (client && !verifyOnly) {
+      // BUG-412: the pre-filing disk gate — measure what
+      // this filing will cost against the disk before the
+      // swap starts. A refusal throws DiskGateRefusal and
+      // leaves staging + checkpoint standing; nothing live
+      // is touched.
+      await resume.checkDiskGate();
       const res = await client.query(
         "SELECT postcode, answers -> 'crime' AS crime FROM postcode_cache WHERE answers -> 'crime' IS NOT NULL",
       );
@@ -548,6 +555,11 @@ export async function runCountAndEmbed(
       resumePrep,
     };
   } catch (err) {
+    // BUG-412: a disk-gate refusal is not a filing failure —
+    // nothing was filed and the staging + checkpoint stand
+    // for the next run. Skip the failure line (and the
+    // watch's auto-resume budget) but keep the cleanup.
+    if (isDiskGateRefusal(err)) throw err;
     // BUG-265: the counting phase fails before the embed —
     // filed months are the resume state, so the resume is
     // a re-run that recounts only the unfiled months. (The
@@ -694,6 +706,15 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   main().catch((error) => {
+    // BUG-412: a gate refusal is not a failure — its own
+    // line (no "FAILED") and its own exit code, so the
+    // progress watch does not count it toward the resume
+    // guard.
+    if (isDiskGateRefusal(error)) {
+      console.error(`load-crime-national disk gate refused: ${error.message}`);
+      process.exitCode = DISK_GATE_REFUSAL_EXIT_CODE;
+      return;
+    }
     console.error(`load-crime-national FAILED: ${error.message}`);
     process.exitCode = 1;
   });
