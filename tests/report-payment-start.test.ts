@@ -588,5 +588,181 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
       });
     });
+
+    describe("panel-unmount diagnostic — the collapse records itself (BUG-398 Option A)", () => {
+      // BUG-398 Option A (4 Dec 2026, founder's choice):
+      // diagnose first. The collapse leaves no trace in
+      // any channel — onLoadError never fires, no
+      // page_error is recorded, Stripe records no error
+      // — so the panel records the collapse itself: when
+      // it unmounts while a start is in progress, one
+      // page_error carries a snapshot of the render
+      // inputs at that moment. The snapshot is booleans
+      // and counts only — never the email, the postcode
+      // or the address (the journey rule,
+      // lib/journey-events.ts). Silent: no UI change,
+      // no retry, no behaviour change.
+      //
+      // jsdom cannot reproduce the Stripe-internal race
+      // itself, so the collapse is simulated the one way
+      // the page can unmount its panel while starting:
+      // the buyer edits the delivery email while the
+      // element still loads, retiring the payment. The
+      // snapshot then names THAT cause
+      // (startedEmailMatch=false); the mystery collapse
+      // is the one where everything still matches. The
+      // tests prove the mechanism — one event, the right
+      // fields, none on a clean mount — not the cause.
+
+      function pageErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return fetchMock.mock.calls
+          .filter(([url]) => url === "/api/events")
+          .map(([, init]) => {
+            const body = (init as { body?: unknown } | undefined)?.body;
+            return JSON.parse(String(body ?? "{}")) as Record<string, unknown>;
+          })
+          .filter((body) => body.event === "page_error");
+      }
+
+      function emailInput(): HTMLInputElement {
+        const email = container.querySelector<HTMLInputElement>('input[type="email"]');
+        if (!email) throw new Error("expected the email field");
+        return email;
+      }
+
+      it("a collapse while starting records exactly one diagnostic page_error with the render snapshot", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        expect(payButton().textContent).toContain(PAYMENT_STARTING_LINE);
+        // Nothing recorded yet: the panel mounted and
+        // the start is in progress — no collapse.
+        expect(pageErrorBeacons()).toHaveLength(0);
+        // The buyer edits the delivery email while the
+        // element still loads: the payment stops
+        // counting, the panel unmounts back to the
+        // rows — the collapse — and the starting state
+        // clears through the retirement guard.
+        act(() => {
+          setInputValue(emailInput(), "someone-else@example.co.uk");
+        });
+        expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
+        expect(methodRows()).toHaveLength(2);
+        const beacons = pageErrorBeacons();
+        expect(beacons).toHaveLength(1);
+        expect(beacons[0]?.error_name).toBe("PaymentPanelUnmountDiagnostic");
+        const message = String(beacons[0]?.error_message ?? "");
+        expect(message).toContain("activeIntent=null");
+        expect(message).toContain("stripePromise=ok");
+        expect(message).toContain("emailValid=true");
+        expect(message).toContain("consentAt=present");
+        expect(message).toContain("started=present");
+        expect(message).toContain("startedEmailMatch=false");
+        expect(message).toContain("startedConsentMatch=true");
+        expect(message).toContain("elementKey=present");
+        expect(message).toContain("attempt=1");
+        // Re-renders while the panel stands unmounted
+        // record nothing more — one event per attempt.
+        await act(async () => {});
+        expect(pageErrorBeacons()).toHaveLength(1);
+      });
+
+      it("restoring the original email after a collapse re-mounts the panel against the same payment — no second intent, no second diagnostic", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        act(() => {
+          setInputValue(emailInput(), "someone-else@example.co.uk");
+        });
+        expect(methodRows()).toHaveLength(2);
+        expect(pageErrorBeacons()).toHaveLength(1);
+        expect(intentCalls()).toHaveLength(1);
+        // The buyer re-enters the email the payment was
+        // created for: the payment counts again, the
+        // panel re-mounts against it — the second tap's
+        // shape, where the form opened against the SAME
+        // payment (self-test tap 2) — and no second
+        // intent is created, no second diagnostic
+        // recorded.
+        act(() => {
+          setInputValue(emailInput(), "buyer@example.co.uk");
+        });
+        expect(methodRows()).toHaveLength(0);
+        expect(intentCalls()).toHaveLength(1);
+        expect(pageErrorBeacons()).toHaveLength(1);
+        expect(payButton().textContent).toContain("Pay £4.99");
+        expect(payButton().disabled).toBe(false);
+      });
+
+      it("a normal mount records no diagnostic — the panel mounts and reports ready with no page_error", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        expect(methodRows()).toHaveLength(0);
+        act(() => {
+          stripeTestState.onReady?.();
+        });
+        expect(payButton().textContent).toContain("Pay £4.99");
+        expect(pageErrorBeacons()).toHaveLength(0);
+      });
+
+      it("a second start after the first completes records no diagnostic", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        act(() => {
+          stripeTestState.onReady?.();
+        });
+        expect(pageErrorBeacons()).toHaveLength(0);
+        expect(intentCalls()).toHaveLength(1);
+        // The buyer unticks and re-ticks, then taps
+        // again: a fresh payment, a fresh attempt — the
+        // second start mounts cleanly and records
+        // nothing. (The mocked intent answers the same
+        // deferred promise a second time, as a fresh
+        // answer would.)
+        const consent = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        if (!consent) throw new Error("expected the consent tick");
+        act(() => {
+          consent.click();
+        });
+        act(() => {
+          consent.click();
+        });
+        const [cardAgain] = methodRows();
+        if (!cardAgain) throw new Error("expected the Card row back");
+        act(() => {
+          cardAgain.click();
+        });
+        await act(async () => {});
+        expect(intentCalls()).toHaveLength(2);
+        expect(methodRows()).toHaveLength(0);
+        expect(pageErrorBeacons()).toHaveLength(0);
+      });
+    });
   });
 });

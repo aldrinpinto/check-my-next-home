@@ -502,6 +502,11 @@ export default function ReportPaymentPage({
   const [stripeFailed, setStripeFailed] = useState(false);
   const [stripeLoadAttempt, setStripeLoadAttempt] = useState(0);
   const creatingFor = useRef<string | null>(null);
+  // BUG-398 diagnostic (Option A, 4 Dec 2026): the start
+  // attempt the diagnostic has already fired for — the
+  // collapse records ONE journey event per attempt, never
+  // one per render while the panel stands unmounted.
+  const diagnosticFiredForAttempt = useRef<number | null>(null);
   // The claim reference of the payment this page
   // started — the success surface's key, kept from the
   // intent answer in a ref of its own, so the navigation
@@ -647,6 +652,64 @@ export default function ReportPaymentPage({
   useEffect(() => {
     if (starting && activeIntent === null && !creatingFor.current) setStarting(false);
   }, [starting, activeIntent]);
+
+  // BUG-398 diagnostic (Option A, 4 Dec 2026): the
+  // panel unmounting while a start is in progress —
+  // the rows rendering instead of the panel — is the
+  // collapse itself, and no channel names it: the
+  // element's own load error never fired for it, and
+  // no code path retires the payment in this window.
+  // So the collapse records itself here, once per
+  // attempt, as a page_error carrying a snapshot of
+  // the render inputs at that moment: whether the
+  // payment and the provider promise stand, whether
+  // the email and consent still match the payment
+  // they started, and which attempt this is. The
+  // snapshot carries booleans and counts only — never
+  // the email, the postcode or the address (the
+  // journey rule, lib/journey-events.ts). The
+  // buyer-driven retirement — an email edit or an
+  // untick while the element loads — records here
+  // too, and its snapshot names it (startedEmailMatch
+  // or startedConsentMatch false); the mystery
+  // collapse is the one where everything still
+  // matches. Silent: no UI change, no retry, no
+  // behaviour change — the guard above still clears
+  // the starting state exactly as before. The
+  // creatingFor check spares the intent flight
+  // itself, where the rows quite properly stand
+  // while no payment stands yet.
+  useEffect(() => {
+    if (!starting || creatingFor.current) return;
+    if (activeIntent !== null && stripePromise !== null) return;
+    if (diagnosticFiredForAttempt.current !== attempt) {
+      diagnosticFiredForAttempt.current = attempt;
+      fireJourneyEvent("page_error", {
+        error_name: "PaymentPanelUnmountDiagnostic",
+        error_message:
+          "Panel unmounted while starting: " +
+          `activeIntent=${activeIntent === null ? "null" : "present"} ` +
+          `stripePromise=${stripePromise === null ? "null" : "ok"} ` +
+          `emailValid=${emailValid} ` +
+          `consentAt=${consentAt === null ? "null" : "present"} ` +
+          `started=${started === null ? "null" : "present"} ` +
+          `startedEmailMatch=${started === null ? "n/a" : String(started.email === normalised)} ` +
+          `startedConsentMatch=${started === null ? "n/a" : String(started.consentAt === consentAt)} ` +
+          `elementKey=${elementKey === null ? "null" : "present"} ` +
+          `attempt=${attempt}`,
+      });
+    }
+  }, [
+    starting,
+    activeIntent,
+    stripePromise,
+    emailValid,
+    consentAt,
+    started,
+    normalised,
+    elementKey,
+    attempt,
+  ]);
 
   // BUG-398 follow-up: the element is mounted and
   // usable — the fields are on screen now — so the
