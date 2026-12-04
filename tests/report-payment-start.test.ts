@@ -64,18 +64,16 @@ import { loadStripe } from "@stripe/stripe-js";
 // the tests can fire a load failure the way the
 // provider would.
 //
-// BUG-398 Gen-3 diagnostic (4 Dec 2026): the mocked
-// element also captures its onLoaderStart and
-// onChange, so the tests can fire the loader and the
-// first change the way the provider would — the
-// timeline the watchdog's snapshot names.
+// BUG-398 first-mount fix (4 Dec 2026): the mocked
+// element also captures the options it is handed, so
+// the tests can assert the layout the page asks the
+// provider for — tabs, with the tapped method first.
 const stripeTestState = vi.hoisted(() => ({
   onReady: null as (() => void) | null,
   onLoadError: null as
     | ((event: { elementType: "payment"; error: { message?: string; code?: string } }) => void)
     | null,
-  onLoaderStart: null as ((event: { elementType: "payment" }) => void) | null,
-  onChange: null as ((event: { complete: boolean }) => void) | null,
+  options: null as { paymentMethodOrder?: string[]; layout?: string } | null,
   stripe: null as unknown,
 }));
 
@@ -96,13 +94,11 @@ vi.mock("@stripe/react-stripe-js", () => ({
       elementType: "payment";
       error: { message?: string; code?: string };
     }) => void;
-    onLoaderStart?: (event: { elementType: "payment" }) => void;
-    onChange?: (event: { complete: boolean }) => void;
+    options?: { paymentMethodOrder?: string[]; layout?: string };
   }) => {
     stripeTestState.onReady = props.onReady ?? null;
     stripeTestState.onLoadError = props.onLoadError ?? null;
-    stripeTestState.onLoaderStart = props.onLoaderStart ?? null;
-    stripeTestState.onChange = props.onChange ?? null;
+    stripeTestState.options = props.options ?? null;
     return null;
   },
   useStripe: () => stripeTestState.stripe,
@@ -157,8 +153,7 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
     container.remove();
     stripeTestState.onReady = null;
     stripeTestState.onLoadError = null;
-    stripeTestState.onLoaderStart = null;
-    stripeTestState.onChange = null;
+    stripeTestState.options = null;
     stripeTestState.stripe = null;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1102,62 +1097,34 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
       });
     });
 
-    describe("five-second snapshot — the watchdog records the element's state on every start (BUG-398 Gen-3b)", () => {
-      // BUG-398 Gen-3b (4 Dec 2026): the Gen-3
-      // watchdog only recorded where the element
-      // never reported ready — and it never fired,
-      // which is itself consistent with ready
-      // firing and the panel vanishing afterwards.
-      // So the snapshot is unconditional now: five
-      // seconds after a payment stands, the record
-      // is made on every start, ready or not, and
-      // its own fields say whether ready fired.
-      // The snapshot names where the first mount
-      // stopped — whether the loader began, whether
-      // a load error or a first change fired,
-      // whether the provider promise resolved,
-      // whether an element iframe exists in the
-      // document — with booleans and counts only,
-      // never the email, the postcode or the
-      // address (the journey rule,
-      // lib/journey-events.ts).
+    describe("first-mount fields — the element opens in tabs layout (BUG-398 fix)", () => {
+      // BUG-398 fix (4 Dec 2026): the provider's
+      // default layout changed (its 2025-03-31
+      // change) from tabs to an accordion that
+      // collapses when multiple payment methods are
+      // displayed — so the first mount showed only
+      // the method rows and the card fields stayed
+      // hidden until a row was tapped. The page
+      // passed no layout at all, so it took the
+      // new default. The fix pins the layout to
+      // tabs, the layout this page was designed
+      // around and the provider's own migration
+      // guidance for the change: the first
+      // method's fields are on screen from the
+      // first mount. The mocked element captures
+      // the options it is handed, so the proof
+      // here is what the page asks the provider
+      // for — the provider's own rendering is
+      // proven live by the parent, not here.
       //
-      // The five-second wait is driven with fake
-      // timers, so no case sleeps for real: the
-      // describe fakes setTimeout/clearTimeout only
-      // (vi.useFakeTimers with the defaults would
-      // also fake Date — harmless here, but nothing
-      // in these cases needs it). The watchdog's own
-      // clock is performance.now, which fake timers
-      // leave real, so the timeline offsets stay
-      // real millisecond counts.
-      beforeEach(() => {
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      });
-
-      afterEach(() => {
-        vi.useRealTimers();
-      });
-
-      function pageErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
-        return fetchMock.mock.calls
-          .filter(([url]) => url === "/api/events")
-          .map(([, init]) => {
-            const body = (init as { body?: unknown } | undefined)?.body;
-            return JSON.parse(String(body ?? "{}")) as Record<string, unknown>;
-          })
-          .filter((body) => body.event === "page_error");
-      }
-
-      function snapshotBeacons(): { error_name?: unknown; error_message?: unknown }[] {
-        return pageErrorBeacons().filter(
-          (body) => body.error_name === "PaymentElementFiveSecondSnapshot",
-        );
-      }
-
-      function loadErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
-        return pageErrorBeacons().filter((body) => body.error_name === "PaymentElementLoadError");
-      }
+      // The options object is memoised on the
+      // preference, so a re-render after the
+      // mount (the ready event clearing
+      // Starting…) must hand the element the
+      // same object — a new object per render
+      // would hand the element fresh options
+      // and could leave the tabs unexpanded
+      // again.
 
       function fillEmailAndTick() {
         const email = container.querySelector<HTMLInputElement>('input[type="email"]');
@@ -1182,7 +1149,7 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         });
       }
 
-      async function startPayment() {
+      async function startPaymentOnCardRow() {
         renderPage();
         fillEmailAndTick();
         const [cardRow] = methodRows();
@@ -1193,132 +1160,35 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         stripeTestState.stripe = { fakeStripe: true };
         await resolveIntentOk();
         await act(async () => {});
-        expect(payButton().textContent).toContain(PAYMENT_STARTING_LINE);
       }
 
-      function advanceWatchdog() {
-        act(() => {
-          vi.advanceTimersByTime(5000);
-        });
-      }
-
-      it("a start whose element never reports ready records exactly one snapshot page_error with the snapshot", async () => {
-        await startPayment();
-        // Nothing recorded yet: the five seconds
-        // have not passed, and the element may still
-        // report ready.
-        expect(snapshotBeacons()).toHaveLength(0);
-        advanceWatchdog();
-        const beacons = snapshotBeacons();
-        expect(beacons).toHaveLength(1);
-        expect(beacons[0]?.error_name).toBe("PaymentElementFiveSecondSnapshot");
-        const message = String(beacons[0]?.error_message ?? "");
-        expect(message).toContain("loaderStarted=false");
-        expect(message).toContain("loaderMs=-");
-        expect(message).toContain("loadErrorFired=false");
-        expect(message).toContain("changeFired=false");
-        expect(message).toContain("readyFired=false");
-        expect(message).toContain("readyMs=-");
-        expect(message).toContain("stripeResolved=true");
-        expect(message).toContain("stripeFailed=false");
-        // jsdom mounts no provider iframe: the
-        // snapshot names its absence, as live it
-        // would name its presence.
-        expect(message).toContain("iframePresent=false");
-        expect(message).toContain("panelMounted=true");
-        expect(message).toContain("attempt=1");
-        expect(message).toContain("mount=1");
-        expect(message).toContain("stripeScriptPresent=false");
-        // The journey message cap is 300 characters.
-        expect(message.length).toBeLessThanOrEqual(300);
-        // One record per attempt: a further five
-        // seconds records nothing more.
-        advanceWatchdog();
-        expect(snapshotBeacons()).toHaveLength(1);
+      it("one tap on the Card row hands the element tabs layout with card first", async () => {
+        await startPaymentOnCardRow();
+        expect(stripeTestState.options?.layout).toBe("tabs");
+        expect(stripeTestState.options?.paymentMethodOrder).toEqual(["card", "revolut_pay"]);
       });
 
-      it("a loader that starts without ready records the loader's offset", async () => {
-        await startPayment();
+      it("one tap on Pay hands the element tabs layout with the provider's default order", async () => {
+        renderPage();
+        fillEmailAndTick();
         act(() => {
-          stripeTestState.onLoaderStart?.({ elementType: "payment" });
+          payButton().click();
         });
-        advanceWatchdog();
-        const beacons = snapshotBeacons();
-        expect(beacons).toHaveLength(1);
-        const message = String(beacons[0]?.error_message ?? "");
-        expect(message).toContain("loaderStarted=true");
-        expect(message).toMatch(/loaderMs=\d+/);
-        expect(message).toContain("loadErrorFired=false");
-        expect(message).toContain("changeFired=false");
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        await act(async () => {});
+        expect(stripeTestState.options?.layout).toBe("tabs");
+        expect(stripeTestState.options?.paymentMethodOrder).toBeUndefined();
       });
 
-      it("a first change without ready records the change's offset", async () => {
-        await startPayment();
-        act(() => {
-          stripeTestState.onChange?.({ complete: false });
-        });
-        advanceWatchdog();
-        const beacons = snapshotBeacons();
-        expect(beacons).toHaveLength(1);
-        const message = String(beacons[0]?.error_message ?? "");
-        expect(message).toContain("loaderStarted=false");
-        expect(message).toContain("changeFired=true");
-        expect(message).toMatch(/changeMs=\d+/);
-      });
-
-      it("onReady firing still records exactly one snapshot — the normal success path is no longer silent", async () => {
-        await startPayment();
+      it("the options object is the same across the mount's own re-render", async () => {
+        await startPaymentOnCardRow();
+        const mounted = stripeTestState.options;
+        expect(mounted).not.toBeNull();
         act(() => {
           stripeTestState.onReady?.();
         });
-        expect(payButton().textContent).toContain("Pay £4.99");
-        // Nothing recorded yet: the five seconds
-        // have not passed since the last re-arm.
-        expect(snapshotBeacons()).toHaveLength(0);
-        advanceWatchdog();
-        const beacons = snapshotBeacons();
-        expect(beacons).toHaveLength(1);
-        const message = String(beacons[0]?.error_message ?? "");
-        expect(message).toContain("readyFired=true");
-        expect(message).toMatch(/readyMs=\d+/);
-        expect(message).toContain("panelMounted=true");
-        // One record per attempt: a further five
-        // seconds records nothing more.
-        advanceWatchdog();
-        expect(snapshotBeacons()).toHaveLength(1);
-        expect(pageErrorBeacons()).toHaveLength(1);
-      });
-
-      it("no start at all records nothing", async () => {
-        renderPage();
-        advanceWatchdog();
-        expect(snapshotBeacons()).toHaveLength(0);
-        expect(pageErrorBeacons()).toHaveLength(0);
-      });
-
-      it("a start whose element reports a load error still records one snapshot page_error with the load error named", async () => {
-        await startPayment();
-        act(() => {
-          stripeTestState.onLoadError?.({
-            elementType: "payment",
-            error: { message: "Failed to load the Payment Element", code: "load_error" },
-          });
-        });
-        expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
-        // The load error's own record stands, and
-        // the unready clearing beside it — both
-        // before the watchdog fires.
-        expect(loadErrorBeacons()).toHaveLength(1);
-        advanceWatchdog();
-        const beacons = snapshotBeacons();
-        expect(beacons).toHaveLength(1);
-        const message = String(beacons[0]?.error_message ?? "");
-        expect(message).toContain("loadErrorFired=true");
-        expect(message).toMatch(/loadErrMs=\d+/);
-        expect(message).toContain("stripeFailed=true");
-        // The load error's record is unaffected by
-        // the watchdog firing beside it.
-        expect(loadErrorBeacons()).toHaveLength(1);
+        expect(stripeTestState.options).toBe(mounted);
       });
     });
   });

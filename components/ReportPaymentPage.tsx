@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { loadStripe, type Stripe, type StripeError } from "@stripe/stripe-js";
+import {
+  loadStripe,
+  type Stripe,
+  type StripeError,
+  type StripePaymentElementOptions,
+} from "@stripe/stripe-js";
 import { Elements, PaymentElement, useElements, useStripe } from "@stripe/react-stripe-js";
 
 import { isEmailShape, normaliseEmail, type GiftGoneReason } from "../lib/gift";
@@ -159,35 +164,6 @@ function stripePromiseFor(key: string): Promise<Stripe | null> {
   return promise;
 }
 
-// BUG-398 Gen-3 diagnostic (4 Dec 2026): the
-// element timeline's clock — performance.now where
-// it exists (the browser), Date.now where it does
-// not. The offsets are millisecond counts from the
-// tap that set the attempt, never wall-clock times.
-function elementClockMs(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
-}
-
-// BUG-398 Gen-3 diagnostic (4 Dec 2026): whether
-// an element iframe exists in the document — the
-// provider mounts the card fields inside one, so
-// its absence at the watchdog's firing names the
-// element never mounting, and its presence names
-// the element mounting but never reporting ready.
-// Defensive throughout: a check that throws (or
-// runs where there is no document) answers false,
-// never throws into the watchdog.
-function hasStripeIframe(): boolean {
-  try {
-    if (typeof document === "undefined") return false;
-    return [...document.querySelectorAll("iframe")].some(
-      (frame) => /stripe/i.test(frame.src ?? "") || /stripe/i.test(frame.name ?? ""),
-    );
-  } catch {
-    return false;
-  }
-}
-
 // BUG-398 Gen-2 diagnostic (4 Dec 2026): Gen-1 proved
 // the collapse never crosses its tripwire — no code
 // path nulls the payment or the provider promise
@@ -217,28 +193,6 @@ export function resetReportPaymentDiagnosticsForTests(): void {
   reportPaymentStartedAttempt = 0;
 }
 
-// BUG-398 Gen-3 diagnostic (4 Dec 2026): the
-// element's lifecycle timeline for one attempt —
-// whether each event fired, and at what millisecond
-// offset from the tap that set the attempt (the
-// startMs the tap stamps). A null offset means the
-// event never fired for this attempt. stripeResolved
-// is tracked by the provider watcher below (the
-// promise resolved to a real provider object, not
-// null); stripeScriptPresent is read at the tap
-// (window.Stripe exists — the provider script is
-// already loaded, so a later tap reuses it, while a
-// first tap loads it with the start).
-type ElementTimeline = {
-  startMs: number;
-  loaderStartMs: number | null;
-  readyMs: number | null;
-  loadErrorMs: number | null;
-  changeMs: number | null;
-  stripeScriptPresent: boolean;
-  stripeResolved: boolean;
-};
-
 function PaySection({
   view,
   payLabel,
@@ -246,8 +200,6 @@ function PaySection({
   starting,
   onElementReady,
   onElementLoadError,
-  onElementLoaderStart,
-  onElementChange,
   orderRef,
   preferredMethod,
   onPaid,
@@ -278,18 +230,6 @@ function PaySection({
   // failed UI and records the error, and the payment
   // stands for the retry.
   onElementLoadError: (event: { elementType: "payment"; error: StripeError }) => void;
-  // BUG-398 Gen-3 diagnostic: fired by the element
-  // when its loader UI mounts to the DOM — the
-  // parent stamps the timeline with it, so the
-  // watchdog's snapshot can tell a loader that
-  // began from one that never did.
-  onElementLoaderStart: () => void;
-  // BUG-398 Gen-3 diagnostic: fired by the element
-  // on its first change — the parent stamps the
-  // timeline with it, so the watchdog's snapshot
-  // can tell an element that lived from one that
-  // never became interactive.
-  onElementChange: () => void;
   // BUG-367: the method the buyer tapped on the
   // method rows, or null where no row was tapped
   // (Pay itself carries no preference) — handed
@@ -322,8 +262,27 @@ function PaySection({
   // an invented one). Memoised on the preference so
   // the element is not handed a new options object
   // on every render.
-  const paymentElementOptions = useMemo(
-    () => ({ paymentMethodOrder: paymentMethodOrderFor(preferredMethod) }),
+  // BUG-398 first-mount fix (4 Dec 2026): the layout
+  // is pinned to tabs. The provider's default layout
+  // is no longer tabs: its 2025-03-31 change made
+  // the default an accordion, and leaving
+  // defaultCollapsed undefined now collapses when
+  // multiple payment methods are displayed — which
+  // is exactly the collapse this page showed (the
+  // element ready, mounted, its method rows visible,
+  // its card fields hidden until a row is tapped).
+  // Tabs is the layout this page was designed
+  // around — the first method's fields on screen
+  // from the first mount — and the provider's own
+  // migration guidance for the change ("set the
+  // layout value to tabs"). The option is fixed, not
+  // preference-driven, so it never changes the
+  // memo's identity across the mount.
+  const paymentElementOptions = useMemo<StripePaymentElementOptions>(
+    () => ({
+      paymentMethodOrder: paymentMethodOrderFor(preferredMethod),
+      layout: "tabs",
+    }),
     [preferredMethod],
   );
   // BUG-341: the ONE source of truth for card-field
@@ -419,17 +378,6 @@ function PaySection({
         // leaving the page stuck on "Starting…" with
         // no record of why.
         onLoadError={onElementLoadError}
-        // BUG-398 Gen-3 diagnostic: the loader
-        // starting is the first thing the element
-        // does — the parent stamps the timeline
-        // with it (see onElementLoaderStart,
-        // below), so the watchdog can tell a
-        // loader that began from one that never
-        // did. Per the installed provider types
-        // (react-stripe-js 7.1.0),
-        // PaymentElementProps carries
-        // onLoaderStart.
-        onLoaderStart={onElementLoaderStart}
         onChange={(event) => {
           // BUG-341: the change event carries no error
           // — only empty, complete, collapsed and value
@@ -440,11 +388,6 @@ function PaySection({
           // can stand. The error itself arrives on the
           // fieldchange event below.
           if (event.complete) setCardError(null);
-          // BUG-398 Gen-3 diagnostic: a change means
-          // the element is alive and interactive —
-          // the parent stamps the timeline with the
-          // first one (see onElementChange, below).
-          onElementChange();
         }}
         onFieldChange={(event) => {
           // BUG-341: every field change refreshes the
@@ -641,34 +584,6 @@ export default function ReportPaymentPage({
   // clearing happened while the payment was retired,
   // and the payment was restored after.
   const prevStartingForDiagnostic = useRef(false);
-  // BUG-398 Gen-3 diagnostic (4 Dec 2026): the
-  // element timeline for the current attempt (see
-  // ElementTimeline, above) — reset when a new
-  // start begins in startPayment, written by the
-  // element's own events (loader start, ready,
-  // load error, first change) and by the provider
-  // watcher (stripeResolved), and read by the
-  // watchdog below when no ready arrives in five
-  // seconds. A ref, never state: the timeline is
-  // diagnostic only and must never re-render the
-  // page.
-  const elementTimeline = useRef<ElementTimeline>({
-    startMs: 0,
-    loaderStartMs: null,
-    readyMs: null,
-    loadErrorMs: null,
-    changeMs: null,
-    stripeScriptPresent: false,
-    stripeResolved: false,
-  });
-  // BUG-398 Gen-3b diagnostic (4 Dec 2026): the
-  // start attempt the five-second snapshot has
-  // already fired for — the snapshot records ONE
-  // journey event per attempt, never one per
-  // re-arm while the payment stands. Reset when a
-  // new start begins in startPayment, alongside
-  // the ready flag.
-  const snapshotFiredForAttempt = useRef<number | null>(null);
   // The claim reference of the payment this page
   // started — the success surface's key, kept from the
   // intent answer in a ref of its own, so the navigation
@@ -746,31 +661,6 @@ export default function ReportPaymentPage({
     return typeof window !== "undefined" && elementKey ? stripePromiseFor(elementKey) : null;
   }, [elementKey, stripeLoadAttempt]);
 
-  // BUG-398 Gen-3 diagnostic (4 Dec 2026): reset
-  // the element timeline for a new start — the
-  // offsets run from the tap that sets the attempt,
-  // and the script presence is read then: on a
-  // first tap the provider script may not exist yet
-  // (it loads with the start), on a later tap it is
-  // cached. Called in startPayment, after the
-  // guards, so only a genuine new start resets it
-  // — a second tap on the standing payment (the
-  // guard's early return) leaves the timeline
-  // alone.
-  function resetElementTimeline() {
-    elementTimeline.current = {
-      startMs: elementClockMs(),
-      loaderStartMs: null,
-      readyMs: null,
-      loadErrorMs: null,
-      changeMs: null,
-      stripeScriptPresent:
-        typeof window !== "undefined" &&
-        typeof (window as unknown as { Stripe?: unknown }).Stripe !== "undefined",
-      stripeResolved: false,
-    };
-  }
-
   // BUG-326: watch the provider promise's resolution.
   // A null resolution is the script failing to load —
   // the card panel cannot mount, and the page must
@@ -788,21 +678,11 @@ export default function ReportPaymentPage({
     setStripeFailed(false);
   }
   useEffect(() => {
-    // BUG-398 Gen-3: a new provider promise is
-    // unresolved until its .then runs — the
-    // watchdog reads this, so it resets with the
-    // promise, before the early return below.
-    elementTimeline.current.stripeResolved = false;
     if (!stripePromise) return;
     let live = true;
     stripePromise
       .then((stripe) => {
         if (!live) return;
-        // BUG-398 Gen-3: the promise resolved to a
-        // real provider object — the element had a
-        // provider to mount from — or to null, the
-        // script failing to load.
-        elementTimeline.current.stripeResolved = stripe !== null;
         setStripeFailed(stripe === null);
         // BUG-398 follow-up: a failed load can never
         // leave the page stuck on "Starting…" — no
@@ -981,88 +861,6 @@ export default function ReportPaymentPage({
     });
   }, [starting, activeIntent, stripePromise, elementKey, attempt, stripeFailed]);
 
-  // BUG-398 Gen-3b diagnostic (4 Dec 2026): the
-  // watchdog on the element reporting ready, made
-  // unconditional. Gen-3 only recorded where ready
-  // never arrived — and it never fired, which is
-  // itself consistent with ready firing and the
-  // panel vanishing afterwards. So this effect
-  // records the five-second snapshot on EVERY
-  // start, ready or not: the snapshot's own
-  // fields say whether ready fired. The timer arms
-  // when the payment stands (the element cannot be
-  // ready before that) and re-arms whenever its
-  // inputs change — a load error or a starting
-  // clear re-arms it, so the collapse clearing
-  // starting still gets its five seconds, and a
-  // retry re-mount gets a fresh window. It never
-  // fires where no payment stands, and it records
-  // exactly once per attempt: a later ready does
-  // not retract the record, and a ready that
-  // arrives after the snapshot fired is not added
-  // to it — the record stands as taken. The
-  // snapshot names where the first mount stopped:
-  // the loader began (and when), a load error or a
-  // first change fired (and when), whether ready
-  // fired (and when), the provider promise
-  // resolved, the failed flag, an element iframe in
-  // the document, the panel branch rendering, the
-  // attempt, the mount count, and whether the
-  // provider script was already loaded at the tap.
-  // Booleans and counts only — never the email,
-  // the postcode or the address (the journey rule,
-  // lib/journey-events.ts) — and under the
-  // 300-character message cap. The reading: ready
-  // fired with the panel mounted and no iframe is
-  // the panel vanishing after ready; ready never
-  // fired with an iframe present is the element
-  // mounted but never ready (a provider-side
-  // hang); no iframe is the element never
-  // mounting; no loader start is the element never
-  // beginning to load. Silent: no UI change, no
-  // retry, no behaviour change — the timer is
-  // cleared on unmount and on every re-arm.
-  //
-  // Recording: the snapshot travels as a page_error
-  // named PaymentElementFiveSecondSnapshot — the
-  // journey route's only event type that carries a
-  // name and a message (app/api/events/route.ts;
-  // the non-error client events carry no message
-  // field, and the catalogue is pinned). It is a
-  // diagnostic record, not a buyer-visible error,
-  // but it does land under page_error: the first
-  // one sends the first-seen alert email, and ten
-  // or more in an hour can send a spike alert (the
-  // D45 thresholds), so every production start
-  // counts toward them while this diagnostic is
-  // deployed.
-  useEffect(() => {
-    if (activeIntent === null || stripePromise === null) return;
-    const attemptAtArm = attempt;
-    const timer = setTimeout(() => {
-      if (snapshotFiredForAttempt.current === attemptAtArm) return;
-      snapshotFiredForAttempt.current = attemptAtArm;
-      const timeline = elementTimeline.current;
-      const ms = (value: number | null) => (value === null ? "-" : String(value));
-      fireJourneyEvent("page_error", {
-        error_name: "PaymentElementFiveSecondSnapshot",
-        error_message:
-          "Element state 5s after start: " +
-          `loaderStarted=${timeline.loaderStartMs !== null} loaderMs=${ms(timeline.loaderStartMs)} ` +
-          `loadErrorFired=${timeline.loadErrorMs !== null} loadErrMs=${ms(timeline.loadErrorMs)} ` +
-          `changeFired=${timeline.changeMs !== null} changeMs=${ms(timeline.changeMs)} ` +
-          `readyFired=${readyFiredForAttempt.current} readyMs=${ms(timeline.readyMs)} ` +
-          `stripeResolved=${timeline.stripeResolved} stripeFailed=${stripeFailed} ` +
-          `iframePresent=${hasStripeIframe()} panelMounted=${activeIntent !== null && stripePromise !== null} ` +
-          `attempt=${attemptAtArm} mount=${reportPaymentMountCount} ` +
-          `stripeScriptPresent=${timeline.stripeScriptPresent}`,
-      });
-    }, 5000);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [attempt, activeIntent, stripePromise, starting, stripeFailed]);
-
   // BUG-398 follow-up: the element is mounted and
   // usable — the fields are on screen now — so the
   // starting state leaves. The only signal that ends
@@ -1070,15 +868,8 @@ export default function ReportPaymentPage({
   // BUG-398 Gen-2: the ready event is also the
   // tripwire's alibi — starting clearing after it
   // is the normal success path, never the collapse.
-  // BUG-398 Gen-3b: the ready event also stamps
-  // the timeline — the snapshot's ready fields
-  // are this offset, so a ready that arrives
-  // before the snapshot fires is named in it.
   function onElementReady() {
     readyFiredForAttempt.current = true;
-    elementTimeline.current.readyMs = Math.round(
-      elementClockMs() - elementTimeline.current.startMs,
-    );
     setStarting(false);
   }
 
@@ -1107,48 +898,12 @@ export default function ReportPaymentPage({
       (error?.code
         ? `Payment Element load failed (${error.code})`
         : "Payment Element failed to load");
-    // BUG-398 Gen-3b: the load error stamps the
-    // timeline — the snapshot names it, so a
-    // snapshot after a load error is
-    // distinguishable from one where the element
-    // simply never loaded.
-    elementTimeline.current.loadErrorMs = Math.round(
-      elementClockMs() - elementTimeline.current.startMs,
-    );
     setStripeFailed(true);
     setStarting(false);
     fireJourneyEvent("page_error", {
       error_name: "PaymentElementLoadError",
       error_message: message,
     });
-  }
-
-  // BUG-398 Gen-3 diagnostic (4 Dec 2026): the
-  // loader starting stamps the timeline — the first
-  // loader start wins, so a re-mount under the same
-  // attempt cannot overwrite the first mount's
-  // offset.
-  function onElementLoaderStart() {
-    if (elementTimeline.current.loaderStartMs === null) {
-      elementTimeline.current.loaderStartMs = Math.round(
-        elementClockMs() - elementTimeline.current.startMs,
-      );
-    }
-  }
-
-  // BUG-398 Gen-3 diagnostic (4 Dec 2026): the
-  // first change stamps the timeline — the element
-  // is alive and interactive, so a later no-ready
-  // record carrying a change offset names an
-  // element that lived and never reported ready.
-  // Only the first change counts: the timeline is
-  // the first mount's story, not a change log.
-  function onElementChange() {
-    if (elementTimeline.current.changeMs === null) {
-      elementTimeline.current.changeMs = Math.round(
-        elementClockMs() - elementTimeline.current.startMs,
-      );
-    }
   }
 
   // BUG-335: the paid flow starts ONLY here, on the
@@ -1178,13 +933,6 @@ export default function ReportPaymentPage({
     // from the previous attempt can never alibi the
     // next one.
     readyFiredForAttempt.current = false;
-    // BUG-398 Gen-3b: a new start is a new timeline
-    // and a new snapshot window — the offsets run
-    // from this tap, and the snapshot guard resets
-    // with the attempt, so the next start gets its
-    // own record.
-    resetElementTimeline();
-    snapshotFiredForAttempt.current = null;
     // BUG-398 follow-up: whether this start produced
     // a payment — the finally below clears the
     // starting state only where it did not. A payment
@@ -1717,8 +1465,6 @@ export default function ReportPaymentPage({
                         starting={starting}
                         onElementReady={onElementReady}
                         onElementLoadError={onElementLoadError}
-                        onElementLoaderStart={onElementLoaderStart}
-                        onElementChange={onElementChange}
                         orderRef={activeIntent.intentId || null}
                         preferredMethod={preferredMethod}
                         onPaid={() => {
