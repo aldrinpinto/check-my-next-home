@@ -3,7 +3,9 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import ReportPaymentPage from "../components/ReportPaymentPage";
+import ReportPaymentPage, {
+  resetReportPaymentDiagnosticsForTests,
+} from "../components/ReportPaymentPage";
 import type { ReportDoorIdentity } from "../lib/report-door";
 import {
   buildReportPaymentView,
@@ -116,6 +118,13 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
   let resolveIntent!: (value: unknown) => void;
 
   beforeEach(() => {
+    // BUG-398 Gen-2: the module diagnostic state
+    // (mount count, started flag) lives for the page
+    // load, so it resets before every case — without
+    // this, a payment started in one case would
+    // false-fire the remount tripwire on the next
+    // case's mount.
+    resetReportPaymentDiagnosticsForTests();
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -544,9 +553,17 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         // stores nothing with whitespace as a name),
         // on the /report route.
         const beacons = pageErrorBeacons();
-        expect(beacons).toHaveLength(1);
+        expect(beacons).toHaveLength(2);
         expect(beacons[0]?.error_name).toBe("PaymentElementLoadError");
         expect(beacons[0]?.error_message).toContain("Failed to load the Payment Element");
+        // BUG-398 Gen-2: the load error clears
+        // starting while the payment stands and the
+        // element never reported ready, so Tripwire A
+        // records that clearing too — stripeFailed
+        // true names it as the known load-error
+        // clearing, not the mystery collapse.
+        expect(beacons[1]?.error_name).toBe("PaymentStartClearedUnready");
+        expect(String(beacons[1]?.error_message ?? "")).toContain("stripeFailed=true");
       });
 
       it("Try again after a load error stands starting again until onReady, against the same payment", async () => {
@@ -762,6 +779,312 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         expect(intentCalls()).toHaveLength(2);
         expect(methodRows()).toHaveLength(0);
         expect(pageErrorBeacons()).toHaveLength(0);
+      });
+    });
+
+    describe("starting cleared unready — the collapse records itself (BUG-398 Gen-2 Tripwire A)", () => {
+      // BUG-398 Gen-2 (4 Dec 2026): Gen-1 proved the
+      // collapse never crosses its tripwire — no code
+      // path nulls the payment or the provider promise
+      // while starting stands. So the collapse must
+      // clear starting some other way, and Tripwire A
+      // watches exactly that: starting transitioning
+      // true to false while the payment stands, the
+      // intent fetch settled, and the element never
+      // reported ready. The snapshot carries booleans
+      // and counts only — never the email, the
+      // postcode or the address (the journey rule,
+      // lib/journey-events.ts) — and its stripeFailed
+      // flag names which clearing this was: the known
+      // watcher and load-error clearings carry it
+      // true, the mystery collapse carries it false.
+      //
+      // jsdom cannot reproduce the provider-internal
+      // race itself, so the positive test drives the
+      // tripwire through the one clearer the harness
+      // can produce while the payment stands and
+      // ready never fired — the element load error.
+      // The stripeFailed=false case is the production
+      // mystery itself: no in-component clearer
+      // produces it (every clearer that keeps the
+      // payment standing either reports ready or sets
+      // stripeFailed), which is why Gen-2 watches for
+      // it live. The tests prove the mechanism — one
+      // event, the right fields, none on the paths
+      // that must stay silent — not the cause.
+
+      function pageErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return fetchMock.mock.calls
+          .filter(([url]) => url === "/api/events")
+          .map(([, init]) => {
+            const body = (init as { body?: unknown } | undefined)?.body;
+            return JSON.parse(String(body ?? "{}")) as Record<string, unknown>;
+          })
+          .filter((body) => body.event === "page_error");
+      }
+
+      function clearedUnreadyBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return pageErrorBeacons().filter(
+          (body) => body.error_name === "PaymentStartClearedUnready",
+        );
+      }
+
+      function fillEmailAndTick() {
+        const email = container.querySelector<HTMLInputElement>('input[type="email"]');
+        const consent = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        if (!email || !consent) throw new Error("expected the email field and the consent tick");
+        act(() => {
+          setInputValue(email, "buyer@example.co.uk");
+          consent.click();
+        });
+      }
+
+      async function resolveIntentOk(publishableKey = "pk_test_throwaway") {
+        await act(async () => {
+          resolveIntent({
+            ok: true,
+            json: async () => ({
+              clientSecret: "pi_test_secret",
+              intentId: "pi_test_123",
+              publishableKey,
+            }),
+          });
+        });
+      }
+
+      function emailInput(): HTMLInputElement {
+        const email = container.querySelector<HTMLInputElement>('input[type="email"]');
+        if (!email) throw new Error("expected the email field");
+        return email;
+      }
+
+      it("starting clearing on an element load error records exactly one unready-clearing page_error with the snapshot", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        await act(async () => {});
+        expect(stripeTestState.onLoadError).not.toBeNull();
+        expect(payButton().textContent).toContain(PAYMENT_STARTING_LINE);
+        // Nothing recorded yet: the payment stands and
+        // starting stands with it — no clearing.
+        expect(clearedUnreadyBeacons()).toHaveLength(0);
+        // The element fails to load: the provider's own
+        // load error clears starting while the payment
+        // stands and the element never reported ready —
+        // the tripwire's shape, with stripeFailed true
+        // naming the known clearing.
+        act(() => {
+          stripeTestState.onLoadError?.({
+            elementType: "payment",
+            error: { message: "Failed to load the Payment Element", code: "load_error" },
+          });
+        });
+        expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
+        const beacons = clearedUnreadyBeacons();
+        expect(beacons).toHaveLength(1);
+        expect(beacons[0]?.error_name).toBe("PaymentStartClearedUnready");
+        const message = String(beacons[0]?.error_message ?? "");
+        expect(message).toContain("activeIntent=present");
+        expect(message).toContain("stripePromise=ok");
+        expect(message).toContain("elementKey=present");
+        expect(message).toContain("attempt=1");
+        expect(message).toContain("stripeFailed=true");
+        expect(message).toContain("readyFired=false");
+        expect(message).toContain("mount=1");
+        // The load error's own record stands beside
+        // it — two records, each naming its own
+        // clearing — and re-renders record nothing
+        // more: one event per attempt.
+        expect(pageErrorBeacons()).toHaveLength(2);
+        await act(async () => {});
+        expect(clearedUnreadyBeacons()).toHaveLength(1);
+      });
+
+      it("onReady clearing starting records nothing — the normal success path stays silent", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        expect(payButton().textContent).toContain(PAYMENT_STARTING_LINE);
+        act(() => {
+          stripeTestState.onReady?.();
+        });
+        expect(payButton().textContent).toContain("Pay £4.99");
+        expect(clearedUnreadyBeacons()).toHaveLength(0);
+        expect(pageErrorBeacons()).toHaveLength(0);
+      });
+
+      it("a buyer retiring the payment by editing the email records no unready clearing — the clearing happened while the payment was retired", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        expect(payButton().textContent).toContain(PAYMENT_STARTING_LINE);
+        act(() => {
+          setInputValue(emailInput(), "someone-else@example.co.uk");
+        });
+        expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
+        expect(methodRows()).toHaveLength(2);
+        // The retirement is Gen-1's record, not this
+        // tripwire's: starting cleared while the
+        // payment was retired, so Tripwire A stays
+        // silent.
+        expect(clearedUnreadyBeacons()).toHaveLength(0);
+        const beacons = pageErrorBeacons();
+        expect(beacons).toHaveLength(1);
+        expect(beacons[0]?.error_name).toBe("PaymentPanelUnmountDiagnostic");
+      });
+
+      it("a failed start records no unready clearing — no payment stands", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        expect(cardRow.textContent).toContain(PAYMENT_STARTING_LINE);
+        await act(async () => {
+          resolveIntent({
+            ok: false,
+            json: async () => ({ error: "start_failed" }),
+          });
+        });
+        expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
+        expect(container.textContent).toContain(PAYMENT_START_FAILED_LINE);
+        expect(methodRows()).toHaveLength(2);
+        expect(clearedUnreadyBeacons()).toHaveLength(0);
+        expect(pageErrorBeacons()).toHaveLength(0);
+      });
+    });
+
+    describe("page remounted — the remount records itself (BUG-398 Gen-2 Tripwire B)", () => {
+      // BUG-398 Gen-2 (4 Dec 2026): the second place
+      // Gen-1 cannot see. A remount rebuilds the page
+      // with fresh state — starting false, no payment
+      // standing in state — so the rows render and the
+      // Gen-1 effect, which only fires while starting
+      // stands, never runs. The module mount count and
+      // the started flag name it: a mount that finds a
+      // payment was already started in this page load
+      // is a remount after a start. The flag is
+      // consumed on the record, so it fires once per
+      // remount; a first mount finds no payment and
+      // records nothing, and a full page reload resets
+      // the module state, so a reload cannot
+      // false-fire this. The snapshot carries counts
+      // only — the attempt the payment was started
+      // under, and the mount count.
+      //
+      // jsdom mounts the page on demand, so the
+      // remount is driven directly: swap the
+      // container and the root, the way a page
+      // navigation rebuilds the page — a root that
+      // has been unmounted cannot render again. The
+      // module diagnostic state (mount count, started
+      // flag) is what survives it, as on a real
+      // remount.
+
+      function remountPage() {
+        act(() => {
+          root.unmount();
+        });
+        container.remove();
+        container = document.createElement("div");
+        document.body.appendChild(container);
+        root = createRoot(container);
+        renderPage();
+      }
+
+      function pageErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return fetchMock.mock.calls
+          .filter(([url]) => url === "/api/events")
+          .map(([, init]) => {
+            const body = (init as { body?: unknown } | undefined)?.body;
+            return JSON.parse(String(body ?? "{}")) as Record<string, unknown>;
+          })
+          .filter((body) => body.event === "page_error");
+      }
+
+      function remountedBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return pageErrorBeacons().filter((body) => body.error_name === "PaymentPageRemounted");
+      }
+
+      function fillEmailAndTick() {
+        const email = container.querySelector<HTMLInputElement>('input[type="email"]');
+        const consent = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        if (!email || !consent) throw new Error("expected the email field and the consent tick");
+        act(() => {
+          setInputValue(email, "buyer@example.co.uk");
+          consent.click();
+        });
+      }
+
+      async function resolveIntentOk(publishableKey = "pk_test_throwaway") {
+        await act(async () => {
+          resolveIntent({
+            ok: true,
+            json: async () => ({
+              clientSecret: "pi_test_secret",
+              intentId: "pi_test_123",
+              publishableKey,
+            }),
+          });
+        });
+      }
+
+      it("a remount after a payment started records exactly one remount page_error", async () => {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        expect(methodRows()).toHaveLength(0);
+        expect(remountedBeacons()).toHaveLength(0);
+        // The page unmounts and mounts again with the
+        // payment already started in this page load.
+        remountPage();
+        const beacons = remountedBeacons();
+        expect(beacons).toHaveLength(1);
+        expect(beacons[0]?.error_name).toBe("PaymentPageRemounted");
+        const message = String(beacons[0]?.error_message ?? "");
+        expect(message).toContain("attempt=1");
+        expect(message).toContain("mount=2");
+        // The remount is the only record — neither
+        // Gen-1 nor Tripwire A fires on a remount —
+        // and the flag is consumed, so a further
+        // remount without a new start records nothing
+        // more.
+        expect(pageErrorBeacons()).toHaveLength(1);
+        remountPage();
+        expect(remountedBeacons()).toHaveLength(1);
+      });
+
+      it("a remount with no payment started records nothing", async () => {
+        renderPage();
+        expect(remountedBeacons()).toHaveLength(0);
+        remountPage();
+        expect(remountedBeacons()).toHaveLength(0);
       });
     });
   });

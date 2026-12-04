@@ -159,6 +159,35 @@ function stripePromiseFor(key: string): Promise<Stripe | null> {
   return promise;
 }
 
+// BUG-398 Gen-2 diagnostic (4 Dec 2026): Gen-1 proved
+// the collapse never crosses its tripwire — no code
+// path nulls the payment or the provider promise
+// while starting stands — so the collapse happens
+// below that state, in one of two places Gen-1
+// cannot see: starting clears while the payment
+// stands and the element never reported ready, or
+// the page remounts and discards the Gen-1 effect
+// before it runs. The module state below watches
+// the remount: how many times this page has mounted
+// in this page load, and whether a payment has been
+// started since the last mount — and, for the
+// snapshot, under which attempt it was started.
+// Module state resets on a full page reload, so a
+// reload cannot false-fire the remount tripwire.
+let reportPaymentMountCount = 0;
+let reportPaymentStartedSinceMount = false;
+let reportPaymentStartedAttempt = 0;
+
+// Test-only reset for the module diagnostic state
+// above: the mount count and the started flag live
+// for the page load, so the test file resets them
+// between cases — production never calls this.
+export function resetReportPaymentDiagnosticsForTests(): void {
+  reportPaymentMountCount = 0;
+  reportPaymentStartedSinceMount = false;
+  reportPaymentStartedAttempt = 0;
+}
+
 function PaySection({
   view,
   payLabel,
@@ -507,6 +536,30 @@ export default function ReportPaymentPage({
   // collapse records ONE journey event per attempt, never
   // one per render while the panel stands unmounted.
   const diagnosticFiredForAttempt = useRef<number | null>(null);
+  // BUG-398 Gen-2 diagnostic (4 Dec 2026): whether
+  // the element reported ready for the current
+  // attempt — set in onElementReady below, reset
+  // when a new start begins in startPayment. The
+  // Gen-2 Tripwire A effect reads it: starting
+  // clearing while the payment stands means the
+  // collapse only where the element never reported
+  // ready.
+  const readyFiredForAttempt = useRef(false);
+  // BUG-398 Gen-2 diagnostic (4 Dec 2026): the
+  // start attempt Tripwire A has already fired for
+  // — the unready clearing records ONE journey
+  // event per attempt, never one per render while
+  // the page stands started and unready.
+  const clearedUnreadyFiredForAttempt = useRef<number | null>(null);
+  // BUG-398 Gen-2 diagnostic (4 Dec 2026): the
+  // starting value the Tripwire A effect last saw —
+  // the transition (true to false) is the tripwire,
+  // not the state itself, so a page that stands
+  // started and unready after a buyer-driven
+  // retirement and restore records nothing: the
+  // clearing happened while the payment was retired,
+  // and the payment was restored after.
+  const prevStartingForDiagnostic = useRef(false);
   // The claim reference of the payment this page
   // started — the success surface's key, kept from the
   // intent answer in a ref of its own, so the navigation
@@ -711,11 +764,88 @@ export default function ReportPaymentPage({
     attempt,
   ]);
 
+  // BUG-398 Gen-2 diagnostic (4 Dec 2026), tripwire
+  // B: the page remounting after a payment started.
+  // A remount rebuilds the page with fresh state —
+  // starting false, no payment standing in state —
+  // so the rows render and the Gen-1 effect, which
+  // only fires while starting stands, never runs.
+  // The mount count and the started flag above name
+  // it: a mount that finds a payment was already
+  // started in this page load is a remount after a
+  // start, and it records itself once, then consumes
+  // the flag so it fires once per remount. A first
+  // mount finds no payment and records nothing; a
+  // full page reload resets the module state, so a
+  // reload cannot false-fire this. Silent: no UI
+  // change, no retry, no behaviour change.
+  useEffect(() => {
+    reportPaymentMountCount += 1;
+    if (reportPaymentStartedSinceMount) {
+      reportPaymentStartedSinceMount = false;
+      fireJourneyEvent("page_error", {
+        error_name: "PaymentPageRemounted",
+        error_message:
+          `Page remounted after a payment started: attempt=${reportPaymentStartedAttempt} ` +
+          `mount=${reportPaymentMountCount}`,
+      });
+    }
+  }, []);
+
+  // BUG-398 Gen-2 diagnostic (4 Dec 2026), tripwire
+  // A: starting clearing while the payment stands
+  // and the element never reported ready. Gen-1
+  // proved the panel never unmounts through a state
+  // flip the page can see — so the collapse must
+  // clear starting some other way, and this is the
+  // tripwire for it: the transition from starting
+  // to not starting, with the payment still
+  // standing, the intent fetch settled, and no
+  // ready event for this attempt. The snapshot
+  // carries booleans and counts only — never the
+  // email, the postcode or the address (the journey
+  // rule, lib/journey-events.ts) — and its
+  // stripeFailed flag names which clearing this
+  // was: the known watcher and load-error
+  // clearings carry stripeFailed true, the mystery
+  // collapse carries it false. The transition is
+  // the tripwire, not the state: a page that stands
+  // started and unready after a buyer-driven
+  // retirement and restore — starting cleared while
+  // the payment was retired, the payment restored
+  // after — records nothing. Silent: no UI change,
+  // no retry, no behaviour change.
+  useEffect(() => {
+    const wasStarting = prevStartingForDiagnostic.current;
+    prevStartingForDiagnostic.current = starting;
+    if (!wasStarting || starting) return;
+    if (activeIntent === null || creatingFor.current) return;
+    if (readyFiredForAttempt.current) return;
+    if (clearedUnreadyFiredForAttempt.current === attempt) return;
+    clearedUnreadyFiredForAttempt.current = attempt;
+    fireJourneyEvent("page_error", {
+      error_name: "PaymentStartClearedUnready",
+      error_message:
+        "Starting cleared with payment standing, element never ready: " +
+        `activeIntent=${activeIntent === null ? "null" : "present"} ` +
+        `stripePromise=${stripePromise === null ? "null" : "ok"} ` +
+        `elementKey=${elementKey === null ? "null" : "present"} ` +
+        `attempt=${attempt} ` +
+        `stripeFailed=${stripeFailed} ` +
+        `readyFired=${readyFiredForAttempt.current} ` +
+        `mount=${reportPaymentMountCount}`,
+    });
+  }, [starting, activeIntent, stripePromise, elementKey, attempt, stripeFailed]);
+
   // BUG-398 follow-up: the element is mounted and
   // usable — the fields are on screen now — so the
   // starting state leaves. The only signal that ends
   // it once a payment has started.
+  // BUG-398 Gen-2: the ready event is also the
+  // tripwire's alibi — starting clearing after it
+  // is the normal success path, never the collapse.
   function onElementReady() {
+    readyFiredForAttempt.current = true;
     setStarting(false);
   }
 
@@ -774,6 +904,11 @@ export default function ReportPaymentPage({
     creatingFor.current = `${normalised}|${consentTimestamp}`;
     setStarting(true);
     setAttempt((value) => value + 1);
+    // BUG-398 Gen-2: a new start is a new attempt —
+    // the ready flag resets with it, so a ready event
+    // from the previous attempt can never alibi the
+    // next one.
+    readyFiredForAttempt.current = false;
     // BUG-398 follow-up: whether this start produced
     // a payment — the finally below clears the
     // starting state only where it did not. A payment
@@ -844,6 +979,14 @@ export default function ReportPaymentPage({
         setNotice(null);
         setDeclined(false);
         startedRef.current = data.intentId ?? null;
+        // BUG-398 Gen-2: a payment has started in
+        // this page load — the remount tripwire reads
+        // this flag on the next mount, with the
+        // attempt it was started under (the closure
+        // still holds the pre-increment attempt, so
+        // this start is attempt + 1).
+        reportPaymentStartedSinceMount = true;
+        reportPaymentStartedAttempt = attempt + 1;
         setStarted({
           clientSecret: data.clientSecret,
           email: normalised,
