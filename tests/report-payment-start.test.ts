@@ -63,11 +63,19 @@ import { loadStripe } from "@stripe/stripe-js";
 // mocked element also captures its onLoadError, so
 // the tests can fire a load failure the way the
 // provider would.
+//
+// BUG-398 Gen-3 diagnostic (4 Dec 2026): the mocked
+// element also captures its onLoaderStart and
+// onChange, so the tests can fire the loader and the
+// first change the way the provider would — the
+// timeline the watchdog's snapshot names.
 const stripeTestState = vi.hoisted(() => ({
   onReady: null as (() => void) | null,
   onLoadError: null as
     | ((event: { elementType: "payment"; error: { message?: string; code?: string } }) => void)
     | null,
+  onLoaderStart: null as ((event: { elementType: "payment" }) => void) | null,
+  onChange: null as ((event: { complete: boolean }) => void) | null,
   stripe: null as unknown,
 }));
 
@@ -88,9 +96,13 @@ vi.mock("@stripe/react-stripe-js", () => ({
       elementType: "payment";
       error: { message?: string; code?: string };
     }) => void;
+    onLoaderStart?: (event: { elementType: "payment" }) => void;
+    onChange?: (event: { complete: boolean }) => void;
   }) => {
     stripeTestState.onReady = props.onReady ?? null;
     stripeTestState.onLoadError = props.onLoadError ?? null;
+    stripeTestState.onLoaderStart = props.onLoaderStart ?? null;
+    stripeTestState.onChange = props.onChange ?? null;
     return null;
   },
   useStripe: () => stripeTestState.stripe,
@@ -145,6 +157,8 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
     container.remove();
     stripeTestState.onReady = null;
     stripeTestState.onLoadError = null;
+    stripeTestState.onLoaderStart = null;
+    stripeTestState.onChange = null;
     stripeTestState.stripe = null;
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1085,6 +1099,206 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         expect(remountedBeacons()).toHaveLength(0);
         remountPage();
         expect(remountedBeacons()).toHaveLength(0);
+      });
+    });
+
+    describe("element never ready — the watchdog records where the first mount stopped (BUG-398 Gen-3)", () => {
+      // BUG-398 Gen-3 (4 Dec 2026): Gen-1 and Gen-2
+      // proved the collapse leaves no trace in any
+      // state the page owns — the panel's first mount
+      // is the next place to watch. So the watchdog
+      // asks the element itself: five seconds after
+      // a payment stands, has it reported ready? The
+      // snapshot names where the first mount stopped
+      // — whether the loader began, whether a load
+      // error or a first change fired, whether the
+      // provider promise resolved, whether an
+      // element iframe exists in the document — with
+      // booleans and counts only, never the email,
+      // the postcode or the address (the journey
+      // rule, lib/journey-events.ts).
+      //
+      // The five-second wait is driven with fake
+      // timers, so no case sleeps for real: the
+      // describe fakes setTimeout/clearTimeout only
+      // (vi.useFakeTimers with the defaults would
+      // also fake Date — harmless here, but nothing
+      // in these cases needs it). The watchdog's own
+      // clock is performance.now, which fake timers
+      // leave real, so the timeline offsets stay
+      // real millisecond counts.
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      });
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      function pageErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return fetchMock.mock.calls
+          .filter(([url]) => url === "/api/events")
+          .map(([, init]) => {
+            const body = (init as { body?: unknown } | undefined)?.body;
+            return JSON.parse(String(body ?? "{}")) as Record<string, unknown>;
+          })
+          .filter((body) => body.event === "page_error");
+      }
+
+      function noReadyBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return pageErrorBeacons().filter((body) => body.error_name === "PaymentElementNoReady");
+      }
+
+      function loadErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return pageErrorBeacons().filter((body) => body.error_name === "PaymentElementLoadError");
+      }
+
+      function fillEmailAndTick() {
+        const email = container.querySelector<HTMLInputElement>('input[type="email"]');
+        const consent = container.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        if (!email || !consent) throw new Error("expected the email field and the consent tick");
+        act(() => {
+          setInputValue(email, "buyer@example.co.uk");
+          consent.click();
+        });
+      }
+
+      async function resolveIntentOk(publishableKey = "pk_test_throwaway") {
+        await act(async () => {
+          resolveIntent({
+            ok: true,
+            json: async () => ({
+              clientSecret: "pi_test_secret",
+              intentId: "pi_test_123",
+              publishableKey,
+            }),
+          });
+        });
+      }
+
+      async function startPayment() {
+        renderPage();
+        fillEmailAndTick();
+        const [cardRow] = methodRows();
+        if (!cardRow) throw new Error("expected the Card row");
+        act(() => {
+          cardRow.click();
+        });
+        stripeTestState.stripe = { fakeStripe: true };
+        await resolveIntentOk();
+        await act(async () => {});
+        expect(payButton().textContent).toContain(PAYMENT_STARTING_LINE);
+      }
+
+      function advanceWatchdog() {
+        act(() => {
+          vi.advanceTimersByTime(5000);
+        });
+      }
+
+      it("a start whose element never reports ready records exactly one no-ready page_error with the snapshot", async () => {
+        await startPayment();
+        // Nothing recorded yet: the five seconds
+        // have not passed, and the element may still
+        // report ready.
+        expect(noReadyBeacons()).toHaveLength(0);
+        advanceWatchdog();
+        const beacons = noReadyBeacons();
+        expect(beacons).toHaveLength(1);
+        expect(beacons[0]?.error_name).toBe("PaymentElementNoReady");
+        const message = String(beacons[0]?.error_message ?? "");
+        expect(message).toContain("loaderStarted=false");
+        expect(message).toContain("loaderMs=-");
+        expect(message).toContain("loadErrorFired=false");
+        expect(message).toContain("changeFired=false");
+        expect(message).toContain("stripeResolved=true");
+        expect(message).toContain("stripeFailed=false");
+        // jsdom mounts no provider iframe: the
+        // snapshot names its absence, as live it
+        // would name its presence.
+        expect(message).toContain("iframePresent=false");
+        expect(message).toContain("panelMounted=true");
+        expect(message).toContain("attempt=1");
+        expect(message).toContain("mount=1");
+        expect(message).toContain("stripeScriptPresent=false");
+        // The journey message cap is 300 characters.
+        expect(message.length).toBeLessThanOrEqual(300);
+        // One record per attempt: a further five
+        // seconds records nothing more.
+        advanceWatchdog();
+        expect(noReadyBeacons()).toHaveLength(1);
+      });
+
+      it("a loader that starts without ready records the loader's offset", async () => {
+        await startPayment();
+        act(() => {
+          stripeTestState.onLoaderStart?.({ elementType: "payment" });
+        });
+        advanceWatchdog();
+        const beacons = noReadyBeacons();
+        expect(beacons).toHaveLength(1);
+        const message = String(beacons[0]?.error_message ?? "");
+        expect(message).toContain("loaderStarted=true");
+        expect(message).toMatch(/loaderMs=\d+/);
+        expect(message).toContain("loadErrorFired=false");
+        expect(message).toContain("changeFired=false");
+      });
+
+      it("a first change without ready records the change's offset", async () => {
+        await startPayment();
+        act(() => {
+          stripeTestState.onChange?.({ complete: false });
+        });
+        advanceWatchdog();
+        const beacons = noReadyBeacons();
+        expect(beacons).toHaveLength(1);
+        const message = String(beacons[0]?.error_message ?? "");
+        expect(message).toContain("loaderStarted=false");
+        expect(message).toContain("changeFired=true");
+        expect(message).toMatch(/changeMs=\d+/);
+      });
+
+      it("onReady firing records nothing — the normal success path stays silent", async () => {
+        await startPayment();
+        act(() => {
+          stripeTestState.onReady?.();
+        });
+        expect(payButton().textContent).toContain("Pay £4.99");
+        advanceWatchdog();
+        expect(noReadyBeacons()).toHaveLength(0);
+        expect(pageErrorBeacons()).toHaveLength(0);
+      });
+
+      it("no start at all records nothing", async () => {
+        renderPage();
+        advanceWatchdog();
+        expect(noReadyBeacons()).toHaveLength(0);
+        expect(pageErrorBeacons()).toHaveLength(0);
+      });
+
+      it("a start whose element reports a load error still records one no-ready page_error with the load error named", async () => {
+        await startPayment();
+        act(() => {
+          stripeTestState.onLoadError?.({
+            elementType: "payment",
+            error: { message: "Failed to load the Payment Element", code: "load_error" },
+          });
+        });
+        expect(container.textContent).not.toContain(PAYMENT_STARTING_LINE);
+        // The load error's own record stands, and
+        // the unready clearing beside it — both
+        // before the watchdog fires.
+        expect(loadErrorBeacons()).toHaveLength(1);
+        advanceWatchdog();
+        const beacons = noReadyBeacons();
+        expect(beacons).toHaveLength(1);
+        const message = String(beacons[0]?.error_message ?? "");
+        expect(message).toContain("loadErrorFired=true");
+        expect(message).toMatch(/loadErrMs=\d+/);
+        expect(message).toContain("stripeFailed=true");
+        // The load error's record is unaffected by
+        // the watchdog firing beside it.
+        expect(loadErrorBeacons()).toHaveLength(1);
       });
     });
   });
