@@ -1102,21 +1102,25 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
       });
     });
 
-    describe("element never ready — the watchdog records where the first mount stopped (BUG-398 Gen-3)", () => {
-      // BUG-398 Gen-3 (4 Dec 2026): Gen-1 and Gen-2
-      // proved the collapse leaves no trace in any
-      // state the page owns — the panel's first mount
-      // is the next place to watch. So the watchdog
-      // asks the element itself: five seconds after
-      // a payment stands, has it reported ready? The
-      // snapshot names where the first mount stopped
-      // — whether the loader began, whether a load
-      // error or a first change fired, whether the
-      // provider promise resolved, whether an
-      // element iframe exists in the document — with
-      // booleans and counts only, never the email,
-      // the postcode or the address (the journey
-      // rule, lib/journey-events.ts).
+    describe("five-second snapshot — the watchdog records the element's state on every start (BUG-398 Gen-3b)", () => {
+      // BUG-398 Gen-3b (4 Dec 2026): the Gen-3
+      // watchdog only recorded where the element
+      // never reported ready — and it never fired,
+      // which is itself consistent with ready
+      // firing and the panel vanishing afterwards.
+      // So the snapshot is unconditional now: five
+      // seconds after a payment stands, the record
+      // is made on every start, ready or not, and
+      // its own fields say whether ready fired.
+      // The snapshot names where the first mount
+      // stopped — whether the loader began, whether
+      // a load error or a first change fired,
+      // whether the provider promise resolved,
+      // whether an element iframe exists in the
+      // document — with booleans and counts only,
+      // never the email, the postcode or the
+      // address (the journey rule,
+      // lib/journey-events.ts).
       //
       // The five-second wait is driven with fake
       // timers, so no case sleeps for real: the
@@ -1145,8 +1149,10 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
           .filter((body) => body.event === "page_error");
       }
 
-      function noReadyBeacons(): { error_name?: unknown; error_message?: unknown }[] {
-        return pageErrorBeacons().filter((body) => body.error_name === "PaymentElementNoReady");
+      function snapshotBeacons(): { error_name?: unknown; error_message?: unknown }[] {
+        return pageErrorBeacons().filter(
+          (body) => body.error_name === "PaymentElementFiveSecondSnapshot",
+        );
       }
 
       function loadErrorBeacons(): { error_name?: unknown; error_message?: unknown }[] {
@@ -1196,21 +1202,23 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         });
       }
 
-      it("a start whose element never reports ready records exactly one no-ready page_error with the snapshot", async () => {
+      it("a start whose element never reports ready records exactly one snapshot page_error with the snapshot", async () => {
         await startPayment();
         // Nothing recorded yet: the five seconds
         // have not passed, and the element may still
         // report ready.
-        expect(noReadyBeacons()).toHaveLength(0);
+        expect(snapshotBeacons()).toHaveLength(0);
         advanceWatchdog();
-        const beacons = noReadyBeacons();
+        const beacons = snapshotBeacons();
         expect(beacons).toHaveLength(1);
-        expect(beacons[0]?.error_name).toBe("PaymentElementNoReady");
+        expect(beacons[0]?.error_name).toBe("PaymentElementFiveSecondSnapshot");
         const message = String(beacons[0]?.error_message ?? "");
         expect(message).toContain("loaderStarted=false");
         expect(message).toContain("loaderMs=-");
         expect(message).toContain("loadErrorFired=false");
         expect(message).toContain("changeFired=false");
+        expect(message).toContain("readyFired=false");
+        expect(message).toContain("readyMs=-");
         expect(message).toContain("stripeResolved=true");
         expect(message).toContain("stripeFailed=false");
         // jsdom mounts no provider iframe: the
@@ -1226,7 +1234,7 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         // One record per attempt: a further five
         // seconds records nothing more.
         advanceWatchdog();
-        expect(noReadyBeacons()).toHaveLength(1);
+        expect(snapshotBeacons()).toHaveLength(1);
       });
 
       it("a loader that starts without ready records the loader's offset", async () => {
@@ -1235,7 +1243,7 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
           stripeTestState.onLoaderStart?.({ elementType: "payment" });
         });
         advanceWatchdog();
-        const beacons = noReadyBeacons();
+        const beacons = snapshotBeacons();
         expect(beacons).toHaveLength(1);
         const message = String(beacons[0]?.error_message ?? "");
         expect(message).toContain("loaderStarted=true");
@@ -1250,7 +1258,7 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
           stripeTestState.onChange?.({ complete: false });
         });
         advanceWatchdog();
-        const beacons = noReadyBeacons();
+        const beacons = snapshotBeacons();
         expect(beacons).toHaveLength(1);
         const message = String(beacons[0]?.error_message ?? "");
         expect(message).toContain("loaderStarted=false");
@@ -1258,25 +1266,37 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         expect(message).toMatch(/changeMs=\d+/);
       });
 
-      it("onReady firing records nothing — the normal success path stays silent", async () => {
+      it("onReady firing still records exactly one snapshot — the normal success path is no longer silent", async () => {
         await startPayment();
         act(() => {
           stripeTestState.onReady?.();
         });
         expect(payButton().textContent).toContain("Pay £4.99");
+        // Nothing recorded yet: the five seconds
+        // have not passed since the last re-arm.
+        expect(snapshotBeacons()).toHaveLength(0);
         advanceWatchdog();
-        expect(noReadyBeacons()).toHaveLength(0);
-        expect(pageErrorBeacons()).toHaveLength(0);
+        const beacons = snapshotBeacons();
+        expect(beacons).toHaveLength(1);
+        const message = String(beacons[0]?.error_message ?? "");
+        expect(message).toContain("readyFired=true");
+        expect(message).toMatch(/readyMs=\d+/);
+        expect(message).toContain("panelMounted=true");
+        // One record per attempt: a further five
+        // seconds records nothing more.
+        advanceWatchdog();
+        expect(snapshotBeacons()).toHaveLength(1);
+        expect(pageErrorBeacons()).toHaveLength(1);
       });
 
       it("no start at all records nothing", async () => {
         renderPage();
         advanceWatchdog();
-        expect(noReadyBeacons()).toHaveLength(0);
+        expect(snapshotBeacons()).toHaveLength(0);
         expect(pageErrorBeacons()).toHaveLength(0);
       });
 
-      it("a start whose element reports a load error still records one no-ready page_error with the load error named", async () => {
+      it("a start whose element reports a load error still records one snapshot page_error with the load error named", async () => {
         await startPayment();
         act(() => {
           stripeTestState.onLoadError?.({
@@ -1290,7 +1310,7 @@ describe("BUG-398 — one tap starts the payment visibly", () => {
         // before the watchdog fires.
         expect(loadErrorBeacons()).toHaveLength(1);
         advanceWatchdog();
-        const beacons = noReadyBeacons();
+        const beacons = snapshotBeacons();
         expect(beacons).toHaveLength(1);
         const message = String(beacons[0]?.error_message ?? "");
         expect(message).toContain("loadErrorFired=true");

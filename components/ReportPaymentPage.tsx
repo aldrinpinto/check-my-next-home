@@ -661,14 +661,14 @@ export default function ReportPaymentPage({
     stripeScriptPresent: false,
     stripeResolved: false,
   });
-  // BUG-398 Gen-3 diagnostic (4 Dec 2026): the
-  // start attempt the no-ready watchdog has
-  // already fired for — the watchdog records ONE
+  // BUG-398 Gen-3b diagnostic (4 Dec 2026): the
+  // start attempt the five-second snapshot has
+  // already fired for — the snapshot records ONE
   // journey event per attempt, never one per
-  // re-arm while the page stands started and
-  // unready. Reset when a new start begins in
-  // startPayment, alongside the ready flag.
-  const noReadyFiredForAttempt = useRef<number | null>(null);
+  // re-arm while the payment stands. Reset when a
+  // new start begins in startPayment, alongside
+  // the ready flag.
+  const snapshotFiredForAttempt = useRef<number | null>(null);
   // The claim reference of the payment this page
   // started — the success surface's key, kept from the
   // intent answer in a ref of its own, so the navigation
@@ -981,59 +981,77 @@ export default function ReportPaymentPage({
     });
   }, [starting, activeIntent, stripePromise, elementKey, attempt, stripeFailed]);
 
-  // BUG-398 Gen-3 diagnostic (4 Dec 2026): the
-  // watchdog on the element reporting ready. Gen-1
-  // and Gen-2 proved the collapse leaves no trace
-  // in any state the page owns — the panel's first
-  // mount is the next place to watch, so this
-  // effect asks the element itself: five seconds
-  // after a payment stands, has it reported ready?
-  // The timer arms when the payment stands (the
-  // element cannot be ready before that) and
-  // re-arms whenever its inputs change — a load
-  // error or a starting clear re-arms it, so the
-  // collapse clearing starting still gets its five
-  // seconds, and a retry re-mount gets a fresh
-  // window. It never fires where ready fired (the
-  // normal path) or where no payment stands, and
-  // it records exactly once per attempt: a later
-  // ready does not retract the record — no ready
-  // in five seconds IS the buyer-visible failure.
-  // The snapshot names where the first mount
-  // stopped: the loader began (and when), a load
-  // error or a first change fired (and when), the
-  // provider promise resolved, the failed flag, an
-  // element iframe in the document, the panel
-  // branch rendering, the attempt, the mount count,
-  // and whether the provider script was already
-  // loaded at the tap. Booleans and counts only —
-  // never the email, the postcode or the address
-  // (the journey rule, lib/journey-events.ts) — and
-  // under the 300-character message cap. The
-  // reading: iframe present with the panel mounted
-  // is the element mounted but never ready (a
-  // provider-side hang); no iframe is the element
-  // never mounting; no loader start is the element
-  // never beginning to load. Silent: no UI change,
-  // no retry, no behaviour change — the timer is
+  // BUG-398 Gen-3b diagnostic (4 Dec 2026): the
+  // watchdog on the element reporting ready, made
+  // unconditional. Gen-3 only recorded where ready
+  // never arrived — and it never fired, which is
+  // itself consistent with ready firing and the
+  // panel vanishing afterwards. So this effect
+  // records the five-second snapshot on EVERY
+  // start, ready or not: the snapshot's own
+  // fields say whether ready fired. The timer arms
+  // when the payment stands (the element cannot be
+  // ready before that) and re-arms whenever its
+  // inputs change — a load error or a starting
+  // clear re-arms it, so the collapse clearing
+  // starting still gets its five seconds, and a
+  // retry re-mount gets a fresh window. It never
+  // fires where no payment stands, and it records
+  // exactly once per attempt: a later ready does
+  // not retract the record, and a ready that
+  // arrives after the snapshot fired is not added
+  // to it — the record stands as taken. The
+  // snapshot names where the first mount stopped:
+  // the loader began (and when), a load error or a
+  // first change fired (and when), whether ready
+  // fired (and when), the provider promise
+  // resolved, the failed flag, an element iframe in
+  // the document, the panel branch rendering, the
+  // attempt, the mount count, and whether the
+  // provider script was already loaded at the tap.
+  // Booleans and counts only — never the email,
+  // the postcode or the address (the journey rule,
+  // lib/journey-events.ts) — and under the
+  // 300-character message cap. The reading: ready
+  // fired with the panel mounted and no iframe is
+  // the panel vanishing after ready; ready never
+  // fired with an iframe present is the element
+  // mounted but never ready (a provider-side
+  // hang); no iframe is the element never
+  // mounting; no loader start is the element never
+  // beginning to load. Silent: no UI change, no
+  // retry, no behaviour change — the timer is
   // cleared on unmount and on every re-arm.
+  //
+  // Recording: the snapshot travels as a page_error
+  // named PaymentElementFiveSecondSnapshot — the
+  // journey route's only event type that carries a
+  // name and a message (app/api/events/route.ts;
+  // the non-error client events carry no message
+  // field, and the catalogue is pinned). It is a
+  // diagnostic record, not a buyer-visible error,
+  // but it does land under page_error: the first
+  // one sends the first-seen alert email, and ten
+  // or more in an hour can send a spike alert (the
+  // D45 thresholds), so every production start
+  // counts toward them while this diagnostic is
+  // deployed.
   useEffect(() => {
     if (activeIntent === null || stripePromise === null) return;
-    if (readyFiredForAttempt.current) return;
     const attemptAtArm = attempt;
     const timer = setTimeout(() => {
-      if (readyFiredForAttempt.current) return;
-      if (noReadyFiredForAttempt.current === attemptAtArm) return;
-      noReadyFiredForAttempt.current = attemptAtArm;
+      if (snapshotFiredForAttempt.current === attemptAtArm) return;
+      snapshotFiredForAttempt.current = attemptAtArm;
       const timeline = elementTimeline.current;
       const ms = (value: number | null) => (value === null ? "-" : String(value));
       fireJourneyEvent("page_error", {
-        error_name: "PaymentElementNoReady",
+        error_name: "PaymentElementFiveSecondSnapshot",
         error_message:
-          "Element never reported ready in 5s: " +
+          "Element state 5s after start: " +
           `loaderStarted=${timeline.loaderStartMs !== null} loaderMs=${ms(timeline.loaderStartMs)} ` +
           `loadErrorFired=${timeline.loadErrorMs !== null} loadErrMs=${ms(timeline.loadErrorMs)} ` +
           `changeFired=${timeline.changeMs !== null} changeMs=${ms(timeline.changeMs)} ` +
+          `readyFired=${readyFiredForAttempt.current} readyMs=${ms(timeline.readyMs)} ` +
           `stripeResolved=${timeline.stripeResolved} stripeFailed=${stripeFailed} ` +
           `iframePresent=${hasStripeIframe()} panelMounted=${activeIntent !== null && stripePromise !== null} ` +
           `attempt=${attemptAtArm} mount=${reportPaymentMountCount} ` +
@@ -1052,11 +1070,10 @@ export default function ReportPaymentPage({
   // BUG-398 Gen-2: the ready event is also the
   // tripwire's alibi — starting clearing after it
   // is the normal success path, never the collapse.
-  // BUG-398 Gen-3: the ready event also stamps
-  // the timeline — the watchdog's alibi is this
-  // offset, so a ready that arrives after the
-  // watchdog fired is still visible in the record
-  // it already made (the record stands).
+  // BUG-398 Gen-3b: the ready event also stamps
+  // the timeline — the snapshot's ready fields
+  // are this offset, so a ready that arrives
+  // before the snapshot fires is named in it.
   function onElementReady() {
     readyFiredForAttempt.current = true;
     elementTimeline.current.readyMs = Math.round(
@@ -1090,9 +1107,9 @@ export default function ReportPaymentPage({
       (error?.code
         ? `Payment Element load failed (${error.code})`
         : "Payment Element failed to load");
-    // BUG-398 Gen-3: the load error stamps the
-    // timeline — the watchdog's snapshot names it,
-    // so a no-ready record after a load error is
+    // BUG-398 Gen-3b: the load error stamps the
+    // timeline — the snapshot names it, so a
+    // snapshot after a load error is
     // distinguishable from one where the element
     // simply never loaded.
     elementTimeline.current.loadErrorMs = Math.round(
@@ -1161,13 +1178,13 @@ export default function ReportPaymentPage({
     // from the previous attempt can never alibi the
     // next one.
     readyFiredForAttempt.current = false;
-    // BUG-398 Gen-3: a new start is a new timeline
-    // and a new watchdog window — the offsets run
-    // from this tap, and the no-ready guard resets
+    // BUG-398 Gen-3b: a new start is a new timeline
+    // and a new snapshot window — the offsets run
+    // from this tap, and the snapshot guard resets
     // with the attempt, so the next start gets its
     // own record.
     resetElementTimeline();
-    noReadyFiredForAttempt.current = null;
+    snapshotFiredForAttempt.current = null;
     // BUG-398 follow-up: whether this start produced
     // a payment — the finally below clears the
     // starting state only where it did not. A payment
