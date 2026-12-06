@@ -7,6 +7,7 @@ import {
   SNAPSHOT,
   VOCAB,
   checkGolden,
+  pageSizeFromEnv,
   parseEdition,
   processFeatures,
   readLive,
@@ -139,11 +140,25 @@ describe("flood surface water climate loader sources", () => {
     expect(loader).toContain('export const VOCAB = ["High", "Medium", "Low"]');
   });
 
-  it("pages at 500 (these features individually run to hundreds of KB) and trusts only the unfiltered count", () => {
-    expect(loader).toContain("const PAGE = 500");
+  it("pages at 500 by default and takes the page size from FLOOD_PAGE_SIZE (these features individually run to hundreds of KB) and trusts only the unfiltered count", () => {
+    expect(loader).toContain("const PAGE = pageSizeFromEnv(process.env.FLOOD_PAGE_SIZE)");
+    expect(loader).toContain("FLOOD_PAGE_SIZE");
     expect(loader).toContain("numberMatched");
     expect(loader).toContain("silently ignores property filters");
     expect(loader).not.toContain("risk_band=High");
+  });
+
+  it("FLOOD_PAGE_SIZE defaults to 500 and rejects 0, non-integers and anything over 2000", () => {
+    expect(pageSizeFromEnv(undefined)).toBe(500);
+    expect(pageSizeFromEnv("")).toBe(500);
+    expect(pageSizeFromEnv("100")).toBe(100);
+    expect(pageSizeFromEnv("1000")).toBe(1000);
+    expect(pageSizeFromEnv("2000")).toBe(2000);
+    for (const bad of ["0", "-1", "2001", "abc", "500.5"]) {
+      expect(() => pageSizeFromEnv(bad)).toThrow(
+        /FLOOD_PAGE_SIZE must be a positive integer up to 2000/,
+      );
+    }
   });
 
   it("files shapes as published and repairs validity only at filing", () => {

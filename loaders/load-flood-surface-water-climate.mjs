@@ -74,10 +74,14 @@
 //     database step (ST_IsValid on the staged shapes), every
 //     filed shape is made valid via ST_MakeValid, a
 //     filed-invalid or emptied shape fails the run, and
-//     staging is chunked by rows and by bytes. Pages are 500:
-//     the 5 Dec page-size probe showed per-request time is set
-//     by depth into the collection, not page size, so 500 files
-//     ~5x faster than 100 with pages of at most ~84 MB raw.
+//     staging is chunked by rows and by bytes. The page size
+//     is FLOOD_PAGE_SIZE (default 500): the 5 Dec page-size
+//     probe showed per-request time is set by depth into the
+//     collection, not page size, so 500 files ~5x faster than
+//     100 with pages of at most ~84 MB raw. Read once at
+//     startup — changing it needs a loader restart, not a
+//     code change — and capped at 2000 (the probe showed
+//     2000 works but pages run ~368-385 MB raw).
 //   - Counts are computed from the fetched data, never from
 //     the service's filtered counts (the OGC service
 //     silently ignores property filters — measured at M5.1
@@ -137,7 +141,23 @@ const LAYER_TYPE = "rofsw_cc";
 const SOURCE_NAME = "Environment Agency — Risk of Flooding from Surface Water – Climate Change 1";
 export const VOCAB = ["High", "Medium", "Low"];
 const DETAIL = ">0 m";
-const PAGE = 500;
+// The page size is configurable: FLOOD_PAGE_SIZE, default 500,
+// capped at 2000 — an out-of-range value fails the run at
+// startup with a clear error instead of fetching. Read once
+// at startup; changing it needs a loader restart, not a
+// code change.
+export const DEFAULT_PAGE_SIZE = 500;
+export const MAX_PAGE_SIZE = 2000;
+export function pageSizeFromEnv(raw) {
+  if (raw === undefined || raw === "") return DEFAULT_PAGE_SIZE;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_PAGE_SIZE)
+    throw new Error(
+      `FLOOD_PAGE_SIZE must be a positive integer up to ${MAX_PAGE_SIZE}, got ${JSON.stringify(raw)}`,
+    );
+  return n;
+}
+const PAGE = pageSizeFromEnv(process.env.FLOOD_PAGE_SIZE);
 export const SNAPSHOT = 406734; // the service's unfiltered count, 16 Nov 2026
 export const BAND_LOW = Math.floor(SNAPSHOT * 0.9);
 export const BAND_HIGH = Math.ceil(SNAPSHOT * 1.1);
@@ -957,6 +977,11 @@ async function main() {
   // BUG-204: one logger for the run — the read tally
   // and the filing marker below.
   const progress = createProgressLogger({ name: "load-flood-surface-water-climate" });
+  // The effective page size is logged at startup so the run
+  // log shows what the loader is running with.
+  progress.stage(
+    `page size ${PAGE} features per request (FLOOD_PAGE_SIZE=${process.env.FLOOD_PAGE_SIZE ?? "unset, default 500"})`,
+  );
 
   // A filing run streams the read into persistent staging as
   // it lands (BUG-187, BUG-366), so the database check moves
