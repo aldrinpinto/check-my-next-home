@@ -143,6 +143,11 @@ export const SERVICES = {
   },
   sac: {
     service: "Special_Areas_of_Conservation_England",
+    // BUG-418: Natural England renumbered the SAC layer — the
+    // service now serves its layer as 1, not 0 (layer 0 returns
+    // HTTP 400 "layer not found", verified live 6 Dec 2026).
+    // Every other service here still serves layer 0.
+    layerId: 1,
     file: "sac.geojson",
     constraintType: "sac",
     label: "SAC",
@@ -623,7 +628,9 @@ export async function readServiceLiveStream(
   } = {},
 ) {
   const fetchOpts = { delaysMs, onRetry, retryBudgetMs };
-  const layerUrl = `${NE_BASE}/${spec.service}/FeatureServer/0`;
+  // BUG-418: the layer id is per-service — SAC serves layer 1
+  // (renumbered by Natural England), the rest serve layer 0.
+  const layerUrl = `${NE_BASE}/${spec.service}/FeatureServer/${spec.layerId ?? 0}`;
   const meta = await fetchJson(
     `${layerUrl}?f=json`,
     `the ${spec.service} layer metadata`,

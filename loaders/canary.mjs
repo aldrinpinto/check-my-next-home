@@ -732,8 +732,16 @@ function assertNoErrorEnvelope(body, what) {
   );
 }
 
-async function neLayerMeta(service) {
-  const response = await fetchRetry(`${NE_BASE}/${service}/FeatureServer/0?f=json`);
+// BUG-418: Natural England renumbered the SAC layer — the
+// Special_Areas_of_Conservation_England service now serves
+// its layer as 1, not 0 (layer 0 returns HTTP 400 "layer
+// not found", verified live 6 Dec 2026). Every other
+// Natural England service the canary probes still serves
+// layer 0, so the layer id is passed per probe.
+const SAC_LAYER_ID = 1;
+
+async function neLayerMeta(service, layerId = 0) {
+  const response = await fetchRetry(`${NE_BASE}/${service}/FeatureServer/${layerId}?f=json`);
   if (!response.ok) throw new Error(`HTTP ${response.status} for the ${service} layer`);
   const meta = await response.json();
   assertNoErrorEnvelope(meta, `the ${service} layer metadata`);
@@ -741,9 +749,9 @@ async function neLayerMeta(service) {
   return { editDate: ms ? new Date(ms).toISOString().slice(0, 10) : null };
 }
 
-export async function neCount(service, where = "1=1") {
+export async function neCount(service, where = "1=1", layerId = 0) {
   const q = new URLSearchParams({ where, returnCountOnly: "true", f: "json" });
-  const response = await fetchRetry(`${NE_BASE}/${service}/FeatureServer/0/query?${q}`);
+  const response = await fetchRetry(`${NE_BASE}/${service}/FeatureServer/${layerId}/query?${q}`);
   if (!response.ok) throw new Error(`HTTP ${response.status} for the ${service} count`);
   const body = await response.json();
   assertNoErrorEnvelope(body, `the ${service} count`);
@@ -773,11 +781,12 @@ function probeSssi() {
 
 function probeSac() {
   return (async () => {
-    const total = await neCount("Special_Areas_of_Conservation_England");
+    const total = await neCount("Special_Areas_of_Conservation_England", "1=1", SAC_LAYER_ID);
     neBand(total, 1750, 2100, "the SAC feature count");
     const designated = await neCount(
       "Special_Areas_of_Conservation_England",
       "STATUS = 'Designated'",
+      SAC_LAYER_ID,
     );
     neBand(designated, 1800, 1950, "the designated SAC feature count");
     return {
