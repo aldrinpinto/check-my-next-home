@@ -139,8 +139,8 @@ describe("flood surface water climate loader sources", () => {
     expect(loader).toContain('export const VOCAB = ["High", "Medium", "Low"]');
   });
 
-  it("pages at 100 (these features individually run to hundreds of KB) and trusts only the unfiltered count", () => {
-    expect(loader).toContain("const PAGE = 100");
+  it("pages at 500 (these features individually run to hundreds of KB) and trusts only the unfiltered count", () => {
+    expect(loader).toContain("const PAGE = 500");
     expect(loader).toContain("numberMatched");
     expect(loader).toContain("silently ignores property filters");
     expect(loader).not.toContain("risk_band=High");
@@ -276,14 +276,14 @@ describe("paging (the read reconciles exactly with the count oracle)", () => {
     }) as typeof fetch;
   }
 
-  it("pages through the whole collection, 100 at a time, and reconciles read == numberMatched", async () => {
-    const all = Array.from({ length: 260 }, (_, i) => tinyFeature(i % 2 ? "Low" : "High", i));
+  it("pages through the whole collection, 500 at a time, and reconciles read == numberMatched", async () => {
+    const all = Array.from({ length: 1100 }, (_, i) => tinyFeature(i % 2 ? "Low" : "High", i));
     const pages = new Map<number, unknown>([
-      [0, { numberMatched: 260, features: all.slice(0, 100) }],
-      [100, { numberMatched: 260, features: all.slice(100, 200) }],
-      [200, { numberMatched: 260, features: all.slice(200) }],
+      [0, { numberMatched: 1100, features: all.slice(0, 500) }],
+      [500, { numberMatched: 1100, features: all.slice(500, 1000) }],
+      [1000, { numberMatched: 1100, features: all.slice(1000) }],
     ]);
-    stubFetch(pages, 260);
+    stubFetch(pages, 1100);
     const result = (await readLive({ delaysMs: [] })) as {
       read: number;
       expected: number;
@@ -291,21 +291,21 @@ describe("paging (the read reconciles exactly with the count oracle)", () => {
       perLabel: Record<string, number>;
       edition: string;
     };
-    expect(result.read).toBe(260);
-    expect(result.expected).toBe(260);
-    expect(result.items).toHaveLength(260);
-    expect(result.perLabel.High + result.perLabel.Low).toBe(260);
+    expect(result.read).toBe(1100);
+    expect(result.expected).toBe(1100);
+    expect(result.items).toHaveLength(1100);
+    expect(result.perLabel.High + result.perLabel.Low).toBe(1100);
     expect(result.edition).toBe("2026-11-10");
   });
 
   it("fails loudly when the count moves mid-read — nothing is filed from a moved read", async () => {
-    const all = Array.from({ length: 260 }, (_, i) => tinyFeature("Low", i));
+    const all = Array.from({ length: 1100 }, (_, i) => tinyFeature("Low", i));
     const pages = new Map<number, unknown>([
-      [0, { numberMatched: 260, features: all.slice(0, 100) }],
-      [100, { numberMatched: 261, features: all.slice(100, 200) }],
-      [200, { numberMatched: 260, features: all.slice(200) }],
+      [0, { numberMatched: 1100, features: all.slice(0, 500) }],
+      [500, { numberMatched: 1101, features: all.slice(500, 1000) }],
+      [1000, { numberMatched: 1100, features: all.slice(1000) }],
     ]);
-    stubFetch(pages, 260);
+    stubFetch(pages, 1100);
     await expect(readLive({ delaysMs: [] })).rejects.toThrow(/count moved mid-read/);
   });
 

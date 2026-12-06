@@ -328,8 +328,8 @@ describe("load-flood-surface-water-climate streaming (BUG-187)", () => {
   it("load-flood-surface-water-climate: streaming live read hands every page to the sink and retains nothing far from the golden homes", async () => {
     await expectLiveStreaming(mod, {
       wmsName: "rofsw_cc01_10_11_2026",
-      total: 110,
-      pageSize: 100,
+      total: 1100,
+      pageSize: 500,
       edition: "2026-11-10",
       feature: (i) => ({ properties: { risk_band: "Low" }, geometry: squareAt(i) }),
     });

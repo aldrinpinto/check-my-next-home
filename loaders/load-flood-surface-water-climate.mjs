@@ -74,8 +74,10 @@
 //     database step (ST_IsValid on the staged shapes), every
 //     filed shape is made valid via ST_MakeValid, a
 //     filed-invalid or emptied shape fails the run, and
-//     staging is chunked by rows and by bytes. Pages stay
-//     small (100) for the same reason.
+//     staging is chunked by rows and by bytes. Pages are 500:
+//     the 5 Dec page-size probe showed per-request time is set
+//     by depth into the collection, not page size, so 500 files
+//     ~5x faster than 100 with pages of at most ~84 MB raw.
 //   - Counts are computed from the fetched data, never from
 //     the service's filtered counts (the OGC service
 //     silently ignores property filters — measured at M5.1
@@ -135,7 +137,7 @@ const LAYER_TYPE = "rofsw_cc";
 const SOURCE_NAME = "Environment Agency — Risk of Flooding from Surface Water – Climate Change 1";
 export const VOCAB = ["High", "Medium", "Low"];
 const DETAIL = ">0 m";
-const PAGE = 100;
+const PAGE = 500;
 export const SNAPSHOT = 406734; // the service's unfiltered count, 16 Nov 2026
 export const BAND_LOW = Math.floor(SNAPSHOT * 0.9);
 export const BAND_HIGH = Math.ceil(SNAPSHOT * 1.1);
