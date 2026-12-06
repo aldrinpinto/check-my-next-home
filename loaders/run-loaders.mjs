@@ -1048,14 +1048,17 @@ async function main() {
       // skip below does not apply to them. The M5.14 tribunal
       // building-safety decisions join them: a small corpus
       // re-read whole each pass from GOV.UK, filing by case
-      // reference. Three former members of this loop left it:
+      // reference. Four former members of this loop left it:
       // the EV chargers moved to the monthly class below at
       // M5.15 (Open Charge Map changes daily), and priority
       // habitats left the timed runs entirely at M5.15
       // (decision D19) — it is an operator job now, planned
       // as one just after this loop — and streets left at
       // BUG-418 for the same reason, planned as one just
-      // after this loop too.
+      // after this loop too, and flood defences left at
+      // BUG-418 as well (the OGC read is operator-run by
+      // the founder's ruling), planned as one just after
+      // this loop too.
       for (const item of [
         "load-planning-areas",
         "load-green-belt",
@@ -1064,7 +1067,6 @@ async function main() {
         "load-flood-zones",
         "load-flood-rivers-sea",
         "load-flood-surface-water",
-        "load-flood-defences",
         "load-flood-rivers-sea-climate",
         "load-flood-surface-water-climate",
         "load-transport",
@@ -1088,6 +1090,13 @@ async function main() {
       // entry exists so every run's record and email lists
       // it as SKIPPED with the date it last filed.
       plan.push({ item: "load-streets", operator: true, args: [] });
+      // Flood defences (M6.27) is an operator job at BUG-418:
+      // the OGC read is run by hand on the founder's ruling
+      // (the first live filing needs his go), so the timed
+      // runner never runs it; the plan entry exists so every
+      // run's record and email lists it as SKIPPED with the
+      // date it last filed.
+      plan.push({ item: "load-flood-defences", operator: true, args: [] });
       // Priority habitats (M5.3) is an operator job (M5.15 /
       // D19): the mirror pages 818,225 patches with no resume,
       // so a timed kill would restart it at page 0 and no

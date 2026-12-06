@@ -320,6 +320,24 @@ describe("the schedule registry (M5.15 / D19)", () => {
     expect(scheduleFor("load-flood-defences").timeoutMinutes).toBeUndefined();
   });
 
+  it("the timed plan lists flood defences as an operator job, not in the quarterly loop", () => {
+    const runner = readFileSync(join(process.cwd(), "loaders/run-loaders.mjs"), "utf8");
+    // The schedule entry alone does not stop the timer:
+    // the executor only skips entries built with
+    // operator: true, and a loop entry with a null threshold
+    // reads as due (age >= null is age >= 0) — so leaving
+    // defences in the quarterly loop would have the monthly
+    // refresh run it. The loop list and the operator entry
+    // are both pinned here.
+    expect(runner).toContain(
+      'plan.push({ item: "load-flood-defences", operator: true, args: [] })',
+    );
+    const loopStart = runner.indexOf('for (const item of [\n        "load-planning-areas",');
+    const loopEnd = runner.indexOf("])", loopStart);
+    const loopList = runner.slice(loopStart, loopEnd);
+    expect(loopList).not.toContain("load-flood-defences");
+  });
+
   it("EV chargers moved from quarterly to monthly (D19)", () => {
     expect(scheduleFor("load-ev-chargers").cadence).toBe("monthly");
     expect(thresholdDaysFor("load-ev-chargers")).toBe(25);

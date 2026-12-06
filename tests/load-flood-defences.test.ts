@@ -622,3 +622,20 @@ describe("load-flood-defences — the paged read (fake service, no network)", ()
     expect(checkpoints).toEqual([{ nextStartIndex: 6 }]);
   });
 });
+
+describe("load-flood-defences — main releases the pool on every exit (BUG-419)", () => {
+  it("main() ends in a finally that releases the client and ends the pool", async () => {
+    const source = await readFile(join(process.cwd(), "loaders/load-flood-defences.mjs"), "utf8");
+    const main = source.slice(source.indexOf("async function main()"));
+    // The rework dropped the old main's finally: the loader
+    // printed its summary and then hung on the open pool
+    // until the runner's timeout killed it and marked it
+    // FAILED — the runner fixture pass failed on both CI
+    // runs of this stack (47647213134, 47647231546), and the
+    // seed's identical pass failed the Browser job the same
+    // way. The finally must survive every future rewrite.
+    expect(main).toMatch(
+      /} finally \{\n    if \(client\) client\.release\(\);\n    if \(pool\) await pool\.end\(\);\n  \}/,
+    );
+  });
+});

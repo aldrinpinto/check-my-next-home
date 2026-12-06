@@ -1284,99 +1284,109 @@ async function main() {
   let processed;
   let verdict = null;
   let goldenSummary;
+  // The pool holds the process open: the client is released
+  // and the pool ended in the finally below, on every exit
+  // — without it a finished loader hangs after its summary
+  // until the runner's timeout kills it and marks it FAILED
+  // (the shape the old main carried; the rework dropped it).
   try {
-    const onRows = async (filedRows) => {
-      if (filer) for (const row of filedRows) await filer.addRow(row);
-    };
-    processed = fixtureMode
-      ? await readFixture(fixtureDir, { onRows, progress, resume: filer })
-      : await readLive({ onRows, progress, resume: filer, edition });
+    try {
+      const onRows = async (filedRows) => {
+        if (filer) for (const row of filedRows) await filer.addRow(row);
+      };
+      processed = fixtureMode
+        ? await readFixture(fixtureDir, { onRows, progress, resume: filer })
+        : await readLive({ onRows, progress, resume: filer, edition });
 
-    // BUG-387: the read gate — the sanity band stays inline,
-    // exactly as before (the fail-closed pin expects its
-    // wording here); the read-vs-expected check carries the
-    // 1% tolerance after the re-fetch, and the
-    // reconciliation stays exact. The tolerance is the ONLY
-    // relaxation.
-    if (!fixtureMode) {
-      if (processed.read < BAND_LOW || processed.read > BAND_HIGH)
-        throw new Error(
-          `read ${processed.read} features — outside the ±10% sanity band (${BAND_LOW}–${BAND_HIGH}) around the ${SNAPSHOT} of the 6 Dec 2026 build; refusing to file`,
-        );
-    }
-    verdict = verifyReadCounts({
-      label: "flood defences",
-      read: processed.read,
-      expected: processed.expected,
-      filed: processed.filed,
-      geoless: processed.geoless,
-      refetch: processed.refetch,
-    });
-    if (verdict.withinTolerance) {
-      // LOUD, twice: the progress log line here and the run
-      // summary below both carry the shortfall — a tolerated
-      // short read is never silent.
-      progress.warning({
-        what: "read shortfall accepted (BUG-387)",
-        value: verdict.notice,
-        threshold: "1% after re-fetch",
+      // BUG-387: the read gate — the sanity band stays inline,
+      // exactly as before (the fail-closed pin expects its
+      // wording here); the read-vs-expected check carries the
+      // 1% tolerance after the re-fetch, and the
+      // reconciliation stays exact. The tolerance is the ONLY
+      // relaxation.
+      if (!fixtureMode) {
+        if (processed.read < BAND_LOW || processed.read > BAND_HIGH)
+          throw new Error(
+            `read ${processed.read} features — outside the ±10% sanity band (${BAND_LOW}–${BAND_HIGH}) around the ${SNAPSHOT} of the 6 Dec 2026 build; refusing to file`,
+          );
+      }
+      verdict = verifyReadCounts({
+        label: "flood defences",
+        read: processed.read,
+        expected: processed.expected,
+        filed: processed.filed,
+        geoless: processed.geoless,
+        refetch: processed.refetch,
       });
+      if (verdict.withinTolerance) {
+        // LOUD, twice: the progress log line here and the run
+        // summary below both carry the shortfall — a tolerated
+        // short read is never silent.
+        progress.warning({
+          what: "read shortfall accepted (BUG-387)",
+          value: verdict.notice,
+          threshold: "1% after re-fetch",
+        });
+      }
+      assertGoldenStats(processed.homeStats);
+      goldenSummary = processed.homeStats
+        .map((s) => {
+          const miles = (s.nearest.metres / 1609.344).toFixed(3);
+          return `${s.postcode.split(" ")[0]} ${formatCount(s.count)} within 2 miles (nearest ${s.nearest.subType}, ${s.nearest.watercourse}, ${miles} mi)`;
+        })
+        .join(" · ");
+    } catch (error) {
+      // BUG-248: the read, sanity band, reconciliation and
+      // golden checks all fail before anything is filed.
+      progress.failed({
+        stage: "read",
+        filed: 0,
+        error,
+        resume: filer ? filer.resumeNote() : "the start (nothing staged yet)",
+      });
+      if (filer) await filer.abort();
+      throw error;
     }
-    assertGoldenStats(processed.homeStats);
-    goldenSummary = processed.homeStats
-      .map((s) => {
-        const miles = (s.nearest.metres / 1609.344).toFixed(3);
-        return `${s.postcode.split(" ")[0]} ${formatCount(s.count)} within 2 miles (nearest ${s.nearest.subType}, ${s.nearest.watercourse}, ${miles} mi)`;
-      })
-      .join(" · ");
-  } catch (error) {
-    // BUG-248: the read, sanity band, reconciliation and
-    // golden checks all fail before anything is filed.
-    progress.failed({
-      stage: "read",
-      filed: 0,
-      error,
-      resume: filer ? filer.resumeNote() : "the start (nothing staged yet)",
-    });
-    if (filer) await filer.abort();
-    throw error;
-  }
 
-  if (verifyOnly) {
+    if (verifyOnly) {
+      return {
+        summary:
+          `${ITEM} · ${SOURCE_NAME} · edition ${edition} · ${formatCount(processed.read)} features verified, nothing filed ` +
+          `— golden homes OK: ${goldenSummary}` +
+          (verdict?.notice ? ` · ${verdict.notice}` : ""),
+      };
+    }
+    // BUG-265: the filing swap is the run's second long step.
+    progress.stage(`filing ${formatCount(processed.read)} features — counts and swap`);
+    let invalidCount;
+    try {
+      invalidCount = await filer.finish(processed.read);
+    } catch (error) {
+      // BUG-412: a disk-gate refusal is not a load failure —
+      // its line is already logged; rethrow without the failed
+      // line so the progress watch does not count it.
+      if (isDiskGateRefusal(error)) throw error;
+      progress.failed({
+        stage: "filing",
+        filed: 0,
+        total: processed.read,
+        error,
+        resume: `${filer.resumeNote()} — the live layer is untouched`,
+      });
+      if (filer) await filer.abort();
+      throw error;
+    }
     return {
       summary:
-        `${ITEM} · ${SOURCE_NAME} · edition ${edition} · ${formatCount(processed.read)} features verified, nothing filed ` +
-        `— golden homes OK: ${goldenSummary}` +
-        (verdict?.notice ? ` · ${verdict.notice}` : ""),
+        `${ITEM} · ${SOURCE_NAME} · edition ${edition} · ${formatCount(processed.read)} features filed ` +
+        `(${formatCount(invalidCount)} invalid lines filed as published) — golden homes OK: ${goldenSummary}` +
+        (verdict?.notice ? ` · ${verdict.notice}` : "") +
+        ` · ${Math.round((Date.now() - startedAt) / 1000)}s`,
     };
+  } finally {
+    if (client) client.release();
+    if (pool) await pool.end();
   }
-  // BUG-265: the filing swap is the run's second long step.
-  progress.stage(`filing ${formatCount(processed.read)} features — counts and swap`);
-  let invalidCount;
-  try {
-    invalidCount = await filer.finish(processed.read);
-  } catch (error) {
-    // BUG-412: a disk-gate refusal is not a load failure —
-    // its line is already logged; rethrow without the failed
-    // line so the progress watch does not count it.
-    if (isDiskGateRefusal(error)) throw error;
-    progress.failed({
-      stage: "filing",
-      filed: 0,
-      total: processed.read,
-      error,
-      resume: `${filer.resumeNote()} — the live layer is untouched`,
-    });
-    if (filer) await filer.abort();
-    throw error;
-  }
-  return {
-    summary:
-      `${ITEM} · ${SOURCE_NAME} · edition ${edition} · ${formatCount(processed.read)} features filed ` +
-      `(${formatCount(invalidCount)} invalid lines filed as published) — golden homes OK: ${goldenSummary}` +
-      (verdict?.notice ? ` · ${verdict.notice}` : "") +
-      ` · ${Math.round((Date.now() - startedAt) / 1000)}s`,
-  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
