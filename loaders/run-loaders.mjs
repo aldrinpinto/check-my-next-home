@@ -102,7 +102,7 @@ export const LOADER_SCHEDULE = [
   { item: "load-flood-zones", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-flood-rivers-sea", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-flood-surface-water", cadence: "quarterly", timeoutMinutes: 30 },
-  { item: "load-flood-defences", cadence: "quarterly", timeoutMinutes: 30 },
+  { item: "load-flood-defences", cadence: "operator" },
   { item: "load-flood-rivers-sea-climate", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-flood-surface-water-climate", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-transport", cadence: "quarterly", timeoutMinutes: 30 },

@@ -1,8 +1,7 @@
 # Pollution Inventory fixture (plan step M6.32)
 
 `2024 Pollution Inventory Dataset.zip.b64` is the base64 encoding
-(the aims.gpkg.b64 pattern of load-flood-defences; the loader
-decodes it in memory) of the Environment Agency's real published
+(the base64-encoded fixture pattern; the loader decodes it in memory) of the Environment Agency's real published
 2024 ZIP (Defra Data Services Platform, dataset
 `cfd94301-a2f2-48a2-9915-e477ca6d8b7e`), cut down for the test suite:
 

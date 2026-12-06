@@ -1,10 +1,10 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { mkdtemp, open, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   DISK_FREE_WARN_GB,
   HEARTBEAT_EVERY_BATCHES,
@@ -1075,7 +1075,10 @@ const LOADERS: { name: string; fixture: string; progressLines: RegExp[] }[] = [
   {
     name: "load-flood-defences",
     fixture: "tests/fixtures/flood-defences",
-    progressLines: [/progress · reading the AIMS GeoPackage$/, /progress · read 834 features$/],
+    progressLines: [
+      /progress · fixture 1\/4 parts \(25%\) · 209 features read$/,
+      /progress · fixture 4\/4 parts \(100%\) · 834 features read$/,
+    ],
   },
   {
     name: "load-health",
@@ -1138,12 +1141,6 @@ const LOADERS: { name: string; fixture: string; progressLines: RegExp[] }[] = [
     ],
   },
 ];
-
-afterAll(() => {
-  // The defences fixture run decodes its GeoPackage into the
-  // loader's work directory; the run leaves it behind.
-  rmSync(join(process.cwd(), ".load-flood-defences-work"), { recursive: true, force: true });
-});
 
 describe("BUG-265 group A — the whole fixture run carries progress lines", () => {
   for (const loader of LOADERS) {

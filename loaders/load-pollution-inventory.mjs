@@ -970,8 +970,8 @@ export async function loadPollutionInventoryRows({ fileDir = null, fetchOpts } =
     }
     if (encodedZipName) {
       // The committed fixture carries the ZIP base64-encoded
-      // (the aims.gpkg.b64 pattern of load-flood-defences):
-      // decode it in memory; the raw ZIP is never written out.
+      // (the base64-encoded fixture pattern): decode it in
+      // memory; the raw ZIP is never written out.
       const zipBuffer = Buffer.from(
         readFileSync(join(fileDir, encodedZipName), "utf8").replace(/\s+/g, ""),
         "base64",

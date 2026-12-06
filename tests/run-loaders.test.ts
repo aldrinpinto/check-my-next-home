@@ -311,6 +311,13 @@ describe("the schedule registry (M5.15 / D19)", () => {
     expect(thresholdDaysFor("load-streets")).toBeNull();
     expect(timeoutMinutesFor("load-streets")).toBeNull();
     expect(scheduleFor("load-streets").timeoutMinutes).toBeUndefined();
+    // Flood defences joined them in the BUG-418 rework: the
+    // OGC read is operator-run, and the monthly refresh
+    // lists it SKIPPED with its last-filed date.
+    expect(isOperatorJob("load-flood-defences")).toBe(true);
+    expect(thresholdDaysFor("load-flood-defences")).toBeNull();
+    expect(timeoutMinutesFor("load-flood-defences")).toBeNull();
+    expect(scheduleFor("load-flood-defences").timeoutMinutes).toBeUndefined();
   });
 
   it("EV chargers moved from quarterly to monthly (D19)", () => {

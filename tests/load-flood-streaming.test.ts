@@ -1,5 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createGoldenSift } from "../loaders/flood-stream.mjs";
@@ -31,11 +30,11 @@ import {
 } from "../loaders/load-flood-surface-water-climate.mjs";
 import {
   createHomeStats,
+  featureToRow,
   homeStats,
-  iterateDefencesFile,
   processRow,
   processRows,
-  readDefencesFile,
+  readFixture as defencesReadFixture,
 } from "../loaders/load-flood-defences.mjs";
 
 // BUG-187: the flood loaders used to assemble the whole
@@ -338,29 +337,51 @@ describe("load-flood-surface-water-climate streaming (BUG-187)", () => {
 
 describe("load-flood-defences streaming (BUG-187)", () => {
   const fixtureDir = join(FIXTURES, "flood-defences");
-  const gpkgPath = join(mkdtempSync(join(tmpdir(), "cmnh-def-stream-")), "aims.gpkg");
-  writeFileSync(
-    gpkgPath,
-    Buffer.from(
-      readFileSync(join(fixtureDir, "aims.gpkg.b64"), "utf8").replace(/\s+/g, ""),
-      "base64",
-    ),
-  );
-  const rows = readDefencesFile(gpkgPath);
+  // The fixture's raw rows (featureToRow over every part),
+  // the shape the golden checks and the batch transform
+  // consume.
+  async function fixtureRawRows() {
+    const rows: unknown[] = [];
+    for (const n of [1, 2, 3, 4]) {
+      const body = JSON.parse(
+        await readFile(join(fixtureDir, `flood-defences-${n}.geojson`), "utf8"),
+      );
+      for (const feature of body.features) rows.push(featureToRow(feature));
+    }
+    return rows;
+  }
 
-  it("load-flood-defences: the iterated file read yields exactly the collected read, row for row", () => {
-    const streamed = [...iterateDefencesFile(gpkgPath)];
-    expect(streamed).toHaveLength(rows.length);
-    expect(streamed).toEqual(rows);
+  it("load-flood-defences: the streamed fixture read yields exactly the collected read, row for row", async () => {
+    const collected = await defencesReadFixture(fixtureDir);
+    const streamed: unknown[] = [];
+    const read = await defencesReadFixture(fixtureDir, {
+      onRows: async (rows) => {
+        streamed.push(...rows);
+      },
+    });
+    expect(streamed).toHaveLength(collected.rows.length);
+    expect(streamed).toEqual(collected.rows);
+    // The streamed read hands every row to the sink and
+    // retains nothing itself (BUG-187); the counts still
+    // agree with the collected read.
+    expect(read.rows).toHaveLength(0);
+    expect(read.read).toBe(collected.read);
+    expect(read.filed).toBe(collected.filed);
+    expect(read.expected).toBe(collected.expected);
+    expect(read.homeStats).toEqual(collected.homeStats);
   });
 
-  it("load-flood-defences: the streamed golden statistics equal the whole-read statistics", () => {
+  it("load-flood-defences: the streamed golden statistics equal the whole-read statistics", async () => {
+    const rows = await fixtureRawRows();
     const acc = createHomeStats();
     for (const row of rows) acc.offer(row);
     expect(acc.result()).toEqual(homeStats(rows));
+    const read = await defencesReadFixture(fixtureDir);
+    expect(read.homeStats).toEqual(homeStats(rows));
   });
 
-  it("load-flood-defences: row-by-row transformation files identically to the batch transform", () => {
+  it("load-flood-defences: row-by-row transformation files identically to the batch transform", async () => {
+    const rows = await fixtureRawRows();
     expect(rows.map((row: unknown) => processRow(row))).toEqual(processRows(rows));
   });
 });
