@@ -303,6 +303,14 @@ describe("the schedule registry (M5.15 / D19)", () => {
     expect(timeoutMinutesFor("load-noise")).toBeNull();
     expect(timeoutMinutesFor("load-priority-habitats")).toBeNull();
     expect(scheduleFor("load-noise").timeoutMinutes).toBeUndefined();
+    // Streets joined them at BUG-418: the national pass is
+    // hours-long and no duration measurement shows it fitting
+    // the 30-minute window (D19: headroom only where
+    // measured), so it is an operator job too.
+    expect(isOperatorJob("load-streets")).toBe(true);
+    expect(thresholdDaysFor("load-streets")).toBeNull();
+    expect(timeoutMinutesFor("load-streets")).toBeNull();
+    expect(scheduleFor("load-streets").timeoutMinutes).toBeUndefined();
   });
 
   it("EV chargers moved from quarterly to monthly (D19)", () => {
@@ -428,6 +436,8 @@ describe("the --timers print (M5.15 / D19)", () => {
     // Operator jobs print as operator jobs, after every timed group.
     expect(print.indexOf("load-noise")).toBeGreaterThan(operatorAt);
     expect(print.indexOf("load-priority-habitats")).toBeGreaterThan(operatorAt);
+    // Streets prints as an operator job too (BUG-418).
+    expect(print.indexOf("load-streets")).toBeGreaterThan(operatorAt);
     // Timed loaders print their timeout; the monthly group runs on the 5th.
     expect(print).toContain("timeout 30 minutes");
     expect(print).toContain("on the 5th");

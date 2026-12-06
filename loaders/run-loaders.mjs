@@ -64,9 +64,10 @@ export const STATIC_THRESHOLD_DAYS = 36500;
 //   static    the ~100-year threshold above — loads exactly once
 //   operator  NO threshold and NO timeout: the timed runner
 //             never runs these. Noise (an hours-long national
-//             pass) and priority habitats (an 818k-patch mirror
+//             pass), priority habitats (an 818k-patch mirror
 //             with no resume — a mid-pass kill restarts at page
-//             0) cannot be shown to fit a timed window, so they
+//             0) and streets (an hours-long national cut)
+//             cannot be shown to fit a timed window, so they
 //             are named operator jobs: an operator runs them by
 //             hand, and every timed run's record and email lists
 //             them as SKIPPED with the date they last filed. The
@@ -106,7 +107,7 @@ export const LOADER_SCHEDULE = [
   { item: "load-flood-surface-water-climate", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-transport", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-osm-places", cadence: "quarterly", timeoutMinutes: 30 },
-  { item: "load-streets", cadence: "quarterly", timeoutMinutes: 30 },
+  { item: "load-streets", cadence: "operator" },
   { item: "load-os-greenspace", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-ev-chargers", cadence: "monthly", timeoutMinutes: 30 },
   { item: "load-tribunal-building-safety", cadence: "quarterly", timeoutMinutes: 30 },
@@ -1047,12 +1048,14 @@ async function main() {
       // skip below does not apply to them. The M5.14 tribunal
       // building-safety decisions join them: a small corpus
       // re-read whole each pass from GOV.UK, filing by case
-      // reference. Two former members of this loop left it at
-      // M5.15 (decision D19): the EV chargers moved to the
-      // monthly class below (Open Charge Map changes daily),
-      // and priority habitats left the timed runs entirely —
-      // it is an operator job now, planned as one just after
-      // this loop.
+      // reference. Three former members of this loop left it:
+      // the EV chargers moved to the monthly class below at
+      // M5.15 (Open Charge Map changes daily), and priority
+      // habitats left the timed runs entirely at M5.15
+      // (decision D19) — it is an operator job now, planned
+      // as one just after this loop — and streets left at
+      // BUG-418 for the same reason, planned as one just
+      // after this loop too.
       for (const item of [
         "load-planning-areas",
         "load-green-belt",
@@ -1066,7 +1069,6 @@ async function main() {
         "load-flood-surface-water-climate",
         "load-transport",
         "load-osm-places",
-        "load-streets",
         "load-os-greenspace",
         "load-tribunal-building-safety",
       ]) {
@@ -1076,6 +1078,16 @@ async function main() {
           args: [],
         });
       }
+      // Streets (M8.3) is an operator job (M5.15 / D19):
+      // the national pass is hours-long and no duration
+      // measurement shows it fitting the 30-minute window,
+      // so a timed kill would fail the whole run for a job
+      // progressing exactly as designed — the 5 Dec refresh
+      // died 28 minutes in, inside the cut, not at the
+      // timeout. The timed runner never runs it; the plan
+      // entry exists so every run's record and email lists
+      // it as SKIPPED with the date it last filed.
+      plan.push({ item: "load-streets", operator: true, args: [] });
       // Priority habitats (M5.3) is an operator job (M5.15 /
       // D19): the mirror pages 818,225 patches with no resume,
       // so a timed kill would restart it at page 0 and no

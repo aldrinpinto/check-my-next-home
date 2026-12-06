@@ -35,6 +35,7 @@ import {
   streamPickingParts,
   verifyGoldenPickingRows,
 } from "../loaders/load-picking-index.mjs";
+import { ensureExtractTable } from "../loaders/picking-index-filing.mjs";
 import { FakePickingDb } from "./fixtures/picking-index";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -664,5 +665,81 @@ describe("verifyGoldenPickingRows", () => {
       ],
     };
     expect(() => verifyGoldenPickingRows(rows)).not.toThrow();
+  });
+});
+
+describe("beginPickingStaging ensures the extract tables (BUG-418)", () => {
+  // The 5 Dec refresh staged 31.7M rows and then died at the
+  // swap because picking_sales_extract was gone — migration
+  // 0030 is its only creator and nothing in the loader
+  // recreated it. The prepare path must ensure the extract
+  // table, so a future drop fails fast here instead of after
+  // ~48 minutes at the swap.
+  const migration = readFileSync(
+    path.join(repoRoot, "db/migrations/0030_picking_index.sql"),
+    "utf8",
+  );
+  const norm = (sql: string) => sql.replace(/\s+/g, " ").trim();
+  function migrationDdl(table: string): string {
+    const match = new RegExp(`CREATE TABLE ${table} \\([\\s\\S]*?\\);`).exec(migration);
+    if (!match) throw new Error(`migration 0030 has no CREATE for ${table}`);
+    return match[0];
+  }
+  function recordingClient(existing: Set<string>) {
+    const statements: { sql: string; params: unknown[] }[] = [];
+    return {
+      statements,
+      query: async (sql: string, params: unknown[] = []) => {
+        statements.push({ sql, params });
+        if (sql === "SELECT to_regclass($1) AS oid") {
+          const name = String(params[0]).replace("public.", "");
+          return { rows: existing.has(name) ? [{ oid: 12345 }] : [{ oid: null }] };
+        }
+        return { rows: [] };
+      },
+    };
+  }
+
+  it("recreates a missing extract table from the migration 0030 DDL, verbatim", async () => {
+    for (const [source, table] of [
+      ["sales", "picking_sales_extract"],
+      ["epc", "picking_epc_extract"],
+    ] as const) {
+      const client = recordingClient(new Set());
+      expect(await ensureExtractTable(client as never, source)).toEqual({ created: true });
+      const creates = client.statements.filter((s) => s.sql.startsWith("CREATE TABLE"));
+      expect(creates).toHaveLength(1);
+      // Verbatim except the deliberate differences: the issued
+      // CREATE carries IF NOT EXISTS (idempotency — the
+      // migration runs once) and no trailing semicolon.
+      expect(norm(creates[0].sql).replace("CREATE TABLE IF NOT EXISTS", "CREATE TABLE")).toBe(
+        norm(migrationDdl(table)).replace(/;$/, ""),
+      );
+    }
+  });
+
+  it("leaves an existing extract table untouched", async () => {
+    const client = recordingClient(new Set(["picking_sales_extract", "picking_epc_extract"]));
+    expect(await ensureExtractTable(client as never, "sales")).toEqual({ created: false });
+    expect(await ensureExtractTable(client as never, "epc")).toEqual({ created: false });
+    expect(client.statements.filter((s) => s.sql.startsWith("CREATE TABLE"))).toHaveLength(0);
+    expect(client.statements.filter((s) => s.sql === "SELECT to_regclass($1) AS oid")).toHaveLength(
+      2,
+    );
+  });
+
+  it("a fixture pass checks the extract table exists at prepare", async () => {
+    const db = new FakePickingDb();
+    await loadPickingIndexFromLines(db as never, fixtureLines, {
+      edition: "fixture",
+      log: () => {},
+    });
+    expect(
+      db.calls.some(
+        (c) =>
+          c.sql === "SELECT to_regclass($1) AS oid" &&
+          c.params[0] === "public.picking_sales_extract",
+      ),
+    ).toBe(true);
   });
 });

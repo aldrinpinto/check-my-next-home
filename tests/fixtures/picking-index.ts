@@ -149,6 +149,11 @@ export class FakePickingDb {
   // of what was asked, not state: a rollback does not
   // un-issue a statement, so snapshots leave it alone.
   statements: string[] = [];
+  // The same calls with their parameters, for pins that
+  // need to tell one parameterised check from another
+  // (BUG-418: the extract-table existence check carries
+  // its table name as a parameter, not in the SQL).
+  calls: { sql: string; params: unknown[] }[] = [];
   // The derived street table (migration 0031): rebuilt
   // from the index by the filing machinery's hook on
   // every union rebuild, kill switch included.
@@ -269,6 +274,7 @@ export class FakePickingDb {
   ): Promise<{ rows: Record<string, unknown>[]; rowCount?: number }> {
     const sql = text.replace(/\s+/g, " ").trim();
     this.statements.push(sql);
+    this.calls.push({ sql, params: [...params] });
     if (this.failOn !== null && sql.includes(this.failOn)) {
       throw new Error(`fake picking db: injected failure on ${this.failOn}`);
     }

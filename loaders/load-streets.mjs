@@ -848,6 +848,24 @@ async function md5OfFile(path) {
 // separate because a completed cut can be reused whole
 // (see reusedCut below) and because the area mode reads
 // one cut once per area without ever re-cutting.
+// The cutter's failure, worded by what actually killed it
+// (BUG-418): a signal kill (code null) is not a missing
+// pyosmium — the 5 Dec refresh died that way with the
+// loader blaming the install, which is present and working.
+// Name the signal so the next occurrence is diagnosable; a
+// plain non-zero exit keeps the missing-pyosmium wording,
+// which is the case that message was written for.
+export function cutExtractError(label, code, signal) {
+  if (signal) {
+    return new Error(
+      `osm-streets-extract failed for ${label} (exit ${code}, signal ${signal}) — the cutter was killed by signal ${signal} while cutting; this is not the missing-pyosmium case (pyosmium is installed)`,
+    );
+  }
+  return new Error(
+    `osm-streets-extract failed for ${label} (exit ${code}) — python3 with pyosmium is required (pip install osmium)`,
+  );
+}
+
 async function cutExtract(inputPath, workDir, label) {
   const ndjsonPath = join(workDir, `${label}-streets.ndjson`);
   await new Promise((resolve, reject) => {
@@ -855,14 +873,9 @@ async function cutExtract(inputPath, workDir, label) {
       stdio: ["ignore", "inherit", "inherit"],
     });
     child.on("error", reject);
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (code === 0) resolve();
-      else
-        reject(
-          new Error(
-            `osm-streets-extract failed for ${label} (exit ${code}) — python3 with pyosmium is required (pip install osmium)`,
-          ),
-        );
+      else reject(cutExtractError(label, code, signal));
     });
   });
   return ndjsonPath;

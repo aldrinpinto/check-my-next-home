@@ -18,6 +18,7 @@ import {
   areaResumeNote,
   beginNationalStaging,
   classifyHighway,
+  cutExtractError,
   extractDataDate,
   extractsEdition,
   goldenChecks,
@@ -726,6 +727,28 @@ describe("resume (BUG-368)", () => {
     expect(areaResumeNote(null, "england@2026-11-12")).toBe("the start (no area filed yet)");
     expect(areaResumeNote({ next_start_index: 1 }, "england@2026-11-12")).toBe(
       "checkpoint 1 (edition england@2026-11-12)",
+    );
+  });
+});
+
+describe("load-streets — the cutter's failure names what killed it (BUG-418)", () => {
+  it("a signal kill names the signal and never blames pyosmium", () => {
+    // The 5 Dec refresh: Python died by a signal mid-cut with
+    // zero output (exit null), and the loader blamed the
+    // pyosmium install — which is present and working.
+    for (const signal of ["SIGABRT", "SIGSEGV", "SIGKILL"]) {
+      const message = cutExtractError("england", null, signal).message;
+      expect(message).toContain(`signal ${signal}`);
+      expect(message).toContain("exit null");
+      expect(message).not.toContain("pyosmium is required");
+    }
+  });
+
+  it("a plain non-zero exit keeps the missing-pyosmium wording", () => {
+    // A real exit code (e.g. ImportError) is the case that
+    // message was written for — it stays exactly as it was.
+    expect(cutExtractError("england", 1, null).message).toBe(
+      "osm-streets-extract failed for england (exit 1) — python3 with pyosmium is required (pip install osmium)",
     );
   });
 });

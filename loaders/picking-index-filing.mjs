@@ -94,6 +94,54 @@ export function extractTableFor(source) {
   return PER_SOURCE[source].extract;
 }
 
+// The extract tables' DDL, verbatim from migration 0030
+// (their only creator). No TABLESPACE clause: the extracts
+// are live-serving tables on pg_default, not staging.
+const EXTRACT_TABLE_DDL = {
+  picking_sales_extract: `CREATE TABLE IF NOT EXISTS picking_sales_extract (
+  postcode text NOT NULL,
+  paon text,
+  saon text,
+  street text,
+  town text,
+  home_key text NOT NULL,
+  PRIMARY KEY (postcode, home_key)
+)`,
+  picking_epc_extract: `CREATE TABLE IF NOT EXISTS picking_epc_extract (
+  postcode text NOT NULL,
+  paon text,
+  saon text,
+  street text,
+  town text,
+  home_key text NOT NULL,
+  PRIMARY KEY (postcode, home_key)
+)`,
+};
+
+// BUG-418: the 5 Dec refresh staged 31.7M rows and then died
+// at the swap because picking_sales_extract was gone —
+// migration 0030 is its only creator and nothing in the
+// loader recreated it. Ensure the extract table here, at
+// prepare (the BUG-413 pattern, next to the stage table's
+// own CREATE in beginPickingStaging), so a future drop fails
+// fast here with a clear message instead of after ~48 minutes
+// at the swap. A no-op when the table is there, so an
+// existing table and its rows are never touched.
+/**
+ * @param {any} client
+ * @param {import("./progress.mjs").ProgressLogger | null} [progress]
+ */
+export async function ensureExtractTable(client, source, progress = null) {
+  const extract = extractTableFor(source);
+  const { rows } = await client.query("SELECT to_regclass($1) AS oid", [`public.${extract}`]);
+  if (rows[0]?.oid) return { created: false };
+  await client.query(EXTRACT_TABLE_DDL[extract]);
+  progress?.stage(
+    `extract table ${extract} was missing — recreated it from the migration 0030 DDL · the swap will not fail here (BUG-418)`,
+  );
+  return { created: true };
+}
+
 // Resume support for the two picking passes (BUG-368):
 // the shared staging setup — the stage table, the
 // checkpoint handle, and the per-chunk save — so the
@@ -149,6 +197,10 @@ export async function beginPickingStaging(
      )`,
   );
   await client.query(`ALTER TABLE ${stageTable} ADD COLUMN IF NOT EXISTS seq bigint`);
+  // BUG-418: ensure the extract table too (see
+  // ensureExtractTable above) — a missing one must fail
+  // fast here, not ~48 minutes later at the swap.
+  await ensureExtractTable(client, source, progress);
   const resume = createLoaderResume(client, { loader, stageTable, progress, restart });
   let edition = null;
   return {
