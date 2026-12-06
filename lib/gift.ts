@@ -1,3 +1,5 @@
+import { REPORT_PRICE_LABEL, REPORT_PRICE_PENCE } from "./site";
+
 // Check Together — the gift claim flow's pure half (plan
 // step M7.13, decision D21; the claim shell, built in M7
 // and wired to real orders at M9.6).
@@ -550,11 +552,20 @@ export const GIFT_USED_BODY =
 export const GIFT_USED_SEARCH_HEADING = "Check another home";
 export const GIFT_SUPPORT_EMAIL = "support@checkmynexthome.co.uk";
 
+// The closing clause the expired and voided bodies share:
+// what a full report costs — or that it is free, when the
+// price is zero (founder, 6 Dec 2026). One clause so the
+// two bodies can never disagree about the price. At the 499
+// default both bodies read exactly as before.
+const REPORT_COST_CLAUSE =
+  REPORT_PRICE_PENCE === 0
+    ? "and a full report is free"
+    : `and a full report costs ${REPORT_PRICE_LABEL}`;
+
 // View 26 — Expired (Text 1, D44(14), original approved
 // wording in full).
 export const GIFT_EXPIRED_HEADING = "This gift link has expired";
-export const GIFT_EXPIRED_BODY =
-  "This free report gift was valid for 30 days from the day the report was bought, and that time has run out, so the link no longer works. Gift links can't be extended or replaced. You can still check any home on our website — the headline facts are free — and a full report costs £4.99.";
+export const GIFT_EXPIRED_BODY = `This free report gift was valid for 30 days from the day the report was bought, and that time has run out, so the link no longer works. Gift links can't be extended or replaced. You can still check any home on our website — the headline facts are free — ${REPORT_COST_CLAUSE}.`;
 export const GIFT_EXPIRED_SEARCH_HEADING = "Check a home anyway";
 
 // View 27 — Link not recognised: its own plain page
@@ -576,8 +587,7 @@ export const GIFT_NOT_RECOGNISED_SEARCH_HEADING = "Check a home";
 // words — the gift did not run out, was not spent and
 // is not a bad link.
 export const GIFT_VOIDED_HEADING = "This gift was voided";
-export const GIFT_VOIDED_BODY =
-  "The report this gift came with was refunded, and a refund ends the gift that came with it — so this link no longer works. Nothing was used up by you, and no report was delivered against this gift. You can still check any home on our website — the headline facts are free — and a full report costs £4.99.";
+export const GIFT_VOIDED_BODY = `The report this gift came with was refunded, and a refund ends the gift that came with it — so this link no longer works. Nothing was used up by you, and no report was delivered against this gift. You can still check any home on our website — the headline facts are free — ${REPORT_COST_CLAUSE}.`;
 export const GIFT_VOIDED_SEARCH_HEADING = "Check a home anyway";
 
 // The search block the claimed, used, expired and

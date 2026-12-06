@@ -158,6 +158,76 @@ export const COMPANY_OWNERSHIP_ENABLED = false;
 // (docs/backend-m6.32.md).
 export const INDUSTRIAL_SITES_ENABLED = true;
 
+// The detailed report's price in pence (plan step M9.4): the amount a
+// payment is created for, from the same single source as
+// the label below — the payment translator
+// (lib/server/payments.ts) charges exactly this and no
+// surface, route or client may name its own figure.
+//
+// The price is a SETTING (founder, 6 Dec 2026), not a hardcoded
+// value: it reads REPORT_PRICE_PENCE from the environment — the
+// server's env file, see .env.example — and defaults to 499
+// (£4.99) when unset, blank, or invalid. An invalid value (not
+// a whole number of pence, or over £1,000) falls back to 499
+// with a warning, so a typo can never silently reprice the
+// report — or zero-price it by accident. Zero IS a real setting,
+// not a mistake: 0 means the report is free, served through
+// the launch-window door (lib/report-door.ts's
+// effectiveReportDoorState) with no payment step and no £0
+// payment ever created. Changing the price is: set the
+// variable, rebuild and deploy — the browser's copy is inlined
+// at build time (NEXT_PUBLIC_ below), the server's copy is
+// read at runtime.
+const REPORT_PRICE_PENCE_DEFAULT = 499;
+// The most the report may cost: £1,000. Above this is a
+// misplaced value, not a price — the fallback engages.
+const REPORT_PRICE_PENCE_MAX = 100_000;
+
+function resolveReportPricePence(): number {
+  // The runtime value wins: it is what the server charges, and
+  // it is read fresh on every start. The NEXT_PUBLIC_ copy is
+  // the one inlined into the browser bundle at build time —
+  // the fallback for contexts with no runtime value (the
+  // browser, and a build that never saw one). Both are wired
+  // from the same single env line (docker-compose.yml), so on
+  // a proper deploy — set the variable, rebuild, deploy —
+  // they agree.
+  const raw = process.env.REPORT_PRICE_PENCE ?? process.env.NEXT_PUBLIC_REPORT_PRICE_PENCE;
+  if (raw === undefined) return REPORT_PRICE_PENCE_DEFAULT;
+  const trimmed = raw.trim();
+  if (trimmed === "") return REPORT_PRICE_PENCE_DEFAULT;
+  if (!/^\d+$/.test(trimmed)) {
+    console.warn(
+      `[price] Ignoring invalid REPORT_PRICE_PENCE=${JSON.stringify(raw)} — not a whole number of pence. Falling back to ${REPORT_PRICE_PENCE_DEFAULT}p.`,
+    );
+    return REPORT_PRICE_PENCE_DEFAULT;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (parsed > REPORT_PRICE_PENCE_MAX) {
+    console.warn(
+      `[price] Ignoring invalid REPORT_PRICE_PENCE=${JSON.stringify(raw)} — over £1,000. Falling back to ${REPORT_PRICE_PENCE_DEFAULT}p.`,
+    );
+    return REPORT_PRICE_PENCE_DEFAULT;
+  }
+  return parsed;
+}
+
+export const REPORT_PRICE_PENCE = resolveReportPricePence();
+
+// True when the report is free (price 0): the door serves the
+// launch-window form and no payment is ever started.
+export const REPORT_IS_FREE = REPORT_PRICE_PENCE === 0;
+
+// The label's form (£4.99): the same shape as lib/admin.ts's
+// formatMoney for GBP, kept local so this module — imported by
+// client components — never pulls in the admin module.
+function formatReportPrice(pence: number): string {
+  return `£${(pence / 100).toLocaleString("en-GB", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 // The detailed report's price, as a label (plan step M7.6,
 // fold-in F4 of its gap check): the £4.99 is the NORMAL price
 // in every state of the door (launch pricing, decided
@@ -168,14 +238,9 @@ export const INDUSTRIAL_SITES_ENABLED = true;
 // section upsells and the shortlist buttons; every surface
 // that names the price now reads it from here, so the door,
 // the buy bar and M9.6's window lines share one source.
-export const REPORT_PRICE_LABEL = "£4.99";
-
-// The same price in pence (plan step M9.4): the amount a
-// payment is created for, from the same single source as
-// the label above — the payment translator
-// (lib/server/payments.ts) charges exactly this and no
-// surface, route or client may name its own figure.
-export const REPORT_PRICE_PENCE = 499;
+// Derived from the pence value above, so the label and the
+// charged amount can never disagree.
+export const REPORT_PRICE_LABEL = formatReportPrice(REPORT_PRICE_PENCE);
 
 // The report door's state (plan step M7.6, ruling R1 of its
 // gap check): what /report does when a visitor reaches it.

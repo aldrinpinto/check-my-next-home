@@ -1,7 +1,13 @@
 import { SAMPLE_REPORT_LINK_TEXT, SAMPLE_REPORT_PATH } from "./home";
 import { homeRoute, isNotCoveredNation, type Nation } from "./journey";
 import { FLOOD_UPSELL_LEAD } from "./results";
-import { REPORT_DOOR_STATE, REPORT_PRICE_LABEL, type ReportDoorState } from "./site";
+import {
+  REPORT_DOOR_STATE,
+  REPORT_IS_FREE,
+  REPORT_PRICE_LABEL,
+  REPORT_PRICE_PENCE,
+  type ReportDoorState,
+} from "./site";
 
 // The report door (plan step M7.6): what /report renders
 // while the door is in its holding state (REPORT_DOOR_STATE
@@ -67,7 +73,15 @@ export function effectiveReportDoorState(
   // riding the existing window/claim machinery. A free
   // nation delivery is kind "free", never "paid", so no
   // gift issues from it (D21 unchanged).
-  return isNotCoveredNation(nation) ? "window" : state;
+  if (isNotCoveredNation(nation)) return "window";
+  // A zero price is free through the window door (founder,
+  // 6 Dec 2026): the paid door never renders a payment page
+  // for a free report — the visitor gets the window's email
+  // delivery instead, and no £0 payment is ever started.
+  // Holding stays holding: a free price does not open a door
+  // that is not on sale yet.
+  if (state === "paid" && REPORT_IS_FREE) return "window";
+  return state;
 }
 
 // The free-nation window wording: a Scotland/NI home is
@@ -119,7 +133,14 @@ export const REPORT_DOOR_PRICE_LINE = "One payment. No subscription, nothing fur
 // 2026, repetition R-5): the card's own price line
 // directly above already says "one payment", so the
 // state line no longer repeats it.
-export const REPORT_DOOR_HOLDING_STATE_LINE = `The detailed report is coming in the next stage. It will cost ${REPORT_PRICE_LABEL}, and the free check stays free in full.`;
+// The holding line's price clause is the label — except at a
+// zero price, where there is no price to name: the report
+// will simply be free (founder, 6 Dec 2026). At the 499
+// default this reads exactly as before.
+export const REPORT_DOOR_HOLDING_STATE_LINE =
+  REPORT_PRICE_PENCE === 0
+    ? "The detailed report is coming in the next stage. It will be free, and the free check stays free in full."
+    : `The detailed report is coming in the next stage. It will cost ${REPORT_PRICE_LABEL}, and the free check stays free in full.`;
 
 export function buildReportDoorView(identity: ReportDoorIdentity): ReportDoorView {
   // The state seam (REPORT_DOOR_STATE): this builder is
@@ -204,8 +225,13 @@ export interface ReportWindowView {
 // The window state's one plain state line, in the
 // holding line's own shape: the report is free during
 // the window, the £4.99 stands as its normal price, and
-// the free check stays free in full.
-export const REPORT_DOOR_WINDOW_STATE_LINE = `The detailed report is free during the launch window. Its normal price is ${REPORT_PRICE_LABEL} — one payment — and the free check stays free in full.`;
+// the free check stays free in full. At a zero price there
+// is no normal price to name, so the clause drops
+// (founder, 6 Dec 2026) — the line never reads £0.00.
+export const REPORT_DOOR_WINDOW_STATE_LINE =
+  REPORT_PRICE_PENCE === 0
+    ? "The detailed report is free during the launch window. The free check stays free in full."
+    : `The detailed report is free during the launch window. Its normal price is ${REPORT_PRICE_LABEL} — one payment — and the free check stays free in full.`;
 
 export const REPORT_WINDOW_LEDE =
   "You've seen the headlines for this home, free. During the launch window the detailed report is free too — give us the email to send it to, and it's on its way.";

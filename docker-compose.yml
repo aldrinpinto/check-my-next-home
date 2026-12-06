@@ -55,6 +55,13 @@ services:
       args:
         NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}
         NEXT_PUBLIC_SITE_ENV: ${NEXT_PUBLIC_SITE_ENV:-play}
+        # The report price in pence, inlined into the browser
+        # bundle at build time (founder, 6 Dec 2026). Either
+        # this name or REPORT_PRICE_PENCE in the env file may
+        # carry the value — both read from the same line, and
+        # the runtime environment below carries the same value
+        # to the server, so the label and the charge agree.
+        NEXT_PUBLIC_REPORT_PRICE_PENCE: ${NEXT_PUBLIC_REPORT_PRICE_PENCE:-${REPORT_PRICE_PENCE:-}}
     container_name: cmnh-app
     restart: unless-stopped
     depends_on:
@@ -74,6 +81,15 @@ services:
       PAYMENT_TEST_WEBHOOK_SECRET: ${PAYMENT_TEST_WEBHOOK_SECRET:-}
       PAYMENT_TEST_PUBLISHABLE_KEY: ${PAYMENT_TEST_PUBLISHABLE_KEY:-}
       TEST_BUYER_EMAILS: ${TEST_BUYER_EMAILS:-}
+      # The report price in pence (founder, 6 Dec 2026) — a
+      # setting, not a secret: 499 (£4.99) when unset, 0 for
+      # a free report (served through the launch-window door
+      # in lib/report-door.ts). Either this line or
+      # NEXT_PUBLIC_REPORT_PRICE_PENCE in the build args above
+      # may carry the value; both read from the same env-file
+      # line. Changing it needs a rebuild + deploy (the
+      # browser's copy inlines at build time).
+      REPORT_PRICE_PENCE: ${REPORT_PRICE_PENCE:-${NEXT_PUBLIC_REPORT_PRICE_PENCE:-}}
       # K16, the report signing secret (BUG-148, 22 Nov
       # 2026): without this line the app container never
       # received it — getReportDeliveryService() returned

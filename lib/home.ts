@@ -1,3 +1,5 @@
+import { REPORT_PRICE_LABEL, REPORT_PRICE_PENCE } from "./site";
+
 // M7.2 — the home page's copy, in one place. The hero lines,
 // the audience cards and the section copy are pinned
 // verbatim by tests/home-page.test.ts; the page renders these
@@ -101,8 +103,10 @@ export const POSTCODE_BOX_SUGGESTIONS_FAILED_LINE =
 // the closing section. The panels' illustrations stay in
 // public/illustrations — the dog still serves the shortlist's
 // empty state.
-export const HOME_HERO_SMALL_LINE =
-  "Free headlines for every home, from named official sources. Detailed report £4.99 — one home, no account, no subscription.";
+// The price clause in this line is the label — except at a
+// zero price, where the report is simply free (founder,
+// 6 Dec 2026). At the 499 default this reads exactly as before.
+export const HOME_HERO_SMALL_LINE = `Free headlines for every home, from named official sources. Detailed report ${REPORT_PRICE_PENCE === 0 ? "free" : REPORT_PRICE_LABEL} — one home, no account, no subscription.`;
 
 // The source strip directly under the hero (founder's
 // ruling, 18 Nov 2026 — the samples' Version B, chosen over
@@ -256,7 +260,10 @@ export const HOME_HOW_IT_WORKS_STEPS = [
     line: "Every check's headline fact is free, on every home. No account, no blurred results.",
   },
   {
-    title: "Go deeper for £4.99",
+    // The price in this title is the label — "free" at a zero
+    // price (founder, 6 Dec 2026). At the 499 default this
+    // reads exactly as before.
+    title: REPORT_PRICE_PENCE === 0 ? "Go deeper for free" : `Go deeper for ${REPORT_PRICE_LABEL}`,
     line: "One detailed report for one home — full lists, charts, maps and questions to ask the seller.",
   },
 ] as const;
@@ -276,7 +283,10 @@ export const HOME_REPORT_BAND_HEADING = "The detailed report";
 export const HOME_REPORT_BAND_LINE =
   "Listings show you the house. The detailed report shows you everything around it: full school lists, crime month by month, flood maps, sold prices nearby, the running costs, planning constraints by name, and the neighbourhood itself — who lives there, the age mix, who owns and who rents. Plus the questions to ask the seller before you commit. All from named official sources, all dated — facts, not scores.";
 export const HOME_REPORT_BAND_CTA = "See a sample report";
-export const HOME_REPORT_BAND_PRICE = "£4.99";
+// The band's price chip is the label — "Free" at a zero price
+// (founder, 6 Dec 2026), never £0.00. At the 499 default this
+// reads exactly as before.
+export const HOME_REPORT_BAND_PRICE = REPORT_PRICE_PENCE === 0 ? "Free" : REPORT_PRICE_LABEL;
 export const HOME_REPORT_BAND_PRICE_LINES = ["per home · one-off", "no subscription"] as const;
 
 // The manifesto block, once, mid-page (M7.2's text): the block

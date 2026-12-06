@@ -60,6 +60,7 @@ import {
   type GiftRecord,
 } from "../gift";
 import { isNotCoveredNation, type Nation } from "../journey";
+import { REPORT_PRICE_PENCE } from "../site";
 import type { PaymentsRouter, ReportPaymentConsent } from "./payments";
 
 // What the resolver answers: the home's canonical
@@ -94,6 +95,7 @@ export type StartReportPaymentResult =
         | "consent"
         | "home-not-found"
         | "held-nation"
+        | "free-report"
         | "not-configured"
         | "unavailable";
     };
@@ -210,6 +212,17 @@ export async function startReportPayment(
   // a held nation's start creates nothing anywhere.
   if (isNotCoveredNation(resolved.nation)) {
     return { ok: false, reason: "held-nation" };
+  }
+
+  // A zero price is free through the window door (founder,
+  // 6 Dec 2026): no payment is ever started for a free
+  // report — the visitor belongs on the window page, which
+  // the door already renders. This is the backstop for a
+  // crafted start: the door keeps honest visitors away,
+  // this keeps everyone else away, and no £0 payment
+  // intent is ever created.
+  if (REPORT_PRICE_PENCE === 0) {
+    return { ok: false, reason: "free-report" };
   }
 
   // Gift recognition, before any charge: a bound,

@@ -1,3 +1,5 @@
+import { REPORT_PRICE_LABEL, REPORT_PRICE_PENCE } from "./site";
+
 // M7.8 — the chrome pages' copy: How we check, About,
 // Contact and Privacy. Transcribed faithfully from the
 // finalised Final Sample Master views (4, 5, 6 and 8) —
@@ -245,9 +247,12 @@ export const ABOUT_CARDS: AboutCard[] = [
   },
   {
     heading: "What it costs",
-    priceLine: "£4.99",
+    // The large figure is the label — "Free" at a zero price
+    // (founder, 6 Dec 2026), never £0.00. At the 499 default
+    // this reads exactly as before.
+    priceLine: REPORT_PRICE_PENCE === 0 ? "Free" : REPORT_PRICE_LABEL,
     paragraphs: [
-      "The headlines are free — the first page of facts on any home costs nothing. The detailed report, with the full tables and the questions to ask the seller, is £4.99. There is no advertising on the site, and visitor data is never sold. The report pays for the site; your attention is not the product.",
+      `The headlines are free — the first page of facts on any home costs nothing. The detailed report, with the full tables and the questions to ask the seller, is ${REPORT_PRICE_PENCE === 0 ? "free" : REPORT_PRICE_LABEL}. There is no advertising on the site, and visitor data is never sold. The report pays for the site; your attention is not the product.`,
     ],
   },
 ];

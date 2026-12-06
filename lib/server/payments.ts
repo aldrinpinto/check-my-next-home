@@ -375,6 +375,14 @@ export function createStripePayments(config: {
     config.client ?? (new Stripe(config.apiKey) as unknown as StripeClientSlice);
   return {
     async createReportIntent(input) {
+      // A zero price never reaches the provider (founder,
+      // 6 Dec 2026): Stripe takes no £0 payment, and the
+      // seam above already refuses a free report — this is
+      // the translator's own backstop, so no caller of
+      // this adapter can create a £0 intent by mistake.
+      if (REPORT_PRICE_PENCE === 0) {
+        return { ok: false, reason: "free-report" };
+      }
       try {
         const metadata: Record<string, string> = {
           [PAYMENT_METADATA_EMAIL]: input.email,

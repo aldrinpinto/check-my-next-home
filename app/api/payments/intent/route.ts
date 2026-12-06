@@ -118,6 +118,7 @@ const STATUS_BY_REASON = {
   consent: 400,
   "home-not-found": 404,
   "held-nation": 403,
+  "free-report": 409,
   "not-configured": 503,
   unavailable: 502,
 } as const;
