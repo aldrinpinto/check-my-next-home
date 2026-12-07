@@ -160,6 +160,9 @@ function createFakeDb() {
   const checkpoint = new Map<string, Record<string, unknown>>();
   const stage: FakeStageRow[] = [];
   const layers: FakeStageRow[] = [];
+  // BUG-421: the climate live layer — its own array, so a
+  // climate filing never touches the zones live table.
+  const climateLayers: FakeStageRow[] = [];
   const statements: string[] = [];
   // Every query the flow issues, with its params — the
   // BUG-374 staging-shape test reads the SQL text itself,
@@ -187,6 +190,7 @@ function createFakeDb() {
     checkpoint,
     stage,
     layers,
+    climateLayers,
     statements,
     calls,
     insertedSeqs,
@@ -354,6 +358,39 @@ function createFakeDb() {
           .sort((a, b) => a.seq - b.seq);
         return { rows };
       }
+      // BUG-421: the climate invalid scan returns the
+      // seqs (A2) — the repair test needs the set.
+      if (
+        sql.includes(
+          "SELECT seq FROM flood_climate_stage WHERE layer_type = $1 AND NOT ST_IsValid(geom)",
+        )
+      ) {
+        const rows = stage
+          .filter((r) => r.layerType === (params[0] as string) && isInvalidWkt(r.wkt))
+          .map((r) => ({ seq: r.seq }))
+          .sort((a, b) => a.seq - b.seq);
+        return { rows };
+      }
+      // BUG-421: the A2 repair test — the repair
+      // expression over the invalid set only. The fake
+      // answers it from the WKT: a row empties when
+      // every ring holds fewer than 3 distinct points.
+      if (
+        sql.includes("SELECT seq FROM flood_climate_stage WHERE layer_type = $1 AND seq = ANY($2)")
+      ) {
+        const seqs = new Set(params[1] as number[]);
+        const rows = stage
+          .filter(
+            (r) =>
+              r.layerType === (params[0] as string) &&
+              seqs.has(r.seq) &&
+              isInvalidWkt(r.wkt) &&
+              isEmptiedWkt(r.wkt),
+          )
+          .map((r) => ({ seq: r.seq }))
+          .sort((a, b) => a.seq - b.seq);
+        return { rows };
+      }
       if (
         sql.includes(
           "SELECT count(*)::int AS n FROM flood_stage WHERE layer_type = $1 AND NOT ST_IsValid(geom)",
@@ -383,6 +420,12 @@ function createFakeDb() {
         };
       }
       if (sql.includes("SELECT count(*)::int AS n FROM flood_stage WHERE layer_type = $1"))
+        return {
+          rows: [{ n: stage.filter((r) => r.layerType === (params[0] as string)).length }],
+        };
+      // BUG-421: the climate staged-count check — the
+      // climate filer's swap verifies its own stage table.
+      if (sql === "SELECT count(*)::int AS n FROM flood_climate_stage WHERE layer_type = $1")
         return {
           rows: [{ n: stage.filter((r) => r.layerType === (params[0] as string)).length }],
         };
@@ -479,6 +522,47 @@ function createFakeDb() {
         return {
           rows: [{ n: layers.filter((r) => r.layerType === (params[0] as string)).length }],
         };
+      // BUG-421: the climate live layer — the
+      // flood_climate_layers branches mirror the
+      // flood_layers ones above, on their own array, so a
+      // climate filing never touches the zones live table.
+      // The post-INSERT removal of the emptied shapes
+      // must match before the generic DELETE below: its
+      // text contains the generic fragment.
+      if (
+        sql.includes("DELETE FROM flood_climate_layers WHERE layer_type = $1 AND ST_IsEmpty(geom)")
+      ) {
+        let deleted = 0;
+        for (let i = climateLayers.length - 1; i >= 0; i -= 1)
+          if (
+            climateLayers[i].layerType === (params[0] as string) &&
+            isEmptiedWkt(climateLayers[i].wkt)
+          ) {
+            climateLayers.splice(i, 1);
+            deleted += 1;
+          }
+        return { rows: [], rowCount: deleted };
+      }
+      if (sql.includes("DELETE FROM flood_climate_layers WHERE layer_type = $1")) {
+        for (let i = climateLayers.length - 1; i >= 0; i -= 1)
+          if (climateLayers[i].layerType === (params[0] as string)) climateLayers.splice(i, 1);
+        return { rows: [] };
+      }
+      if (sql.includes("INSERT INTO flood_climate_layers")) {
+        for (const row of stage.filter((r) => r.layerType === (params[0] as string)))
+          climateLayers.push({ ...row });
+        return { rows: [] };
+      }
+      // The filed-invalid count stays 0, deliberately —
+      // same reason as the flood_layers one above; the
+      // guard itself is proven by the BUG-421 proxy test
+      // below, which makes the query answer 1.
+      if (sql.includes("FROM flood_climate_layers WHERE layer_type = $1 AND NOT ST_IsValid(geom)"))
+        return { rows: [{ n: 0 }] };
+      if (sql.includes("SELECT count(*)::int AS n FROM flood_climate_layers WHERE layer_type = $1"))
+        return {
+          rows: [{ n: climateLayers.filter((r) => r.layerType === (params[0] as string)).length }],
+        };
       throw new Error(`fake db: unhandled SQL: ${sql.slice(0, 120)}`);
     },
   };
@@ -489,6 +573,18 @@ const collect = () => {
   const lines: string[] = [];
   const log = (...args: unknown[]) => lines.push(args.join(" "));
   return { lines, progress: createProgressLogger({ name: "load-flood-zones", log }) };
+};
+
+// BUG-421: the climate filing's logger — same shape as
+// collect, under the climate loader's name, so the
+// BUG-421 tests read their own progress lines.
+const collectClimate = () => {
+  const lines: string[] = [];
+  const log = (...args: unknown[]) => lines.push(args.join(" "));
+  return {
+    lines,
+    progress: createProgressLogger({ name: "load-flood-surface-water-climate", log }),
+  };
 };
 
 describe("validateCheckpoint — the resume contract, as a pure function", () => {
@@ -1523,6 +1619,96 @@ describe("BUG-391 — file the rest, name the emptied shapes loudly", () => {
       },
     };
     const filer = await beginFiling(progress, { client: lying as never });
+    await expect(filer.finishFiling(3)).rejects.toThrow(/does not match/);
+  });
+});
+
+describe("BUG-421 — file the rest, name the emptied shapes loudly (surface water climate)", () => {
+  // A real triangle ring: 3 distinct points, closed.
+  const validWkt = (i: number) => `MULTIPOLYGON(((${i} 0, ${i + 1} 0, ${i + 1} 1, ${i} 0)))`;
+  // A degenerate ring: 2 distinct points — the "too few
+  // points" shape the diagnosis found (seq 254634 in the
+  // live read: a 4-point ring, 3 points identical).
+  const degenerateWkt = (i: number) => `MULTIPOLYGON(((${i} 0, ${i + 1} 1)))`;
+
+  const stageRow = (db: ReturnType<typeof createFakeDb>, seq: number, wkt: string) => {
+    db.stage.push({
+      layerType: "rofsw_cc",
+      label: seq % 2 === 0 ? "Low" : "Medium",
+      wkt,
+      edition: EDITION,
+      detail: ">0 m",
+      source: "Environment Agency",
+      sourceDate: EDITION,
+      seq,
+    });
+  };
+
+  it("files the rest and names the emptied seqs in the result and the warning line", async () => {
+    const db = createFakeDb();
+    const { lines, progress } = collectClimate();
+    for (let i = 0; i < 6; i += 1) stageRow(db, i, validWkt(i));
+    stageRow(db, 6, degenerateWkt(6));
+    const filer = await beginSurfaceWaterClimateFiling(progress, { client: db as never });
+    const result = await filer.finishFiling(7);
+    // The degenerate row is invalid (too few points) and
+    // emptied; the six real shapes file.
+    expect(result).toEqual({ invalidCount: 1, emptiedSeqs: [6] });
+    expect(db.climateLayers).toHaveLength(6);
+    expect(db.climateLayers.map((r) => r.seq).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
+    // The zones live table is untouched by a climate filing.
+    expect(db.layers).toHaveLength(0);
+    // Reconciliation accounts for the named empties:
+    // filed + emptied == read.
+    expect(db.climateLayers.length + result.emptiedSeqs.length).toBe(7);
+    expect(db.stage).toHaveLength(0);
+    expect(
+      lines.some((l) => /shapes emptied by validity repair \(BUG-421\) · 1 shapes/.test(l)),
+    ).toBe(true);
+    expect(lines.some((l) => /0 filed silently/.test(l))).toBe(true);
+  });
+
+  it("the invalidFiled guard still throws when a filed shape is invalid", async () => {
+    // The fake cannot emulate ST_MakeValid — its INSERT
+    // copies WKT as-is — so the guard is proven with a
+    // client that answers 1 for the filed-invalid query,
+    // as PostGIS would for a shape repair left invalid.
+    const db = createFakeDb();
+    const { progress } = collectClimate();
+    for (let i = 0; i < 3; i += 1) stageRow(db, i, validWkt(i));
+    const lying = {
+      ...db,
+      query: async (sql: string, params: unknown[] = []) => {
+        if (
+          sql.includes("FROM flood_climate_layers WHERE layer_type = $1 AND NOT ST_IsValid(geom)")
+        )
+          return { rows: [{ n: 1 }] };
+        return db.query(sql, params);
+      },
+    };
+    const filer = await beginSurfaceWaterClimateFiling(progress, { client: lying as never });
+    await expect(filer.finishFiling(3)).rejects.toThrow(/filed shapes are invalid — rolling back/);
+  });
+
+  it("throws when the deleted emptied set does not match the named set", async () => {
+    const db = createFakeDb();
+    const { progress } = collectClimate();
+    for (let i = 0; i < 3; i += 1) stageRow(db, i, validWkt(i));
+    // A client that lies about the DELETE: the removed set
+    // can never be trusted, so the swap must roll back.
+    const lying = {
+      ...db,
+      query: async (sql: string, params: unknown[] = []) => {
+        if (
+          sql.includes(
+            "DELETE FROM flood_climate_layers WHERE layer_type = $1 AND ST_IsEmpty(geom)",
+          )
+        )
+          return { rows: [], rowCount: 999 };
+        return db.query(sql, params);
+      },
+    };
+    const filer = await beginSurfaceWaterClimateFiling(progress, { client: lying as never });
     await expect(filer.finishFiling(3)).rejects.toThrow(/does not match/);
   });
 });

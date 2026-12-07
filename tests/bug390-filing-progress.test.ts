@@ -182,13 +182,13 @@ function floodCountFor(sql: string): number | undefined {
   return undefined;
 }
 
-// BUG-391 (rebase onto BUG-390): flood zones no longer
-// scans the filed layer for emptied geometry after the
-// swap — the emptied shapes are named before the swap
-// and deleted from the live layer, so there is nothing
-// left to scan; the "emptied by repair" line now names
-// the pre-swap count. The other flood loaders keep the
-// fail-closed post-filing scan.
+// BUG-391 (rebase onto BUG-390) and BUG-421: flood zones
+// and surface water climate no longer scan the filed layer
+// for emptied geometry after the swap — the emptied shapes
+// are named before the swap and deleted from the live layer,
+// so there is nothing left to scan; the "emptied by repair"
+// line now names the pre-swap count. The other flood loaders
+// keep the fail-closed post-filing scan.
 const zonesStages = (liveTable: string) =>
   floodStages(liveTable).filter((s) => s !== "filing · scanning filed shapes for emptied geometry");
 const floodPulses = (liveTable: string) => [
@@ -216,8 +216,8 @@ describe("flood loaders — finishFiling logs every sub-step (BUG-390)", () => {
       "surface water climate",
       beginSurfaceWaterClimate,
       "flood_climate_layers",
-      floodStages,
-      floodPulses,
+      zonesStages,
+      zonesPulses,
     ],
   ] as const;
 
