@@ -2,6 +2,10 @@
 // the loader writes a fresh compressed copy (pg_dump, custom format
 // -Fc) of the live table to the MAIN disk, in a dedicated folder.
 //
+// DISABLED (BUG-422, 7 Dec 2026): the flood loaders currently pass
+// backup.enabled false, so no copy runs after a swap. The runner
+// stays in place for a manual re-run.
+//
 // WHY: the OVH automatic backup covers the main/system disk only.
 // The flood tables moved to the 200 GB additional disk (Steps 2–5),
 // so they left that cover. This copy puts them back under it: a

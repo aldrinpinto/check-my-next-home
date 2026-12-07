@@ -817,7 +817,7 @@ export function checkGolden(processed) {
  * @param {import("./progress.mjs").ProgressLogger | null} [progress]
  * @param {{ restart?: boolean, client?: any, diskGate?: { stagedBytes?: number | null, freeBytes?: number | null } | null, backup?: { enabled?: boolean, dir?: string, spawn?: any } | null }} [options]
  *   BUG-412: diskGate pins the gate's measurements in tests (freeBytes/stagedBytes); production passes none.
- *   Step 6: backup passes through to the resume handle; the main run enables it, tests pass a fake spawn or nothing.
+ *   Step 6: backup passes through to the resume handle; the main run leaves it disabled (BUG-422, backup dropped 7 Dec 2026), tests pass a fake spawn or nothing.
  */
 export async function beginFiling(
   progress = null,
@@ -1028,7 +1028,7 @@ async function main() {
   if (!verifyOnly) {
     if (!process.env.DATABASE_URL)
       throw new Error("DATABASE_URL is not set — filing requires a database");
-    filer = await beginFiling(progress, { restart, backup: { enabled: true } });
+    filer = await beginFiling(progress, { restart, backup: { enabled: false } });
   }
 
   let processed;
