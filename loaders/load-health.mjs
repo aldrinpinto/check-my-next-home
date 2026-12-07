@@ -34,7 +34,17 @@
 //   - Pharmacies are never CQC-rated (a different regulator),
 //     dentists are registered but not rated, and Welsh points can
 //     never be rated (CQC covers England only). Those NULLs are
-//     the truth, not a join failure.
+//     the truth, not a join failure. And an Overall row only
+//     files as a rating when its value is one of CQC's four real
+//     ratings (Outstanding, Good, Requires improvement,
+//     Inadequate) — the file's non-rating markers ("Not
+//     applicable", "Not Rated", "Insufficient evidence to
+//     rate", "No Approved Rating") file as no rating — and a
+//     rating never attaches to a pharmacy or dentist point
+//     (BUG-423: the live Dec 2026 file marked 1,478 dental
+//     practices "Not applicable", and the loader filed it as
+//     a rating; it also rates three mixed-service locations
+//     "Good", which the dental point would otherwise inherit).
 //   - The ratings file's population groups file too (migration
 //     0023): every distinct "Service / Population Group" value a
 //     hospital's ratings rows carry, pipe-joined in the
@@ -203,6 +213,16 @@ function streamRatings(bufferPromise, { progress = null } = {}) {
   });
 }
 
+// BUG-423: CQC's four real ratings. The ratings file also
+// carries non-rating markers as an Overall row's value —
+// "Not applicable" (a registered-but-not-rated location,
+// e.g. a dental practice), "Not Rated", "Insufficient
+// evidence to rate", "No Approved Rating" — and none of
+// those is a rating: it files as no rating at all. The live
+// Dec 2026 file proved it — 1,522 points would have filed
+// a marker as their rating, 1,481 of them dentists.
+const CQC_REAL_RATINGS = new Set(["Outstanding", "Good", "Requires improvement", "Inadequate"]);
+
 // The per-row ratings aggregation, shared by the live streamer
 // and the fixture's CSV form of the same rows.
 function createRatingsAggregator() {
@@ -243,12 +263,19 @@ function createRatingsAggregator() {
       if (groupRaw && group !== "overall" && !current.groups.includes(groupRaw))
         current.groups.push(groupRaw);
       if (group === "overall" && domain === "overall") {
-        current.overall.push({
-          locationId,
-          rating: cells[19] ?? "",
-          date: ukDate(cells[20] ?? ""),
-          url: cells[23] ?? "",
-        });
+        // BUG-423: only a real rating files — a non-rating
+        // marker is no rating, not a rating by another name.
+        // The value is trimmed: the live stream trims cell
+        // text, the fixture CSV does not.
+        const rating = (cells[19] ?? "").trim();
+        if (CQC_REAL_RATINGS.has(rating)) {
+          current.overall.push({
+            locationId,
+            rating,
+            date: ukDate(cells[20] ?? ""),
+            url: cells[23] ?? "",
+          });
+        }
       }
       byLocation.set(locationId, current);
     },
@@ -587,6 +614,17 @@ function applyRatings(points, ratings) {
       point.cqcPopulationGroups = entry && entry.groups.length > 0 ? entry.groups.join("|") : null;
     }
     if (!entry || entry.overall.length === 0) continue;
+    // BUG-423: a rating never attaches to a pharmacy or
+    // dentist point — pharmacies are never CQC-rated and
+    // dentists are registered but not rated, so a
+    // mixed-service location's Overall rating belongs to its
+    // other services, never to the pharmacy or dental point.
+    // The live Dec 2026 file rates three such locations
+    // "Good" (V80003, V82827, V84929); without this guard
+    // the dental point would inherit the rating even though
+    // the value filter above passes it. Mirrors the
+    // hospital-only guard for population groups above.
+    if (point.serviceType === "pharmacy" || point.serviceType === "dentist") continue;
     const latest = entry.overall.reduce((a, b) => ((b.date ?? "") > (a.date ?? "") ? b : a));
     const sameDay = entry.overall.filter((o) => o.date === latest.date);
     if (new Set(sameDay.map((o) => o.rating)).size > 1) {
@@ -745,6 +783,26 @@ function checkGolden(points, byCode) {
   );
   const welshRated = welsh.filter((p) => p.rating);
   expect(welshRated.length === 0, "no Welsh point may carry a CQC rating");
+
+  // BUG-423: the live Dec 2026 file marks non-ratings as
+  // Overall rows — a dentist "Not applicable", a GP "Not
+  // Rated", a hospital "No Approved Rating". None of those
+  // is a rating, and none files as one.
+  const hatfieldDental = byCode.get("V07702");
+  expect(
+    hatfieldDental && hatfieldDental.serviceType === "dentist" && !hatfieldDental.rating,
+    "Hatfield Peverel Dental Surgery (V07702) must file no rating for its 'Not applicable' Overall row",
+  );
+  const tiptree = byCode.get("F81133");
+  expect(
+    tiptree && tiptree.serviceType === "gp_practice" && !tiptree.rating,
+    "Tiptree Medical Centre (F81133) must file no rating for its 'Not Rated' Overall row",
+  );
+  const kingston = byCode.get("RAX01");
+  expect(
+    kingston && kingston.serviceType === "hospital" && !kingston.rating,
+    "Kingston Hospital (RAX01) must file no rating for its 'No Approved Rating' Overall row",
+  );
   if (fails.length > 0) throw new Error(`golden checks failed:\n - ${fails.join("\n - ")}`);
 }
 

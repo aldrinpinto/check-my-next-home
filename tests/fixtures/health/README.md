@@ -29,3 +29,12 @@ Springfield false, Broomfield true); Newham's flag is true with
 Requires improvement published 17 Jul 2026; Epsom's flag is true
 with Good published 11 Jun 2026; the two KT17 practices tie at
 0.46 mi; and no pharmacy, dentist or Welsh point carries a rating.
+
+BUG-423: three non-rating markers ride as Overall rows and must
+file as no rating — Hatfield Peverel Dental Surgery (V07702)
+"Not applicable", Tiptree Medical Centre (F81133) "Not Rated",
+Kingston Hospital (RAX01) "No Approved Rating". Only CQC's four
+real ratings (Outstanding, Good, Requires improvement,
+Inadequate) file as a rating, and a rating never attaches to a
+pharmacy or dentist point — a mixed-service location's Overall
+rating belongs to its other services.
