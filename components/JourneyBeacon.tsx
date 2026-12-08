@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 
 import type { JourneyEventName } from "../lib/journey-events";
 import type { Nation } from "../lib/journey";
@@ -50,17 +51,23 @@ export function fireJourneyEvent(event: JourneyEventName, fields: JourneyFields 
 }
 
 // The entry event: every page type emits it (the step's
-// coverage clause). Mounted once by the root layout; the
-// ref guard keeps a StrictMode double-effect or a
-// remount in the same mount cycle from double-counting
-// the entry.
+// coverage clause). Mounted once by the root layout; it
+// watches the pathname, so a client-side entry counts
+// exactly like a full load — the report door, reached by
+// soft navigation since BUG-402 made ReportLink a
+// next/link, was never counted before (BUG-428). The ref
+// holds the pathname already fired for, so a StrictMode
+// double-effect or a remount on the same pathname still
+// counts the entry exactly once.
 export function JourneyBeacon() {
-  const fired = useRef(false);
+  const pathname = usePathname();
+  const firedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (fired.current) return;
-    fired.current = true;
+    if (pathname === null) return;
+    if (firedFor.current === pathname) return;
+    firedFor.current = pathname;
     fireJourneyEvent("page_view");
-  }, []);
+  }, [pathname]);
   return null;
 }
 
