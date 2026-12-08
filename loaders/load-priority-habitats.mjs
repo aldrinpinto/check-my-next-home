@@ -601,9 +601,16 @@ export async function peekPhiFixtureVersion(fixtureDir) {
 // the version is uniform across the inventory (the
 // versions.size === 1 contract below), so one patch names
 // the edition for the whole read.
-async function peekPhiLiveVersion(layerUrl) {
+// BUG-435: the peek asks for GeoJSON, like the page reads
+// (fetchPhiPage) — the version lives in
+// features[0].properties.Version. It asked f=json, which
+// returns ArcGIS JSON, where features carry `attributes`
+// and `.properties` is undefined, so the peek always threw
+// "the PHI service's first patch carries no Version" and
+// the national load failed at its first step.
+export async function peekPhiLiveVersion(layerUrl) {
   const body = await fetchJson(
-    `${layerUrl}/query?where=1%3D1&outFields=Version&returnGeometry=false&resultRecordCount=1&f=json`,
+    `${layerUrl}/query?where=1%3D1&outFields=Version&returnGeometry=false&resultRecordCount=1&f=geojson`,
     "the PHI version peek",
   );
   const version = body.features?.[0]?.properties?.Version;

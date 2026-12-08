@@ -6,6 +6,7 @@ import {
   beginFiling,
   createPhiProcessor,
   peekPhiFixtureVersion,
+  peekPhiLiveVersion,
   streamPhiFixture,
 } from "../loaders/load-priority-habitats.mjs";
 import { createProgressLogger } from "../loaders/progress.mjs";
@@ -227,6 +228,60 @@ describe("progress logging (BUG-265)", () => {
     // The runner contract: no progress line starts with the
     // loader name — every line starts with its timestamp.
     expect(lines.every((l) => !l.startsWith("load-"))).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------
+// Live version peek (BUG-435): the peek asks the PHI service for
+// its inventory version with a one-row query. It asked f=json
+// (ArcGIS JSON, features carry `attributes`) but read
+// features[0].properties.Version (the GeoJSON shape), so on a
+// live response .properties was always undefined and the load
+// failed at its first step with "the PHI service's first patch
+// carries no Version". The peek now asks f=geojson, like the
+// page reads. The stub below answers like the real service:
+// geojson requests get `properties`, json requests get
+// `attributes` — so the first test fails on the old query
+// and passes on the fixed one.
+// ------------------------------------------------------------------
+describe("live version peek (BUG-435)", () => {
+  const PHI_LAYER = "https://example.test/phi/FeatureServer/0";
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubPhiService() {
+    const requested: string[] = [];
+    vi.stubGlobal("fetch", async (input: unknown) => {
+      const url = String(input);
+      requested.push(url);
+      const format = new URL(url).searchParams.get("f");
+      const body =
+        format === "geojson"
+          ? { features: [{ properties: { Version: "Sept_26" } }] }
+          : { features: [{ attributes: { Version: "Sept_26" } }] };
+      return { ok: true, status: 200, json: async () => body };
+    });
+    return requested;
+  }
+
+  it("reads the version from the live service's GeoJSON shape", async () => {
+    const requested = stubPhiService();
+    await expect(peekPhiLiveVersion(PHI_LAYER)).resolves.toBe("Sept_26");
+    expect(requested).toHaveLength(1);
+    expect(new URL(requested[0]).searchParams.get("f")).toBe("geojson");
+  });
+
+  it("fails closed when the live response carries no Version in properties", async () => {
+    vi.stubGlobal("fetch", async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ features: [{ attributes: { Version: "Sept_26" } }] }),
+    }));
+    await expect(peekPhiLiveVersion(PHI_LAYER)).rejects.toThrow(
+      /contract failure: the PHI service's first patch carries no Version/,
+    );
   });
 });
 
