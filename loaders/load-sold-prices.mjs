@@ -133,7 +133,6 @@ import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
@@ -2072,14 +2071,19 @@ const RETRY_DELAYS_MS = [5000, 15000, 30000, 60000];
 export async function fetchResponse(
   url,
   what,
-  { delaysMs = RETRY_DELAYS_MS, onRetry = null, retryBudgetMs = TRANSIENT_RETRY_BUDGET_MS } = {},
+  {
+    delaysMs = RETRY_DELAYS_MS,
+    onRetry = null,
+    retryBudgetMs = TRANSIENT_RETRY_BUDGET_MS,
+    init = undefined,
+  } = {},
 ) {
   const startedAt = Date.now();
   let attempt = 0;
   for (;;) {
     attempt += 1;
     try {
-      const response = await fetch(url);
+      const response = await fetch(url, init);
       if (!response.ok) {
         const error = new Error(`HTTP ${response.status} for ${what}`);
         error.status = response.status;
@@ -2111,6 +2115,123 @@ async function fetchDownload(url, label, opts = {}) {
     throw err;
   }
   return response;
+}
+
+// BUG-437: a byte-range fetch of the full file, through the
+// same BUG-385 retry as the whole-file download. The host
+// honours HTTP Range (verified 8 Dec 2026: Range GETs return
+// 206 with the exact bytes, and Node's fetch keeps the Range
+// header across the 301 to the prod1 bucket) — but a 200
+// here would mean the range was ignored and the whole file
+// would stream again from byte 0, so it fails fast instead
+// of silently doubling the intake. A Content-Range that
+// starts anywhere other than the byte asked for fails the
+// same way: a resumed stream that starts in the wrong place
+// would file duplicated prefix lines and skip suffix ones.
+async function fetchRangeDownload(url, start, label, opts = {}) {
+  const response = await fetchDownload(url, label, {
+    ...opts,
+    init: { headers: { Range: `bytes=${start}-` } },
+  });
+  if (response.status !== 206)
+    throw new Error(
+      `${label} did not honour the byte range starting at ${start} (HTTP ${response.status}) — refusing to resume a partial download`,
+    );
+  const contentRange = response.headers.get("content-range");
+  if (contentRange !== null) {
+    const match = /^bytes (\d+)-/.exec(contentRange);
+    if (match === null || Number(match[1]) !== start)
+      throw new Error(
+        `${label} answered the byte range starting at ${start} with ${contentRange ?? "no Content-Range"} — refusing to resume a partial download`,
+      );
+  }
+  return response;
+}
+
+// BUG-437 (found 8 Dec 2026): the live Price Paid download
+// truncates — the served cold check streamed 31,209,305
+// lines to 94% of the declared 5,557,070,694 bytes and then
+// the stream ended cleanly, so the BUG-188 guard refused a
+// partial register and the postcode never filed. The host
+// honours HTTP Range, so a short stream is resumed from the
+// byte offset already delivered instead of re-downloading
+// the whole file: the generator yields lines exactly as
+// readline would (LF split, one trailing CR stripped, the
+// final unterminated line yielded, empty lines yielded), keeps
+// any partial line's bytes as the prefix of the next line,
+// and re-fetches the remainder with `Range:
+// bytes=<delivered>-`. A resume that delivers no new bytes
+// stops the loop — re-asking for the same bytes cannot
+// complete the file — and after the bounded resumes the
+// stream is yielded as it stands, so the BUG-188 guard still
+// refuses it with its named error. The guard is unchanged:
+// this resumes the download, it never weakens the refusal.
+// Without a declared size there is nothing to resume
+// against, so the stream is yielded once, exactly as before.
+export const SOLD_PRICES_RESUME_MAX = 3;
+export const SOLD_PRICES_RESUME_DELAYS_MS = [5000, 15000, 30000];
+/**
+ * @param {{ firstResponse: Response, fetchRange: (start: number) => Promise<Response>, expectedFullBytes?: number | null, maxResumes?: number, resumeDelaysMs?: number[], onResume?: ((info: { attempt: number, delivered: number, expected: number }) => void) | null }} options
+ */
+export async function* resumableFullLines({
+  firstResponse,
+  fetchRange,
+  expectedFullBytes = null,
+  maxResumes = SOLD_PRICES_RESUME_MAX,
+  resumeDelaysMs = SOLD_PRICES_RESUME_DELAYS_MS,
+  onResume = null,
+} = {}) {
+  // Bytes the source has delivered so far, and the bytes of
+  // a line cut short by the end of a stream — the prefix of
+  // the next line, completed by the resumed stream.
+  let delivered = 0;
+  let carry = Buffer.alloc(0);
+  let response = firstResponse;
+  let resumes = 0;
+  for (;;) {
+    const deliveredAtStart = delivered;
+    for await (const chunk of response.body) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      delivered += bytes.length;
+      carry = carry.length === 0 ? bytes : Buffer.concat([carry, bytes]);
+      let newline = carry.indexOf(0x0a);
+      while (newline !== -1) {
+        let line = carry.subarray(0, newline);
+        if (line.length > 0 && line[line.length - 1] === 0x0d)
+          line = line.subarray(0, line.length - 1);
+        carry = carry.subarray(newline + 1);
+        yield line.toString("utf8");
+        newline = carry.indexOf(0x0a);
+      }
+    }
+    // The stream ended. Complete (or undeclared) — yield any
+    // trailing line and stop.
+    if (
+      expectedFullBytes === null ||
+      expectedFullBytes === undefined ||
+      delivered >= expectedFullBytes
+    ) {
+      if (carry.length > 0) yield carry.toString("utf8");
+      return;
+    }
+    // Short of the declared size: resume from the byte
+    // offset already delivered. The carried bytes are the
+    // start of a line the resumed stream completes — they
+    // stay, and the resume starts at `delivered`, the next
+    // undelivered byte.
+    if (resumes >= maxResumes || delivered === deliveredAtStart) {
+      if (carry.length > 0) yield carry.toString("utf8");
+      return;
+    }
+    resumes += 1;
+    onResume?.({ attempt: resumes, delivered, expected: expectedFullBytes });
+    const delay =
+      resumeDelaysMs.length === 0
+        ? 0
+        : resumeDelaysMs[Math.min(resumes - 1, resumeDelaysMs.length - 1)];
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    response = await fetchRange(delivered);
+  }
 }
 
 async function modeMain(args) {
@@ -2158,9 +2279,18 @@ async function modeMain(args) {
         const contentLength = response.headers.get("content-length");
         if (contentLength && (!contentEncoding || contentEncoding === "identity"))
           expectedFullBytes = Number(contentLength);
-        fullLines = createInterface({
-          input: Readable.fromWeb(response.body),
-          crlfDelay: Infinity,
+        // BUG-437: the live download truncates — a short
+        // stream is resumed from the byte offset delivered
+        // (HTTP Range) instead of failing the pass on the
+        // BUG-188 guard.
+        fullLines = resumableFullLines({
+          firstResponse: response,
+          fetchRange: (start) => fetchRangeDownload(FULL_FILE_URL, start, "the full file download"),
+          expectedFullBytes,
+          onResume: ({ attempt, delivered, expected }) =>
+            progress?.stage(
+              `resuming the full file download at ${formatCount(delivered)} of ${formatCount(expected)} bytes (resume ${attempt} of ${SOLD_PRICES_RESUME_MAX})`,
+            ),
         });
         const updateResponse = await fetchDownload(UPDATE_FILE_URL, "the monthly update download");
         updateLines = (await updateResponse.text()).split(/\r?\n/);
@@ -2294,7 +2424,11 @@ async function legacyMain() {
   // be a string at all, BUG-200) — and the monthly update file
   // as lines. The declared size feeds the BUG-188 guard: the
   // file's on-disk size under --file; live, the download's
-  // Content-Length when the body arrives unencoded.
+  // Content-Length when the body arrives unencoded. The
+  // progress logger is created here, ahead of the sources,
+  // so a BUG-437 resume of the live download can report
+  // through it.
+  const progress = createProgressLogger({ name: "load-sold-prices" });
   let fullLines;
   let updateLines;
   let sourceDate = null;
@@ -2323,9 +2457,17 @@ async function legacyMain() {
     const contentLength = response.headers.get("content-length");
     if (contentLength && (!contentEncoding || contentEncoding === "identity"))
       expectedFullBytes = Number(contentLength);
-    fullLines = createInterface({
-      input: Readable.fromWeb(response.body),
-      crlfDelay: Infinity,
+    // BUG-437: the live download truncates — a short stream
+    // is resumed from the byte offset delivered (HTTP Range)
+    // instead of failing the postcode on the BUG-188 guard.
+    fullLines = resumableFullLines({
+      firstResponse: response,
+      fetchRange: (start) => fetchRangeDownload(FULL_FILE_URL, start, "the full file download"),
+      expectedFullBytes,
+      onResume: ({ attempt, delivered, expected }) =>
+        progress?.stage(
+          `resuming the full file download at ${formatCount(delivered)} of ${formatCount(expected)} bytes (resume ${attempt} of ${SOLD_PRICES_RESUME_MAX})`,
+        ),
     });
     // BUG-385: the legacy update fetch now goes through
     // fetchDownload, so a non-OK answer throws here instead
@@ -2396,7 +2538,7 @@ async function legacyMain() {
       edition: sourceDate,
       resumeEdition,
       expectedFullBytes,
-      progress: createProgressLogger({ name: "load-sold-prices" }),
+      progress,
       restart,
     });
     console.log(result.logLine);

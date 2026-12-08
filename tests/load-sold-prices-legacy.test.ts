@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runLegacy, runUpdate } from "../loaders/load-sold-prices.mjs";
+import { resumableFullLines, runLegacy, runUpdate } from "../loaders/load-sold-prices.mjs";
 import { createProgressLogger } from "../loaders/progress.mjs";
 
 // Guards the sold-prices loader's LEGACY per-postcode mode
@@ -597,5 +597,152 @@ describe("no-sale postcode (BUG-383)", () => {
     expect(fake.stage?.length).toBe(0);
     expect(fake.checkpoints.get("load-sold-prices-legacy")).toBeUndefined();
     expect(result.logLine).toContain("CM0 7AA 0 sales");
+  });
+});
+
+describe("resumable full-file download (BUG-437)", () => {
+  // The live Price Paid download truncates mid-file, so the
+  // line source must resume from the byte offset delivered
+  // (HTTP Range) instead of failing the postcode on the
+  // BUG-188 guard. These tests drive the resumable line
+  // source against mocked byte streams cut short on demand;
+  // the live Range support itself was verified against the
+  // real host on 8 Dec 2026 (206 with the exact bytes).
+  const fullText = readFileSync(join(fixtureDir, "pp-complete.csv"));
+  const fullTextLines = fullText
+    .toString("utf8")
+    .split(/\r?\n/)
+    .filter((l) => l !== "");
+
+  async function* chunked(buffer: Buffer, size: number): AsyncGenerator<Buffer> {
+    for (let at = 0; at < buffer.length; at += size)
+      yield buffer.subarray(at, Math.min(at + size, buffer.length));
+  }
+
+  function mockResponse(body: Buffer, chunkSize = 997) {
+    return { status: 200, body: chunked(body, chunkSize) };
+  }
+
+  async function collect(lines: AsyncIterable<string>): Promise<string[]> {
+    const out: string[] = [];
+    for await (const line of lines) out.push(line);
+    return out;
+  }
+
+  it("yields the full file unchanged when the download completes, and never ranges", async () => {
+    let ranged = 0;
+    const lines = await collect(
+      resumableFullLines({
+        firstResponse: mockResponse(fullText) as never,
+        fetchRange: () => {
+          ranged += 1;
+          throw new Error("must not range on a complete download");
+        },
+        expectedFullBytes: fullText.length,
+      }),
+    );
+    expect(lines).toEqual(fullTextLines);
+    expect(ranged).toBe(0);
+  });
+
+  it("yields lines as readline would — CR stripped, empty lines kept, final unterminated line yielded", async () => {
+    const text = Buffer.from("alpha\r\n\nbeta\ngamma", "utf8");
+    const lines = await collect(
+      resumableFullLines({
+        firstResponse: mockResponse(text, 3) as never,
+        fetchRange: () => {
+          throw new Error("must not range");
+        },
+        expectedFullBytes: text.length,
+      }),
+    );
+    expect(lines).toEqual(["alpha", "", "beta", "gamma"]);
+  });
+
+  it("resumes a download truncated mid-line from the delivered offset and completes the file", async () => {
+    // Cut three bytes past a newline, inside a record.
+    const cut = fullText.indexOf(0x0a, 3000) + 3;
+    const rangeStarts: number[] = [];
+    const resumed: { attempt: number; delivered: number; expected: number }[] = [];
+    const lines = await collect(
+      resumableFullLines({
+        firstResponse: mockResponse(fullText.subarray(0, cut)) as never,
+        fetchRange: async (start: number) => {
+          rangeStarts.push(start);
+          return mockResponse(fullText.subarray(start)) as never;
+        },
+        expectedFullBytes: fullText.length,
+        resumeDelaysMs: [],
+        onResume: (info: { attempt: number; delivered: number; expected: number }) =>
+          resumed.push(info),
+      }),
+    );
+    expect(lines).toEqual(fullTextLines);
+    expect(rangeStarts).toEqual([cut]);
+    expect(resumed).toEqual([{ attempt: 1, delivered: cut, expected: fullText.length }]);
+  });
+
+  it("stops when a resume delivers nothing new, and the BUG-188 guard still refuses the short file", async () => {
+    const cut = fullText.indexOf(0x0a, 3000) + 3;
+    const rangeStarts: number[] = [];
+    const lines = resumableFullLines({
+      firstResponse: mockResponse(fullText.subarray(0, cut)) as never,
+      fetchRange: async (start: number) => {
+        rangeStarts.push(start);
+        // The resumed stream ends at the same byte again.
+        return mockResponse(fullText.subarray(start, cut)) as never;
+      },
+      expectedFullBytes: fullText.length,
+      resumeDelaysMs: [],
+    });
+    const fake = new FakeClient();
+    await expect(
+      runLegacy(fake as never, {
+        fullLines: lines,
+        updateLines,
+        targets: TARGETS,
+        edition: EDITION,
+        resumeEdition: EDITION,
+        expectedFullBytes: fullText.length,
+        progress: createProgressLogger({ name: "load-sold-prices", log: () => {} }),
+      }),
+    ).rejects.toThrow(
+      /the full file under-delivered.*refusing to file a partial register \(BUG-188\)/,
+    );
+    expect(fake.live).toEqual([]);
+    expect(rangeStarts).toEqual([cut]);
+  });
+
+  it("gives up after the bounded resumes, and the BUG-188 guard still refuses the short file", async () => {
+    const cut = 2000;
+    const rangeStarts: number[] = [];
+    const lines = resumableFullLines({
+      firstResponse: mockResponse(fullText.subarray(0, cut)) as never,
+      // Each resume adds 500 bytes and truncates again — the
+      // file never completes.
+      fetchRange: async (start: number) => {
+        rangeStarts.push(start);
+        return mockResponse(
+          fullText.subarray(start, Math.min(start + 500, fullText.length)),
+        ) as never;
+      },
+      expectedFullBytes: fullText.length,
+      maxResumes: 2,
+      resumeDelaysMs: [],
+    });
+    const fake = new FakeClient();
+    await expect(
+      runLegacy(fake as never, {
+        fullLines: lines,
+        updateLines,
+        targets: TARGETS,
+        edition: EDITION,
+        resumeEdition: EDITION,
+        expectedFullBytes: fullText.length,
+        progress: createProgressLogger({ name: "load-sold-prices", log: () => {} }),
+      }),
+    ).rejects.toThrow(/under-delivered/);
+    expect(fake.live).toEqual([]);
+    expect(rangeStarts).toEqual([2000, 2500]);
   });
 });
