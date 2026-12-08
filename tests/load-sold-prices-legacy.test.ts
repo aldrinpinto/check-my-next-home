@@ -289,6 +289,17 @@ class FakeClient {
     if (/pg_total_relation_size/.test(sql)) {
       return { rows: [{ bytes: (this.stage ?? []).length * 1024 }] };
     }
+    // BUG-177: the monthly update refreshes the district
+    // summaries at the end (the read's fast path). The
+    // fake answers the two statements the refresh
+    // issues — the CREATE and the one-statement
+    // recompute — with an empty filing.
+    if (sql.startsWith("CREATE TABLE IF NOT EXISTS district_summaries")) {
+      return { rows: [] };
+    }
+    if (sql.includes("INSERT INTO district_summaries")) {
+      return { rows: [{ upserted: 0, removed: 0 }] };
+    }
     throw new Error(`FakeClient: unhandled SQL: ${sql}`);
   }
 }

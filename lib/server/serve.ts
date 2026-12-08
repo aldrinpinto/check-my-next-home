@@ -428,7 +428,11 @@ export async function checkReport(resolution: AddressResolution) {
   const db = getDbPool();
   const brains = createCachedBrains(db);
   const [nearby, flood, area, sold, crime] = await Promise.all([
-    buildNearbyBundle(resolution, createNearbySource(db), {
+    // BUG-181: the report's nearby bundle is cached at
+    // report depth — the school-list depth rides the
+    // cache key, so a report-depth entry can never serve
+    // a results-depth reader (or the reverse).
+    brains.buildNearbyBundle(resolution, {
       // OBS-012: the report's school depth is read from
       // the one serving table (reportListSizeFor), the
       // same table the results page's truncation seam
@@ -451,7 +455,20 @@ export async function checkReport(resolution: AddressResolution) {
 // server-rendered from this derivation.
 export async function checkResults(resolution: AddressResolution) {
   const { nearby, flood, area, sold, crime } = await checkAll(resolution);
-  const short = buildShortBundle({ nearby, soldPrices: sold, crime, flood, area });
+  // BUG-180: the short derivation is cached beside the
+  // brains it derives from — a repeat check of the same
+  // home serves the stored derivation instead of
+  // re-deriving it from the five bundles. The derivation
+  // itself is unchanged (buildShortBundle, called by the
+  // cached builder on a miss); only the waiting is saved.
+  const brains = createCachedBrains(getDbPool());
+  const short = await brains.buildShortBundle(resolution, {
+    nearby,
+    soldPrices: sold,
+    crime,
+    flood,
+    area,
+  });
   if (short.kind !== "short-bundle")
     throw new Error(`results derivation: unexpected short bundle kind ${short.kind}`);
   return { nearby, flood, area, sold, crime, short };

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { chromium } from "@playwright/test";
+import { chromium, type Browser } from "@playwright/test";
 
 import ReportPage from "../../components/ReportPage";
 import { reportPdfFileName, reportPdfFooterHtml, reportPdfKey } from "../report-pdf";
@@ -27,8 +27,10 @@ import { getReportPdfStore, type ReportPdfStore } from "./report-storage";
 // The purchase trigger that calls this is M9's wiring;
 // M8.6's download links will serve the stored file this
 // module writes. Generation launches a fresh browser
-// per call — a bought report is a rare, deliberate
-// event, and the seam is this function, not the browser.
+// per call unless the caller hands one in (BUG-181: the
+// fulfilment worker's warm browser, shared across a
+// pass) — a bought report is a rare, deliberate event,
+// and the seam is this function, not the browser.
 
 export interface GeneratedReportPdf {
   fileName: string;
@@ -111,16 +113,26 @@ export function reportPrintDocument(view: ReportView, css: string): string {
 // stylesheet declares, backgrounds printed (the brand
 // and chart colours are content), and the M8.4 footer
 // on every page.
+//
+// BUG-181: a browser handed in is shared, never closed
+// here — the fulfilment worker launches one per pass
+// and reuses it across its claims. A handed-in browser
+// that has died falls back to a fresh launch for this
+// PDF alone, so one dead browser cannot fail a whole
+// pass. Absent, launch and close per PDF, as before.
 export async function generateReportPdf(
   view: ReportView,
   postcode: string,
+  browser?: Browser,
 ): Promise<GeneratedReportPdf> {
   const css = await reportPrintCss();
   const footerFont = await reportFooterFontCss();
   const html = reportPrintDocument(view, css);
-  const browser = await chromium.launch();
+  const shared = browser?.isConnected() ? browser : null;
+  const owned = shared ? null : await chromium.launch();
+  const active = shared ?? owned!;
   try {
-    const page = await browser.newPage();
+    const page = await active.newPage();
     await page.setContent(html, { waitUntil: "load" });
     const pdf = await page.pdf({
       format: "A4",
@@ -132,7 +144,7 @@ export async function generateReportPdf(
     });
     return { fileName: reportPdfFileName(view, postcode), bytes: new Uint8Array(pdf) };
   } finally {
-    await browser.close();
+    if (owned) await owned.close();
   }
 }
 
@@ -146,8 +158,9 @@ export async function storeReportPdf(
   postcode: string,
   homeKey: string | null,
   store: ReportPdfStore = getReportPdfStore(),
+  browser?: Browser,
 ): Promise<StoredReportPdf> {
-  const generated = await generateReportPdf(view, postcode);
+  const generated = await generateReportPdf(view, postcode, browser);
   const key = reportPdfKey(postcode, homeKey);
   const result = await store.put(key, generated.bytes);
   return {

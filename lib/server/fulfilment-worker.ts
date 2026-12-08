@@ -29,6 +29,7 @@ import { recordJourneyEvent } from "./journey-events";
 import { getOrderNotices } from "./order-notices";
 import { createDbRefundStore, createRefundProcessing } from "./refunds";
 import { createDbDeliveryStore } from "./report-deliveries";
+import { chromium, type Browser } from "@playwright/test";
 import { getReportDeliveryService } from "./report-delivery";
 import { storeReportPdf } from "./report-pdf";
 import { checkReport, resolutionForRoute } from "./serve";
@@ -51,13 +52,17 @@ async function resolveForFulfilment(
 
 // Compose and store one report for a claim — the twin's
 // own path, exactly as the tests pin storeReportPdf.
+// The browser is the pass's warm Chromium (BUG-181),
+// handed in by the service wiring below; absent, the
+// PDF launches its own, as before.
 async function buildPdfForClaim(
   resolution: AddressResolution,
   claim: FulfilmentClaim,
+  browser?: Browser,
 ): Promise<{ pdfKey: string; fileName: string; homeTitle: string; homeAddressLine: string }> {
   const bundles = await checkReport(resolution);
   const view: ReportView = buildReportView({ resolution, ...bundles, now: new Date() });
-  const stored = await storeReportPdf(view, claim.postcode, claim.homeKey);
+  const stored = await storeReportPdf(view, claim.postcode, claim.homeKey, undefined, browser);
   if (!stored.stored) throw new Error(`pdf-not-stored: ${stored.reason ?? "unknown"}`);
   return {
     pdfKey: stored.key,
@@ -79,10 +84,26 @@ export function getFulfilmentService(): ReturnType<typeof createFulfilmentServic
     deliveries: createDbDeliveryStore(pool),
     gifts,
   });
+  // BUG-181: Chromium stays warm across the pass — it is
+  // launched once, on the first PDF, and shared by every
+  // claim the pass fulfils (runPending renders its claims
+  // one after another, never in parallel). The worker is
+  // a one-pass cron process: the browser lives as long as
+  // the process, and Playwright reaps it on exit, so
+  // there is no close to forget. A launch that fails
+  // falls back to a per-PDF launch inside
+  // generateReportPdf, so the claim is not lost to the
+  // warm-up.
+  let warmBrowser: Promise<Browser | null> | null = null;
+  const browserForPass = (): Promise<Browser | null> => {
+    if (!warmBrowser) warmBrowser = chromium.launch().catch(() => null);
+    return warmBrowser;
+  };
   return createFulfilmentService({
     claims,
     resolve: resolveForFulfilment,
-    buildPdf: buildPdfForClaim,
+    buildPdf: async (resolution, claim) =>
+      buildPdfForClaim(resolution, claim, (await browserForPass()) ?? undefined),
     deliver: deliveryService ? (input) => deliveryService.deliverReport(input) : null,
     redeemGift: (token, at) => gifts.markRedeemed(token, at),
     // The refund stop (M9.8): a paid claim whose

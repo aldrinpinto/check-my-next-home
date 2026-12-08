@@ -654,7 +654,9 @@ export type CategoryAnswer = {
   basisLabel: string;
   state: CategoryState;
   // The nearest named places within the radius, distance order,
-  // at most LIST_SIZE. Unnamed points count towards countWithin
+  // at most the build's school list size (LIST_SIZE — or
+  // REPORT_SCHOOL_LIST_SIZE at report depth, BUG-181).
+  // Unnamed points count towards countWithin
   // but can never be listed — a served line never leads with a
   // nameless place.
   places: NearbyPlace[];

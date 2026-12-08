@@ -72,6 +72,7 @@ import {
 } from "./picking-index-filing.mjs";
 import { createProgressLogger, formatCount } from "./progress.mjs";
 import { DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
+import { refreshDistrictSummariesBestEffort } from "./district-summaries.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 
 // The same public endpoint the sold-prices loader uses.
@@ -441,6 +442,12 @@ export async function filePickingIndex(
   log(
     "Golden proof: 19 Birkdale Rise (CM3 2JT) and 6 Exeter Road (E16 1GN) are in the served index in the register's own parts.",
   );
+  // BUG-177: the district summaries refresh — the new
+  // edition is filed, so the summary reads it.
+  // Best-effort: a refresh failure never fails the
+  // filing (the place read falls back to the live
+  // register).
+  await refreshDistrictSummariesBestEffort(client, { log, progress: progressLogger });
   return outcome.counts;
 }
 

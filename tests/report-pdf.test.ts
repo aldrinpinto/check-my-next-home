@@ -776,6 +776,44 @@ describe("report-pdf — the render proof (the two golden reports, printed)", ()
 });
 
 // ------------------------------------------------------------------
+// The warm Chromium (BUG-181)
+// ------------------------------------------------------------------
+
+describe("report-pdf — the warm Chromium (BUG-181)", () => {
+  it("one browser prints two reports and stays connected — the pass shares it, never closes it", async (ctx) => {
+    if (!(await chromiumAvailable())) {
+      ctx.skip("no Chromium available in this environment");
+      return;
+    }
+    const { chromium } = await import("@playwright/test");
+    const browser = await chromium.launch();
+    try {
+      const first = await generateReportPdf(birkdaleView, "CM3 2JT", browser);
+      expect(Buffer.from(first.bytes.subarray(0, 5)).toString("latin1")).toBe("%PDF-");
+      expect(browser.isConnected()).toBe(true);
+      const second = await generateReportPdf(birkdaleView, "CM3 2JT", browser);
+      expect(Buffer.from(second.bytes.subarray(0, 5)).toString("latin1")).toBe("%PDF-");
+      expect(browser.isConnected()).toBe(true);
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
+
+  it("a handed-in browser that has died falls back to a fresh launch for that PDF alone", async (ctx) => {
+    if (!(await chromiumAvailable())) {
+      ctx.skip("no Chromium available in this environment");
+      return;
+    }
+    const { chromium } = await import("@playwright/test");
+    const browser = await chromium.launch();
+    await browser.close();
+    expect(browser.isConnected()).toBe(false);
+    const generated = await generateReportPdf(birkdaleView, "CM3 2JT", browser);
+    expect(Buffer.from(generated.bytes.subarray(0, 5)).toString("latin1")).toBe("%PDF-");
+  }, 180_000);
+});
+
+// ------------------------------------------------------------------
 // The sample report's PDF (M8.8)
 // ------------------------------------------------------------------
 

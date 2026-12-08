@@ -115,8 +115,21 @@ describe("districtAreas — the place page's per-district area facts (BUG-026/BU
     countyRows: { outward: string; county: string }[] = [];
     nationalCountyRows: { county: string }[] = [];
     exampleRows: { outward: string; postcode: string }[] = [];
+    // BUG-177: the filed summary's rows, empty by
+    // default — the existing tests below exercise the
+    // live-register fallback with no summary at all.
+    summaryRows: {
+      outward: string;
+      localities: { name: string; filings: number }[];
+      towns: { name: string; filings: number }[];
+      counties: string[];
+      example_postcode: string | null;
+    }[] = [];
+    queries: { text: string; params: readonly unknown[] }[] = [];
 
-    async query(text: string) {
+    async query(text: string, params: readonly unknown[] = []) {
+      this.queries.push({ text, params });
+      if (text.includes("FROM district_summaries")) return { rows: this.summaryRows };
       if (text.includes("min(postcode)")) return { rows: this.exampleRows };
       // The read's two county queries: the districts'
       // own (keyed by outward, through split_part) and
@@ -229,6 +242,97 @@ describe("districtAreas — the place page's per-district area facts (BUG-026/BU
     await expect(
       createPlaceSource(db as unknown as PlaceQueryable).districtAreas([]),
     ).resolves.toEqual([]);
+  });
+
+  it("serves from the filed summary when every district is covered — no register read (BUG-177)", async () => {
+    const db = new FakeAreasDb();
+    // The summary's towns are already merged across
+    // both registers by the refresh (CM1's 6 + 4).
+    db.summaryRows = [
+      {
+        outward: "CM1",
+        localities: [],
+        towns: [{ name: "CHELMSFORD", filings: 10 }],
+        counties: [],
+        example_postcode: null,
+      },
+      {
+        outward: "CM3",
+        localities: [
+          { name: "HATFIELD PEVEREL", filings: 5 },
+          { name: "DANBURY", filings: 3 },
+        ],
+        towns: [{ name: "CHELMSFORD", filings: 8 }],
+        counties: [],
+        example_postcode: "CM3 2JT",
+      },
+    ];
+    const areas = await createPlaceSource(db as unknown as PlaceQueryable).districtAreas([
+      "CM1",
+      "CM3",
+    ]);
+    expect(areas).toEqual([
+      {
+        outward: "CM1",
+        settlements: ["Chelmsford"],
+        examplePostcode: null,
+        postTown: "Chelmsford",
+      },
+      {
+        outward: "CM3",
+        settlements: ["Danbury", "Hatfield Peverel"],
+        examplePostcode: "CM3 2JT",
+        postTown: "Chelmsford",
+      },
+    ]);
+    // One indexed summary read (plus the cached
+    // register-wide county read) — no split_part scan
+    // of either register.
+    expect(db.queries.every((q) => !q.text.includes("split_part"))).toBe(true);
+  });
+
+  it("falls back to the live register for districts the summary does not cover (BUG-177)", async () => {
+    const db = new FakeAreasDb();
+    db.summaryRows = [
+      {
+        outward: "CM1",
+        localities: [],
+        towns: [{ name: "CHELMSFORD", filings: 10 }],
+        counties: [],
+        example_postcode: null,
+      },
+    ];
+    db.localityRows = [
+      { outward: "CM3", locality: "HATFIELD PEVEREL", filings: 5 },
+      { outward: "CM3", locality: "DANBURY", filings: 3 },
+    ];
+    db.townRows = [{ outward: "CM3", town: "CHELMSFORD", filings: 8 }];
+    db.exampleRows = [{ outward: "CM3", postcode: "CM3 2JT" }];
+    const areas = await createPlaceSource(db as unknown as PlaceQueryable).districtAreas([
+      "CM1",
+      "CM3",
+    ]);
+    expect(areas).toEqual([
+      {
+        outward: "CM1",
+        settlements: ["Chelmsford"],
+        examplePostcode: null,
+        postTown: "Chelmsford",
+      },
+      {
+        outward: "CM3",
+        settlements: ["Danbury", "Hatfield Peverel"],
+        examplePostcode: "CM3 2JT",
+        postTown: "Chelmsford",
+      },
+    ]);
+    // The live queries ran, scoped to the uncovered
+    // district only.
+    const liveQueries = db.queries.filter((q) => q.text.includes("split_part"));
+    expect(liveQueries.length).toBeGreaterThan(0);
+    expect(liveQueries.every((q) => JSON.stringify(q.params) === JSON.stringify([["CM3"]]))).toBe(
+      true,
+    );
   });
 });
 

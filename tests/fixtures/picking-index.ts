@@ -846,6 +846,18 @@ export class FakePickingDb {
     if (sql === "SELECT count(*)::int AS n FROM picking_epc_stage") {
       return { rows: [{ n: this.epcStage.length }] };
     }
+    // BUG-177: the picking filing refreshes the district
+    // summaries at the end (the read's fast path). The
+    // fake answers the two statements the refresh
+    // issues — the CREATE and the one-statement
+    // recompute — with an empty filing, so the filing
+    // proceeds exactly as before.
+    if (sql.startsWith("CREATE TABLE IF NOT EXISTS district_summaries")) {
+      return { rows: [] };
+    }
+    if (sql.includes("INSERT INTO district_summaries")) {
+      return { rows: [{ upserted: 0, removed: 0 }] };
+    }
     throw new Error(`fake picking db: unrecognised statement: ${sql}`);
   }
 }

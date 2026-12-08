@@ -144,6 +144,7 @@ import {
 } from "./progress.mjs";
 import { createLoaderResume, writeCheckpoint } from "./loader-resume.mjs";
 import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
+import { refreshDistrictSummariesBestEffort } from "./district-summaries.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import pg from "pg";
 
@@ -1283,6 +1284,12 @@ export async function runNational(
     });
     throw err;
   }
+  // BUG-177: the district summaries refresh — the
+  // register is filed and committed, so the summary reads
+  // the new register. Best-effort: a refresh failure
+  // never fails the filing (the place read falls back to
+  // the live register).
+  await refreshDistrictSummariesBestEffort(client, { progress });
   if (resume) await resume.clear();
   else await client.query(`DROP TABLE IF EXISTS ${STAGE_TABLE}`);
   return {
@@ -1984,6 +1991,12 @@ export async function runUpdate(
     await client.query("ROLLBACK");
     throw error;
   }
+  // BUG-177: the district summaries refresh — the update
+  // has committed, so the summary reads the new register.
+  // Best-effort: a refresh failure never fails the
+  // update (the place read falls back to the live
+  // register).
+  await refreshDistrictSummariesBestEffort(client, { progress });
   return {
     edition,
     logLine: `load-sold-prices · edition ${edition} · monthly update · ${formatCount(merged.upserted)} sales added or corrected · ${formatCount(merged.deleted)} deleted · ${formatCount(stats.malformed)} malformed skipped · ${formatCount(stats.emptyPostcode)} empty-postcode rows skipped · ${uncoveredSkipSegment(stats)} · ${seconds()}s`,

@@ -320,6 +320,13 @@ export interface FloodBundleOptions {
   // The serve instant the block's checked-at stamp and the
   // composition are made at. Injectable for tests.
   now?: Date;
+  // BUG-179: an in-flight live-warnings composition,
+  // started by the caller at request start so the fetch
+  // overlaps the reads — the cached builder hands in
+  // the fetch it started beside the cache reads. When
+  // present it is joined here instead of a fresh fetch;
+  // absent, the fetch starts here, exactly as before.
+  liveWarningsPromise?: Promise<FloodLiveWarnings>;
 }
 
 const LONDON_FORMAT = new Intl.DateTimeFormat("en-GB", {
@@ -1092,7 +1099,7 @@ const LAYER_SPECS: LayerSpec[] = [
 
 type Nation = "england" | "wales" | "scotland" | "northern-ireland" | "unknown";
 
-function nationOf(lsoaCode: string | null): Nation {
+export function nationOf(lsoaCode: string | null): Nation {
   switch ((lsoaCode ?? "").charAt(0)) {
     case "E":
       return "england";
@@ -1532,32 +1539,28 @@ export async function buildFloodBundle(
   }
 
   const { latitude, longitude } = resolution.directory;
-  const layers: ServedFloodLayer[] = [];
-  const factsByLayer = new Map<FloodLayerType, FloodLayerFacts>();
-  for (const spec of LAYER_SPECS) {
-    const facts = await source.layerFacts(spec.type, latitude, longitude);
-    factsByLayer.set(spec.type, facts);
-    layers.push(buildLayer(spec, facts));
-  }
-  // The recorded defences (M6.27): composed here, for the
-  // served England state at rungs 1–2 only — the not-covered
-  // nations and the named rung states carry no defences
-  // payload, and the headline derivation never sees it.
-  const defences = buildDefencesBlock(
-    await source.defencesNear(latitude, longitude),
-    factsByLayer.get("rofrs") as FloodLayerFacts,
+  // BUG-178: the layer, climate and map reads are
+  // independent of each other — fire them together and
+  // join them below, instead of awaiting each in turn.
+  // The defences read starts with them; only its
+  // composition waits on the rofrs layer facts. The
+  // live-warnings fetch rides the same pattern through
+  // the options (BUG-179): a promise handed in joins
+  // at the end, and a caller without one fetches there,
+  // exactly as before.
+  const layerFacts = Promise.all(
+    LAYER_SPECS.map(async (spec) => ({
+      spec,
+      facts: await source.layerFacts(spec.type, latitude, longitude),
+    })),
   );
-  // The climate outlook (M6.28): composed here, for the
-  // served England state at rungs 1–2 only — the
-  // not-covered nations and the named rung states carry no
-  // climate payload (the scenario products are
-  // England-only like their parents), and the headline
-  // derivation never sees the block.
-  const climateFactsByLayer = new Map<FloodClimateLayerType, FloodClimateFacts>();
-  for (const spec of CLIMATE_SPECS) {
-    climateFactsByLayer.set(spec.layer, await source.climateFacts(spec.layer, latitude, longitude));
-  }
-  const climate = buildClimateOutlook(climateFactsByLayer);
+  const defencesFacts = source.defencesNear(latitude, longitude);
+  const climateFacts = Promise.all(
+    CLIMATE_SPECS.map(async (spec) => ({
+      spec,
+      facts: await source.climateFacts(spec.layer, latitude, longitude),
+    })),
+  );
   // The flood-map geometry (M8.3): composed here, for the
   // served England state at rungs 1–2 only, like the
   // defences and climate siblings — the not-covered
@@ -1574,7 +1577,7 @@ export async function buildFloodBundle(
       : resolution.rung === 2
         ? resolution.street
         : null;
-  const zoneFacts = await source.mapFacts("flood_zone", frame, latitude, longitude, streetName);
+  const zoneFacts = source.mapFacts("flood_zone", frame, latitude, longitude, streetName);
   // The Section 5 diagram's ground (second-pass batch,
   // BUG-080): the report's places diagram frames two
   // miles in each direction (its rings stand at 1 and 2
@@ -1600,7 +1603,7 @@ export async function buildFloodBundle(
     east: longitude + (frame.east - longitude) * 2,
     north: latitude + (frame.north - latitude) * 2,
   };
-  const wideFacts = await source.mapFacts(
+  const wideFacts = source.mapFacts(
     "flood_zone",
     wideFrame,
     latitude,
@@ -1608,28 +1611,59 @@ export async function buildFloodBundle(
     streetName,
     "wide",
   );
+  const rofswFacts = source.mapFacts("rofsw", frame, latitude, longitude, streetName);
+
+  const layers: ServedFloodLayer[] = [];
+  const factsByLayer = new Map<FloodLayerType, FloodLayerFacts>();
+  for (const { spec, facts } of await layerFacts) {
+    factsByLayer.set(spec.type, facts);
+    layers.push(buildLayer(spec, facts));
+  }
+  // The recorded defences (M6.27): composed here, for the
+  // served England state at rungs 1–2 only — the not-covered
+  // nations and the named rung states carry no defences
+  // payload, and the headline derivation never sees it.
+  const defences = buildDefencesBlock(
+    await defencesFacts,
+    factsByLayer.get("rofrs") as FloodLayerFacts,
+  );
+  // The climate outlook (M6.28): composed here, for the
+  // served England state at rungs 1–2 only — the
+  // not-covered nations and the named rung states carry no
+  // climate payload (the scenario products are
+  // England-only like their parents), and the headline
+  // derivation never sees the block.
+  const climateFactsByLayer = new Map<FloodClimateLayerType, FloodClimateFacts>();
+  for (const { spec, facts } of await climateFacts) {
+    climateFactsByLayer.set(spec.layer, facts);
+  }
+  const climate = buildClimateOutlook(climateFactsByLayer);
+  const zone = await zoneFacts;
+  const wide = await wideFacts;
   const maps = buildFloodMaps(
     frame,
     {
-      polygons: zoneFacts.polygons,
-      streets: wideFacts.streets.length > 0 ? wideFacts.streets : zoneFacts.streets,
-      homeStreet: wideFacts.homeStreet ?? zoneFacts.homeStreet,
+      polygons: zone.polygons,
+      streets: wide.streets.length > 0 ? wide.streets : zone.streets,
+      homeStreet: wide.homeStreet ?? zone.homeStreet,
     },
-    await source.mapFacts("rofsw", frame, latitude, longitude, streetName),
+    await rofswFacts,
   );
   // The live warnings compose only here — a served England
   // answer at rungs 1–2, where a point exists to check
   // against. The not-covered nations and the named rung
   // states never trigger a fetch (composition is England's,
   // and rung 3 stays figure-free by construction).
-  const liveWarnings = options.warningSource
-    ? await composeFloodLiveWarnings(
-        options.warningSource,
-        latitude,
-        longitude,
-        options.now ?? new Date(),
-      )
-    : null;
+  const liveWarnings = options.liveWarningsPromise
+    ? await options.liveWarningsPromise
+    : options.warningSource
+      ? await composeFloodLiveWarnings(
+          options.warningSource,
+          latitude,
+          longitude,
+          options.now ?? new Date(),
+        )
+      : null;
   return {
     rung: resolution.rung,
     kind: "flood",

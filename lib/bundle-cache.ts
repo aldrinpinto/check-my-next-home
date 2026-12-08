@@ -6,6 +6,12 @@ import {
   type AreaBundleOptions,
   type AreaDataSource,
 } from "./area-bundle";
+import {
+  buildShortBundle,
+  projectShortFloodLiveWarnings,
+  type ShortBundle,
+  type ShortBundleInput,
+} from "./short-bundle";
 import { COMPANY_OWNERSHIP_ENABLED, INDUSTRIAL_SITES_ENABLED } from "./site";
 import {
   buildCrimeBundle,
@@ -20,6 +26,7 @@ import {
   composeFloodLiveWarnings,
   createFloodSource,
   createFloodWarningSource,
+  nationOf,
   type FloodBundle,
   type FloodBundleOptions,
   type FloodDataSource,
@@ -27,6 +34,7 @@ import {
 import {
   buildNearbyBundle,
   createNearbySource,
+  LIST_SIZE,
   type NearbyBundle,
   type NearbyBundleOptions,
   type NearbyDataSource,
@@ -39,10 +47,13 @@ import {
 // module wraps four of the five bundle builders — crime,
 // flood, nearby and the area bundle — with a database cache
 // (migration 0020's bundle_cache table, owned by the brain
-// alone; no loader reads or writes it). Sold prices is
-// deliberately NOT cached: its warm read is one indexed query
-// plus an in-memory median, and its one real cost, the cold
-// load, is already paid once per postcode by design.
+// alone; no loader reads or writes it), and a fifth entry,
+// the short bundle (BUG-180), which is a pure derivation
+// of the five and caches beside them under the same rules.
+// Sold prices is deliberately NOT cached: its warm read is
+// one indexed query plus an in-memory median, and its one
+// real cost, the cold load, is already paid once per
+// postcode by design.
 //
 // The rules the cache lives under:
 //
@@ -72,7 +83,11 @@ import {
 //     carries the resolved home at rung 1 and the narrowing
 //     at rung 2. The postcode-point brains (crime, flood,
 //     nearby) have no home dimension and file under the
-//     empty home key. Rungs 3 and 4 are never cached — they
+//     empty home key — except nearby's school-list depth
+//     (BUG-181): the report serves five schools where the
+//     results page serves three, so the depth rides the
+//     home key too ("" for the results depth, the depth
+//     itself for any other). Rungs 3 and 4 are never cached — they
 //     are constant named states. The resolution itself is
 //     never cached: re-deriving it is what makes a directory
 //     re-file safe, and the directory's serving fields ride
@@ -147,7 +162,7 @@ import {
 //     a hand-run re-filing busts the entry on the hash
 //     alone.
 
-export type CacheBrain = "crime" | "flood" | "nearby" | "area";
+export type CacheBrain = "crime" | "flood" | "nearby" | "area" | "short";
 
 // The loader items each cached brain's answer depends on —
 // the stamps half of the version vector. Pinned by test
@@ -228,6 +243,56 @@ export const BRAIN_DEPENDENCIES: Record<CacheBrain, readonly string[]> = {
     "load-tribunal-building-safety",
     "load-broadband",
     "load-mobile",
+  ],
+  // BUG-180: the short bundle is a derivation of the five
+  // bundles, so its version is the union of the four
+  // cached brains' items plus the sold-prices loader —
+  // the sold bundle is a short input with no cache of
+  // its own, and a sold-prices filing must bust a stored
+  // short the same way a filing of any other input does.
+  short: [
+    "load-postcodes",
+    "load-crime",
+    "load-flood-zones",
+    "load-flood-rivers-sea",
+    "load-flood-surface-water",
+    "load-flood-defences",
+    "load-flood-rivers-sea-climate",
+    "load-flood-surface-water-climate",
+    "load-streets",
+    "load-schools",
+    "load-health",
+    "load-transport",
+    "load-nurseries",
+    "load-osm-places",
+    "load-os-greenspace",
+    "load-ev-chargers",
+    "load-pollution-inventory",
+    "load-school-destinations",
+    "load-planning-areas",
+    "load-green-belt",
+    "load-heritage",
+    "load-brownfield",
+    "load-built-up-areas",
+    "load-aqma",
+    "load-charging-zones",
+    "load-nature-designations",
+    "load-priority-habitats",
+    "load-epc",
+    "load-council-tax",
+    "load-census",
+    "load-lsoa-bases",
+    "load-imd",
+    "load-air-quality",
+    "load-noise",
+    "load-claimant-count",
+    "load-dwp-uc",
+    "load-pvgis",
+    "load-company-ownership",
+    "load-tribunal-building-safety",
+    "load-broadband",
+    "load-mobile",
+    "load-sold-prices",
   ],
 };
 
@@ -523,6 +588,22 @@ const GUARDS: Record<
       mobileArtefact: await artefactHash(db, postcode, "mobile"),
     };
   },
+  // BUG-180: the short bundle is a derivation of the five
+  // bundles, so its guards are the union of the four
+  // cached brains' guards — the keys are distinct across
+  // the brains except "directory", which is the same
+  // value in each, so the merge loses nothing. The sold
+  // bundle has no guard of its own (it is read straight
+  // off the register); its filing moves the
+  // load-sold-prices stamp, which rides the version.
+  async short(db, resolution) {
+    return {
+      ...(await GUARDS.crime(db, resolution)),
+      ...(await GUARDS.flood(db, resolution)),
+      ...(await GUARDS.nearby(db, resolution)),
+      ...(await GUARDS.area(db, resolution)),
+    };
+  },
 };
 
 // ------------------------------------------------------------------
@@ -772,12 +853,40 @@ export async function buildFloodBundleCached(
 ): Promise<FloodBundle> {
   if (resolution.rung === 3 || resolution.rung === 4)
     return buildFloodBundle(resolution, source, options);
+  const now = options.now ?? new Date();
+  // BUG-179: the live-warnings fetch starts here, at
+  // request start, alongside the cache reads — the
+  // version read, the entry read and (on a miss) the
+  // filed composition all run under it, and it is
+  // joined exactly once: at composition on a miss, in
+  // the serve hook on a hit. The fetch starts only
+  // where a served England answer will use it (rungs
+  // 1–2, England); anywhere else no request is made.
+  // composeFloodLiveWarnings never throws — a failed
+  // feed is the unavailable state — so the in-flight
+  // promise is safe to hold across the cache reads.
+  // The warnings remain live-fetched on every serve
+  // (decision D42 untouched) — only the waiting
+  // overlaps.
+  const liveWarningsPromise =
+    nationOf(resolution.directory.lsoaCode) === "england" && options.warningSource
+      ? composeFloodLiveWarnings(
+          options.warningSource,
+          resolution.directory.latitude,
+          resolution.directory.longitude,
+          now,
+        )
+      : null;
   return serveCached(cache, {
     brain: "flood",
     resolution,
     homeKey: "",
     kinds: ["flood", "not-covered"],
-    compute: () => buildFloodBundle(resolution, source, options),
+    compute: () =>
+      buildFloodBundle(resolution, source, {
+        ...options,
+        liveWarningsPromise: liveWarningsPromise ?? undefined,
+      }),
     // Flood's per-layer not-filed states cache safely: the
     // layers' filed counts are in the version's guards, so
     // a first filing busts the entry whoever ran it.
@@ -796,19 +905,13 @@ export async function buildFloodBundleCached(
         ? { ...bundle, flood: { ...bundle.flood, liveWarnings: null } }
         : bundle,
     onServe: async (bundle) => {
-      if (bundle.kind !== "flood" || bundle.flood.state !== "served" || !options.warningSource)
+      if (bundle.kind !== "flood" || bundle.flood.state !== "served" || !liveWarningsPromise)
         return bundle;
-      const { latitude, longitude } = resolution.directory;
       return {
         ...bundle,
         flood: {
           ...bundle.flood,
-          liveWarnings: await composeFloodLiveWarnings(
-            options.warningSource,
-            latitude,
-            longitude,
-            options.now ?? new Date(),
-          ),
+          liveWarnings: await liveWarningsPromise,
         },
       };
     },
@@ -869,10 +972,23 @@ export async function buildNearbyBundleCached(
   // (decision D60) because an entry written under the other
   // position fails the presence agreement and recomputes.
   const industrialEnabled = options.industrialSitesEnabled ?? INDUSTRIAL_SITES_ENABLED;
+  // BUG-181: the school-list depth is part of the cache
+  // identity — the report serves five schools where the
+  // results page serves three, and a shape check alone
+  // cannot tell a ≤3-place report-depth entry from a
+  // results-depth one. The depth rides the existing
+  // home_key column ("" for the results depth, the depth
+  // itself for any other): no migration, no SQL change,
+  // the key stays (postcode, brain, rung, home_key).
+  // Pre-BUG-181 entries are all results depth (the
+  // report never wrote entries), so their "" key stays
+  // correct — nothing already stored needs moving.
+  const schoolListSize = options.schoolListSize ?? LIST_SIZE;
+  const homeKey = schoolListSize === LIST_SIZE ? "" : `schools-${schoolListSize}`;
   return serveCached(cache, {
     brain: "nearby",
     resolution,
-    homeKey: "",
+    homeKey,
     kinds: ["distances"],
     compute: () => buildNearbyBundle(resolution, source, options),
     cacheable: () => true,
@@ -1158,6 +1274,113 @@ export async function buildAreaBundleCached(
   });
 }
 
+// BUG-180: the derived short bundle, cached beside the
+// brains it derives from. The derivation is pure, so a
+// stored entry serves byte-identical until a filing moves
+// any input's stamp (the version is the union of the four
+// brains' items plus load-sold-prices — the sold bundle
+// is a short input with no cache of its own). Two inputs
+// are serve-time, never frozen: the flood live-warnings
+// block (D42 — stored stripped to null, re-projected
+// from the freshly served flood bundle) and crime's
+// stale line (stored stripped to null, re-projected
+// from the freshly served crime bundle). Rungs 3–4 are
+// never cached (same rule).
+export async function buildShortBundleCached(
+  resolution: AddressResolution,
+  input: ShortBundleInput,
+  cache: BundleCache,
+): Promise<ShortBundle> {
+  if (resolution.rung === 3 || resolution.rung === 4) return buildShortBundle(input);
+  return serveCached(cache, {
+    brain: "short",
+    resolution,
+    homeKey: homeKeyOf(resolution),
+    kinds: ["short-bundle"],
+    compute: async () => buildShortBundle(input),
+    // The short's named states (not-filed crime, the
+    // cold-load degrade sold state) are stable
+    // derivations of the input bundles, whose own
+    // cacheability already guards the retries — a
+    // filing that lands the input busts this entry
+    // through the version, so no state freezes here.
+    cacheable: () => true,
+    storable: (bundle) => {
+      if (bundle.kind !== "short-bundle") return bundle;
+      const sections = { ...bundle.sections };
+      if (sections.flood.state === "served")
+        sections.flood = { ...sections.flood, liveWarnings: null };
+      if (sections.crime.state === "served")
+        sections.crime = { ...sections.crime, staleLine: null };
+      return { ...bundle, sections };
+    },
+    onServe: async (bundle) => {
+      if (bundle.kind !== "short-bundle") return bundle;
+      const sections = { ...bundle.sections };
+      if (
+        sections.flood.state === "served" &&
+        input.flood.kind === "flood" &&
+        input.flood.flood.state === "served"
+      )
+        sections.flood = {
+          ...sections.flood,
+          liveWarnings: projectShortFloodLiveWarnings(input.flood.flood.liveWarnings),
+        };
+      if (
+        sections.crime.state === "served" &&
+        input.crime.kind === "crime" &&
+        input.crime.crime.state === "served"
+      )
+        sections.crime = { ...sections.crime, staleLine: input.crime.crime.staleLine };
+      return { ...bundle, sections };
+    },
+    shapeOk: (bundle) => {
+      if (typeof bundle !== "object" || bundle === null) return false;
+      const b = bundle as { kind?: unknown; sections?: Record<string, unknown> };
+      if (b.kind !== "short-bundle") return true;
+      const sections = b.sections;
+      if (typeof sections !== "object" || sections === null) return false;
+      const keys = [
+        "soldPrices",
+        "flood",
+        "crime",
+        "epc",
+        "councilTax",
+        "constraints",
+        "heritage",
+        "nature",
+        "air",
+        "noise",
+        "broadband",
+        "nearby",
+      ];
+      if (!keys.every((key) => key in sections)) return false;
+      // The planning hand-off is present in every rung
+      // 1–2 bundle (M7.9); a stored entry without it
+      // predates the hand-off and degrades to a
+      // recompute.
+      if (!("planningApplications" in sections)) return false;
+      // The company pick is present exactly while the
+      // flag is on — the M6.13 flag pattern, applied to
+      // the derivation: a flip busts the entry rather
+      // than serving a stale pick.
+      if ("companyOwnership" in sections !== COMPANY_OWNERSHIP_ENABLED) return false;
+      const flood = sections.flood as { state?: unknown } | null;
+      if (
+        flood &&
+        typeof flood === "object" &&
+        flood.state === "served" &&
+        !("liveWarnings" in flood)
+      )
+        return false;
+      const crime = sections.crime as { state?: unknown } | null;
+      if (crime && typeof crime === "object" && crime.state === "served" && !("staleLine" in crime))
+        return false;
+      return true;
+    },
+  });
+}
+
 // ------------------------------------------------------------------
 // The wired set — one database handle, the real sources, the
 // cache. The shape a future check orchestrator calls.
@@ -1169,8 +1392,15 @@ export interface CachedBrains {
     options?: CrimeBundleOptions,
   ): Promise<CrimeBundle>;
   buildFloodBundle(resolution: AddressResolution): Promise<FloodBundle>;
-  buildNearbyBundle(resolution: AddressResolution): Promise<NearbyBundle>;
+  buildNearbyBundle(
+    resolution: AddressResolution,
+    options?: NearbyBundleOptions,
+  ): Promise<NearbyBundle>;
   buildAreaBundle(resolution: AddressResolution): Promise<AreaBundle>;
+  // BUG-180: the derived short bundle, cached beside the
+  // brains it derives from — same cache, same version
+  // discipline, the five bundles as input.
+  buildShortBundle(resolution: AddressResolution, input: ShortBundleInput): Promise<ShortBundle>;
 }
 
 export function createCachedBrains(db: AddressQueryable): CachedBrains {
@@ -1189,7 +1419,9 @@ export function createCachedBrains(db: AddressQueryable): CachedBrains {
       buildFloodBundleCached(resolution, floodSource, cache, {
         warningSource: floodWarningSource,
       }),
-    buildNearbyBundle: (resolution) => buildNearbyBundleCached(resolution, nearbySource, cache),
+    buildNearbyBundle: (resolution, options) =>
+      buildNearbyBundleCached(resolution, nearbySource, cache, options),
     buildAreaBundle: (resolution) => buildAreaBundleCached(resolution, areaSource, cache),
+    buildShortBundle: (resolution, input) => buildShortBundleCached(resolution, input, cache),
   };
 }

@@ -282,6 +282,143 @@ function everyFiledCounty(db: PlaceQueryable): Promise<string[]> {
   return pending;
 }
 
+// The district areas' intermediate maps — one counted
+// map per settlement kind, the districts' own counties,
+// and the bridge line's example postcode per district.
+// Both the filed summary and the live register queries
+// below build this shape, so the composition is one
+// path either way (BUG-177).
+interface DistrictAreasMaps {
+  localities: Map<string, Map<string, number>>;
+  towns: Map<string, Map<string, number>>;
+  counties: Map<string, Set<string>>;
+  examples: Map<string, string>;
+}
+
+function emptyDistrictAreasMaps(): DistrictAreasMaps {
+  return { localities: new Map(), towns: new Map(), counties: new Map(), examples: new Map() };
+}
+
+function addCountedDistrict(
+  map: Map<string, Map<string, number>>,
+  outward: string,
+  name: string | null,
+  filings: number,
+) {
+  if (!name) return;
+  const byName = map.get(outward) ?? new Map<string, number>();
+  byName.set(name, (byName.get(name) ?? 0) + filings);
+  map.set(outward, byName);
+}
+
+function addCountyDistrict(map: Map<string, Set<string>>, outward: string, name: string | null) {
+  if (!name) return;
+  const set = map.get(outward) ?? new Set<string>();
+  set.add(name);
+  map.set(outward, set);
+}
+
+function mergeDistrictAreasMaps(into: DistrictAreasMaps, from: DistrictAreasMaps) {
+  for (const [outward, byName] of from.localities)
+    for (const [name, filings] of byName)
+      addCountedDistrict(into.localities, outward, name, filings);
+  for (const [outward, byName] of from.towns)
+    for (const [name, filings] of byName) addCountedDistrict(into.towns, outward, name, filings);
+  for (const [outward, names] of from.counties)
+    for (const name of names) addCountyDistrict(into.counties, outward, name);
+  for (const [outward, postcode] of from.examples) into.examples.set(outward, postcode);
+}
+
+// BUG-177: the filed summary's rows, in the maps' shape.
+// The JSONB arrays arrive parsed (pg parses jsonb), each
+// entry { name, filings } for the counted kinds and a
+// bare name for the counties.
+function districtAreasFromSummary(
+  rows: {
+    outward: string;
+    localities: { name: string; filings: number }[];
+    towns: { name: string; filings: number }[];
+    counties: string[];
+    example_postcode: string | null;
+  }[],
+): DistrictAreasMaps {
+  const maps = emptyDistrictAreasMaps();
+  for (const row of rows) {
+    for (const entry of row.localities ?? [])
+      addCountedDistrict(maps.localities, row.outward, entry.name, Number(entry.filings));
+    for (const entry of row.towns ?? [])
+      addCountedDistrict(maps.towns, row.outward, entry.name, Number(entry.filings));
+    for (const name of row.counties ?? []) addCountyDistrict(maps.counties, row.outward, name);
+    if (row.example_postcode) maps.examples.set(row.outward, row.example_postcode);
+  }
+  return maps;
+}
+
+// The live register queries — the read as it stood
+// before BUG-177, kept as the fallback for districts
+// with no summary row (seeded/golden data, or a register
+// filed before the summary existed).
+async function districtAreasLive(
+  db: PlaceQueryable,
+  outwards: string[],
+): Promise<DistrictAreasMaps> {
+  const { rows: localityRows } = await db.query(
+    `SELECT split_part(postcode, ' ', 1) AS outward, locality, count(*)::int AS filings
+       FROM price_paid
+      WHERE split_part(postcode, ' ', 1) = ANY($1) AND locality IS NOT NULL
+      GROUP BY split_part(postcode, ' ', 1), locality`,
+    [outwards],
+  );
+  const { rows: townRows } = await db.query(
+    `SELECT split_part(postcode, ' ', 1) AS outward, town, count(*)::int AS filings
+       FROM price_paid
+      WHERE split_part(postcode, ' ', 1) = ANY($1) AND town IS NOT NULL
+      GROUP BY split_part(postcode, ' ', 1), town`,
+    [outwards],
+  );
+  const { rows: indexRows } = await db.query(
+    `SELECT split_part(postcode, ' ', 1) AS outward, town, count(*)::int AS filings
+       FROM picking_index
+      WHERE split_part(postcode, ' ', 1) = ANY($1) AND town IS NOT NULL
+      GROUP BY split_part(postcode, ' ', 1), town`,
+    [outwards],
+  );
+  const { rows: exampleRows } = await db.query(
+    `SELECT split_part(postcode, ' ', 1) AS outward, min(postcode) AS postcode
+       FROM price_paid
+      WHERE split_part(postcode, ' ', 1) = ANY($1) AND locality IS NOT NULL
+      GROUP BY split_part(postcode, ' ', 1)`,
+    [outwards],
+  );
+  const { rows: countyRows } = await db.query(
+    `SELECT DISTINCT split_part(postcode, ' ', 1) AS outward, county
+       FROM price_paid
+      WHERE split_part(postcode, ' ', 1) = ANY($1) AND county IS NOT NULL`,
+    [outwards],
+  );
+  const maps = emptyDistrictAreasMaps();
+  for (const row of localityRows as unknown as {
+    outward: string;
+    locality: string;
+    filings: number;
+  }[]) {
+    addCountedDistrict(maps.localities, row.outward, row.locality, Number(row.filings));
+  }
+  for (const row of townRows as unknown as { outward: string; town: string; filings: number }[]) {
+    addCountedDistrict(maps.towns, row.outward, row.town, Number(row.filings));
+  }
+  for (const row of indexRows as unknown as { outward: string; town: string; filings: number }[]) {
+    addCountedDistrict(maps.towns, row.outward, row.town, Number(row.filings));
+  }
+  for (const row of countyRows as unknown as { outward: string; county: string | null }[]) {
+    addCountyDistrict(maps.counties, row.outward, row.county);
+  }
+  for (const row of exampleRows as unknown as { outward: string; postcode: string }[]) {
+    maps.examples.set(row.outward, row.postcode);
+  }
+  return maps;
+}
+
 export function createPlaceSource(db: PlaceQueryable): PlaceSource {
   return {
     async placesByPrefix(words, limit) {
@@ -381,43 +518,32 @@ export function createPlaceSource(db: PlaceQueryable): PlaceSource {
 
     async districtAreas(outwards) {
       if (outwards.length === 0) return [];
-      // The district bundle's places() composition:
-      // localities and towns as filed in the sales
-      // register, towns topped up from the picking
-      // index, each name carrying its filing count (the
-      // shared settlement filter keeps the most-filed
-      // form of a name — BUG-034), and one filed
-      // postcode per locality (the smallest,
-      // deterministically) for the bridge line's
-      // example.
-      const { rows: localityRows } = await db.query(
-        `SELECT split_part(postcode, ' ', 1) AS outward, locality, count(*)::int AS filings
-           FROM price_paid
-          WHERE split_part(postcode, ' ', 1) = ANY($1) AND locality IS NOT NULL
-          GROUP BY split_part(postcode, ' ', 1), locality`,
+      // BUG-177: the filed summary first — one indexed
+      // read for the requested districts, instead of the
+      // five serial register scans. Districts with no
+      // summary row (seeded/golden data, or a register
+      // filed before the summary existed) fall back to
+      // the live register queries, exactly as before.
+      const { rows: summaryRows } = await db.query(
+        `SELECT outward, localities, towns, counties, example_postcode
+           FROM district_summaries
+          WHERE outward = ANY($1)`,
         [outwards],
       );
-      const { rows: townRows } = await db.query(
-        `SELECT split_part(postcode, ' ', 1) AS outward, town, count(*)::int AS filings
-           FROM price_paid
-          WHERE split_part(postcode, ' ', 1) = ANY($1) AND town IS NOT NULL
-          GROUP BY split_part(postcode, ' ', 1), town`,
-        [outwards],
+      const maps = districtAreasFromSummary(
+        summaryRows as unknown as {
+          outward: string;
+          localities: { name: string; filings: number }[];
+          towns: { name: string; filings: number }[];
+          counties: string[];
+          example_postcode: string | null;
+        }[],
       );
-      const { rows: indexRows } = await db.query(
-        `SELECT split_part(postcode, ' ', 1) AS outward, town, count(*)::int AS filings
-           FROM picking_index
-          WHERE split_part(postcode, ' ', 1) = ANY($1) AND town IS NOT NULL
-          GROUP BY split_part(postcode, ' ', 1), town`,
-        [outwards],
+      const covered = new Set(
+        (summaryRows as unknown as { outward: string }[]).map((row) => row.outward),
       );
-      const { rows: exampleRows } = await db.query(
-        `SELECT split_part(postcode, ' ', 1) AS outward, min(postcode) AS postcode
-           FROM price_paid
-          WHERE split_part(postcode, ' ', 1) = ANY($1) AND locality IS NOT NULL
-          GROUP BY split_part(postcode, ' ', 1)`,
-        [outwards],
-      );
+      const missing = outwards.filter((outward) => !covered.has(outward));
+      if (missing.length > 0) mergeDistrictAreasMaps(maps, await districtAreasLive(db, missing));
       // The districts' filed counties (the same rows'
       // county column): the shared settlement filter
       // drops county names and their fragments from the
@@ -428,80 +554,29 @@ export function createPlaceSource(db: PlaceQueryable): PlaceSource {
       // (everyFiledCounty above): a district whose rows
       // file no county must not let the county through
       // (BUG-034 residual).
-      const { rows: countyRows } = await db.query(
-        `SELECT DISTINCT split_part(postcode, ' ', 1) AS outward, county
-           FROM price_paid
-          WHERE split_part(postcode, ' ', 1) = ANY($1) AND county IS NOT NULL`,
-        [outwards],
-      );
       const nationalCounties = await everyFiledCounty(db);
-      const localities = new Map<string, Map<string, number>>();
-      const towns = new Map<string, Map<string, number>>();
-      const counties = new Map<string, Set<string>>();
-      const addCounted = (
-        map: Map<string, Map<string, number>>,
-        outward: string,
-        name: string | null,
-        filings: number,
-      ) => {
-        if (!name) return;
-        const byName = map.get(outward) ?? new Map<string, number>();
-        byName.set(name, (byName.get(name) ?? 0) + filings);
-        map.set(outward, byName);
-      };
-      const addTo = (map: Map<string, Set<string>>, outward: string, name: string | null) => {
-        if (!name) return;
-        const set = map.get(outward) ?? new Set<string>();
-        set.add(name);
-        map.set(outward, set);
-      };
-      for (const row of localityRows as unknown as {
-        outward: string;
-        locality: string;
-        filings: number;
-      }[]) {
-        addCounted(localities, row.outward, row.locality, Number(row.filings));
-      }
-      for (const row of townRows as unknown as {
-        outward: string;
-        town: string;
-        filings: number;
-      }[]) {
-        addCounted(towns, row.outward, row.town, Number(row.filings));
-      }
-      for (const row of indexRows as unknown as {
-        outward: string;
-        town: string;
-        filings: number;
-      }[]) {
-        addCounted(towns, row.outward, row.town, Number(row.filings));
-      }
-      for (const row of countyRows as unknown as { outward: string; county: string | null }[]) {
-        addTo(counties, row.outward, row.county);
-      }
-      const examples = new Map(
-        (exampleRows as unknown as { outward: string; postcode: string }[]).map((row) => [
-          row.outward,
-          row.postcode,
-        ]),
-      );
       const counted = (byName: Map<string, number> | undefined) =>
         [...(byName ?? [])].map(([name, filings]) => ({ name, filings }));
       return outwards.map((outward) => {
-        const local = counted(localities.get(outward));
+        const local = counted(maps.localities.get(outward));
         const settlements = cleanSettlements(
-          local.length > 0 ? local : counted(towns.get(outward)),
-          [...new Set([...(counties.get(outward) ?? []), ...nationalCounties])],
+          local.length > 0 ? local : counted(maps.towns.get(outward)),
+          [...new Set([...(maps.counties.get(outward) ?? []), ...nationalCounties])],
         );
         // BUG-317: the district's post town — its
         // most-filed town across both registers (the
         // district head's own rule), display-cased;
         // null where no town is filed at all.
-        const townEntries = [...(towns.get(outward) ?? [])].sort(
+        const townEntries = [...(maps.towns.get(outward) ?? [])].sort(
           (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1),
         );
         const postTown = townEntries.length > 0 ? displayText(townEntries[0][0]) : null;
-        return { outward, settlements, examplePostcode: examples.get(outward) ?? null, postTown };
+        return {
+          outward,
+          settlements,
+          examplePostcode: maps.examples.get(outward) ?? null,
+          postTown,
+        };
       });
     },
   };

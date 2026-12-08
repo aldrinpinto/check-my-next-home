@@ -13,7 +13,7 @@ import {
   type PriorityHabitatAnswer,
 } from "./area-bundle";
 import type { CrimeBundle } from "./crime";
-import type { FloodBundle, FloodLayerType, FloodPointState } from "./flood";
+import type { FloodBundle, FloodLayerType, FloodLiveWarnings, FloodPointState } from "./flood";
 import type { NearbyBundle, NearbyCategory } from "./nearby";
 import type { MedianAnswer, SoldPricesBundle } from "./sold-prices";
 
@@ -596,31 +596,40 @@ function shortSoldPrices(bundle: Extract<SoldPricesBundle, { rung: 1 | 2 }>): Sh
   };
 }
 
+// BUG-180: the flood live-warnings block projected to
+// headline depth — the same projection shortFlood applies
+// at derivation time, reused by the bundle cache's serve
+// hook so a stored short serves the fresh block instead
+// of the one frozen at derivation.
+export function projectShortFloodLiveWarnings(
+  live: FloodLiveWarnings | null,
+): ShortFloodLiveWarnings | null {
+  if (!live) return null;
+  return {
+    state: live.state,
+    checkedAt: live.checkedAt,
+    line: live.state === "unavailable" ? live.line : null,
+    warnings: live.warnings.map((warning) => ({
+      severityLevel: warning.severityLevel,
+      severity: warning.severity,
+      areaDescription: warning.areaDescription,
+      riverOrSea: warning.riverOrSea,
+      timeRaised: warning.timeRaised,
+      raisedLine: warning.raisedLine,
+      line: warning.line,
+    })),
+    overflowCount: live.overflowCount,
+    overflowLine: live.overflowLine,
+    attributionLine: live.attributionLine,
+    link: live.link,
+  };
+}
+
 function shortFlood(bundle: Extract<FloodBundle, { rung: 1 | 2 }>): ShortFlood {
   if (bundle.kind === "not-covered") return { state: "not-covered", reason: bundle.flood.reason };
-  const live = bundle.flood.liveWarnings;
   return {
     state: "served",
-    liveWarnings: live
-      ? {
-          state: live.state,
-          checkedAt: live.checkedAt,
-          line: live.state === "unavailable" ? live.line : null,
-          warnings: live.warnings.map((warning) => ({
-            severityLevel: warning.severityLevel,
-            severity: warning.severity,
-            areaDescription: warning.areaDescription,
-            riverOrSea: warning.riverOrSea,
-            timeRaised: warning.timeRaised,
-            raisedLine: warning.raisedLine,
-            line: warning.line,
-          })),
-          overflowCount: live.overflowCount,
-          overflowLine: live.overflowLine,
-          attributionLine: live.attributionLine,
-          link: live.link,
-        }
-      : null,
+    liveWarnings: projectShortFloodLiveWarnings(bundle.flood.liveWarnings),
     layers: bundle.flood.layers.map((layer) => ({
       layer: layer.layer,
       title: layer.title,
