@@ -31,8 +31,9 @@ on:
         required: true
       real_turnstile:
         description: Use the real Turnstile widget
+        required: false
         type: boolean
-      default: "true"
+      default: true
 
 permissions:
   contents: read
