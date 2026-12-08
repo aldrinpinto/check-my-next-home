@@ -73,8 +73,12 @@
 //     to hundreds of KB. The invalid count comes from the
 //     database step (ST_IsValid on the staged shapes), every
 //     filed shape is made valid via ST_MakeValid, a
-//     filed-invalid or emptied shape fails the run, and
-//     staging is chunked by rows and by bytes. The page size
+//     filed-invalid shape still fails the run, and staging
+//     is chunked by rows and by bytes. A shape the repair
+//     empties does not fail the run (BUG-421): it is named
+//     by sequence in the run summary, deleted with a
+//     set-match guard, and the run files the rest
+//     (filed == expected − emptied). The page size
 //     is FLOOD_PAGE_SIZE (default 500): the 5 Dec page-size
 //     probe showed per-request time is set by depth into the
 //     collection, not page size, so 500 files ~5x faster than

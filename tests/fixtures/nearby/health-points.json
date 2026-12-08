@@ -14511,6 +14511,16 @@
  },
  {
   "service_type": "hospital",
+  "ods_code": "R0D01",
+  "name": "Poole Hospital",
+  "parent_ods_code": null,
+  "has_emergency_department": false,
+  "cqc_population_groups": null,
+  "latitude": 50.721977,
+  "longitude": -1.97311
+ },
+ {
+  "service_type": "hospital",
   "ods_code": "R1H12",
   "name": "The Royal London Hospital",
   "parent_ods_code": null,
@@ -14604,7 +14614,7 @@
   "ods_code": "RAX01",
   "name": "Kingston Hospital",
   "parent_ods_code": null,
-  "has_emergency_department": null,
+  "has_emergency_department": false,
   "cqc_population_groups": null,
   "latitude": 51.414826,
   "longitude": -0.282602

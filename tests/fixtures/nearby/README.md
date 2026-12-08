@@ -11,7 +11,7 @@ without re-deriving the loader's CQC ratings aggregation inline
 filing (added at M6.25, when the brain began serving them),
 keyed by the rated point's ODS code: the portable form of the
 loader's filed `health_point_id` link. One row per rated point
-(499 in this capture: 494 on GP practice points, 5 on hospital
+(499 in this capture: 493 on GP practice points, 6 on hospital
 points; none on branch surgeries, dentists or pharmacies).
 
 Provenance: generated 14 Nov 2026 by running the loader in
@@ -42,12 +42,22 @@ The ratings capture was added 16 Nov 2026 for M6.25 from the
 same filing (the loader reported 499 ratings joined, golden
 homes OK): the points capture is unchanged.
 
-The run filed 2,322 rows (522 practices, 133 branch surgeries,
-834 pharmacies, 779 dentists, 54 hospitals) from the ODS
+The run filed 2,323 rows (522 practices, 133 branch surgeries,
+834 pharmacies, 779 dentists, 55 hospitals) from the ODS
 2026-11-12 / CQC directory 2026-11-04 / ratings 2026-11-02
 captures in `tests/fixtures/health`, and its golden checks
 passed ("golden homes OK"). Regenerate the same way if the
 health fixture is ever recaptured.
+
+Regenerated 8 Dec 2026 after the BUG-423/BUG-424 fixture
+changes, with the same recipe: the only changes against the
+previous capture are Poole Hospital (R0D01) added as the
+verified marker-only hospital (it files no rating), Kingston
+Hospital (RAX01) now filing its real Good rating (2022-12-14)
+with its emergency flag corrected from null to false, and the
+G85633 "Not Rated" marker row dropped by the BUG-423
+real-ratings filter. Ratings still total 499 — one row out,
+one row in.
 
 There is deliberately NO nurseries capture here: no loader
 files the `nurseries` table (it exists in migration 0001 and

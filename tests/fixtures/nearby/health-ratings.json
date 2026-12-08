@@ -2401,13 +2401,6 @@
   "report_url": "http://www.cqc.org.uk/location/1-543846160"
  },
  {
-  "ods_code": "G85633",
-  "cqc_location_id": "1-537784578",
-  "rating": "Not Rated",
-  "rating_date": null,
-  "report_url": "http://www.cqc.org.uk/location/1-537784578"
- },
- {
   "ods_code": "G85642",
   "cqc_location_id": "1-556158120",
   "rating": "Good",
@@ -3295,6 +3288,13 @@
   "rating": "Requires improvement",
   "rating_date": "2025-09-17",
   "report_url": "http://www.cqc.org.uk/location/RAJ32"
+ },
+ {
+  "ods_code": "RAX01",
+  "cqc_location_id": "RAX01",
+  "rating": "Good",
+  "rating_date": "2022-12-14",
+  "report_url": "http://www.cqc.org.uk/location/RAX01"
  },
  {
   "ods_code": "RVR05",
