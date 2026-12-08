@@ -8098,6 +8098,31 @@ a.picker__row {
   flex-shrink: 0;
 }
 
+/* BUG-432 (8 Dec 2026): at phone width the Save button
+   beside the row squeezes the row to nothing — the
+   button's ~182px leaves the row 82px, and the 58px
+   code tile plus the row's padding consume all of it,
+   so the label and the detail collapse to a zero-width
+   column (the capture run's hidden-detail failure:
+   the rows render as a character-wide sliver with the
+   button overlapping the text). Below 40rem the item
+   stacks: the row takes the full width and the button
+   sits below it, inset to the row's padding, with room
+   before the next row's rule. BUG-318's "never wraps
+   below the row" was scoped to desktop widths ("at
+   every desktop width"), so stacking on phone does not
+   contradict it. */
+@media (max-width: 40rem) {
+  .district-place__item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .district-place__item .shortlist-control {
+    margin: 0 0 12px 16px;
+  }
+}
+
 .district-place__row {
   display: flex;
   gap: 14px;
