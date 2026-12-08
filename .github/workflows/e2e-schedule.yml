@@ -30,8 +30,8 @@ on:
         default: smoke
         required: true
       real_turnstile:
-      description: Use the real Turnstile widget
-      type: boolean
+        description: Use the real Turnstile widget
+        type: boolean
       default: true
 
 permissions:
