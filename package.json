@@ -34,7 +34,7 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "prepush": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run audit:e2e-tags && npm run build",
+    "prepush": "node scripts/sweep-test-tmp.mjs && npm run format:check && npm run lint && npm run typecheck && npm test && npm run audit:e2e-tags && npm run build",
     "load:schools": "node loaders/load-schools.mjs",
     "load:health": "node loaders/load-health.mjs",
     "load:nurseries": "node loaders/load-nurseries.mjs",
