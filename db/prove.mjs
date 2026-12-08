@@ -606,6 +606,84 @@ try {
     "the box-prefiltered defences form answers identically to the pre-fix form (in-box beyond-corridor defence still excluded by the distance leg)",
   );
 
+  // The council-tax components CHECK (BUG-426, migration
+  // 0049): the six filed components must sum to no more
+  // than the area average Band D + 10p. Spelthorne's
+  // published row — billing £235.50, county £1,938.42,
+  // police £352.57 against an area Band D of £2,526.44,
+  // 5p over — files on both the live table and the stage
+  // table; a row exactly 10p over files (the bound
+  // itself); a row 11p over is refused on both.
+  await client.query(
+    `INSERT INTO council_tax_charges
+       (billing_authority_ons_code, authority_name, nation, tax_year,
+        band_d_area_average_pence, parish_averaged,
+        billing_authority_component_pence, county_component_pence, police_component_pence)
+     VALUES ('PROOF-CT-5P', 'Proof Five Pence', 'england', '2026-27',
+             252644, false, 23550, 193842, 35257),
+            ('PROOF-CT-10P', 'Proof Ten Pence', 'england', '2026-27',
+             252644, false, 23550, 193842, 35262)`,
+  );
+  const ctRows = await client.query(
+    `SELECT count(*)::int AS n FROM council_tax_charges
+      WHERE billing_authority_ons_code LIKE 'PROOF-CT-%'`,
+  );
+  assert(
+    ctRows.rows[0].n === 2,
+    "Spelthorne's 5p gap and the 10p boundary both file on the live table (BUG-426)",
+  );
+  let ct11Refused = false;
+  await client.query("SAVEPOINT ct_11p_live");
+  try {
+    await client.query(
+      `INSERT INTO council_tax_charges
+         (billing_authority_ons_code, authority_name, nation, tax_year,
+          band_d_area_average_pence, parish_averaged,
+          billing_authority_component_pence, county_component_pence, police_component_pence)
+       VALUES ('PROOF-CT-11P', 'Proof Eleven Pence', 'england', '2026-27',
+               252644, false, 23550, 193842, 35263)`,
+    );
+  } catch {
+    ct11Refused = true;
+  }
+  await client.query("ROLLBACK TO SAVEPOINT ct_11p_live");
+  assert(ct11Refused, "an 11p gap is still refused on the live table (BUG-426)");
+
+  await client.query(
+    `INSERT INTO council_tax_charges_stage
+       (billing_authority_ons_code, authority_name, nation, tax_year,
+        band_d_area_average_pence, parish_averaged,
+        billing_authority_component_pence, county_component_pence, police_component_pence, seq)
+     VALUES ('PROOF-CTS-5P', 'Proof Five Pence', 'england', '2026-27',
+             252644, false, 23550, 193842, 35257, 9001),
+            ('PROOF-CTS-10P', 'Proof Ten Pence', 'england', '2026-27',
+             252644, false, 23550, 193842, 35262, 9002)`,
+  );
+  const ctsRows = await client.query(
+    `SELECT count(*)::int AS n FROM council_tax_charges_stage
+      WHERE billing_authority_ons_code LIKE 'PROOF-CTS-%'`,
+  );
+  assert(
+    ctsRows.rows[0].n === 2,
+    "Spelthorne's 5p gap and the 10p boundary both file on the stage table (BUG-426)",
+  );
+  let cts11Refused = false;
+  await client.query("SAVEPOINT ct_11p_stage");
+  try {
+    await client.query(
+      `INSERT INTO council_tax_charges_stage
+         (billing_authority_ons_code, authority_name, nation, tax_year,
+          band_d_area_average_pence, parish_averaged,
+          billing_authority_component_pence, county_component_pence, police_component_pence, seq)
+       VALUES ('PROOF-CTS-11P', 'Proof Eleven Pence', 'england', '2026-27',
+               252644, false, 23550, 193842, 35263, 9003)`,
+    );
+  } catch {
+    cts11Refused = true;
+  }
+  await client.query("ROLLBACK TO SAVEPOINT ct_11p_stage");
+  assert(cts11Refused, "an 11p gap is still refused on the stage table (BUG-426)");
+
   await client.query("ROLLBACK");
   console.log("All proofs passed; test rows rolled back.");
 } catch (error) {

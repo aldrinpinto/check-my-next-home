@@ -454,6 +454,54 @@ describe("Spelthorne — the named ±10p exception (founder ruling 28 Nov 2026)"
   });
 });
 
+describe("the schema — migration 0049 (BUG-426): the CHECK widened to +10p", () => {
+  const migration49 = readFileSync(
+    join(process.cwd(), "db/migrations/0049_council_tax_check_10p.sql"),
+    "utf8",
+  );
+  const migration14 = readFileSync(
+    join(process.cwd(), "db/migrations/0014_council_tax_charges.sql"),
+    "utf8",
+  );
+
+  it("widens check2 to +10p on the live table and on the stage table, and nothing else", () => {
+    // Both ALTERs target the same constraint name the
+    // live failure named (verified in pg_constraint).
+    expect(migration49).toMatch(
+      /ALTER TABLE council_tax_charges DROP CONSTRAINT council_tax_charges_check2;/,
+    );
+    expect(migration49).toMatch(
+      /ALTER TABLE council_tax_charges ADD CONSTRAINT council_tax_charges_check2 CHECK \(/,
+    );
+    expect(migration49).toMatch(
+      /ALTER TABLE council_tax_charges_stage DROP CONSTRAINT council_tax_charges_check2;/,
+    );
+    expect(migration49).toMatch(
+      /ALTER TABLE council_tax_charges_stage ADD CONSTRAINT council_tax_charges_check2 CHECK \(/,
+    );
+    expect(migration49).toMatch(/<= band_d_area_average_pence \+ 10/);
+    expect(migration49).not.toMatch(/DROP CONSTRAINT (?!council_tax_charges_check2)/);
+    expect(migration49).not.toMatch(/band_d_area_average_pence \+ 1\b/);
+  });
+
+  it("leaves the applied migration 0014 alone — the +1p original stays as history", () => {
+    expect(migration14).toContain("<= band_d_area_average_pence + 1");
+    expect(migration14).not.toContain("+ 10");
+  });
+
+  it("Spelthorne's 5p gap passes the new bound and an 11p gap fails it", () => {
+    // Spelthorne's published figures, pinned in the
+    // describe above: billing £235.50, county £1,938.42,
+    // police £352.57, area Band D £2,526.44.
+    const components = 23550 + 193842 + 35257;
+    const bandD = 252644;
+    expect(components - bandD).toBe(5);
+    expect(components).toBeLessThanOrEqual(bandD + 10);
+    expect(components).toBeGreaterThan(bandD + 1);
+    expect(bandD + 11).toBeGreaterThan(bandD + 10);
+  });
+});
+
 describe("Greater Manchester / York and North Yorkshire — the split, filed properly", () => {
   it("Table 8f keeps each 'Of which general functions' value under its own CA", async () => {
     const { england } = await allRows();
