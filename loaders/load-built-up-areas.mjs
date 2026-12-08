@@ -527,6 +527,13 @@ export async function readFixture(
 // page whole. The golden sift is rebuilt from the staged
 // rows near the golden homes (stagedGoldenItems), so the
 // golden checks run over the whole read either way.
+// BUG-430: the areas file as published only up to
+// staging — the swap repairs validity (ST_MakeValid, the
+// flood loaders' pattern, BUG-421 A2): staged rows are
+// scanned for invalid geometry, the ones repair will
+// empty are NAMED before the swap (never silently
+// dropped), the copy files the repaired shapes, and a
+// filed shape that is still invalid fails the run.
 /**
  * Open the filing run's database client and resume handle
  * (BUG-368). The client is injectable so the resume tests
@@ -697,33 +704,117 @@ export async function beginFiling(
         // leaves staging + checkpoint standing; nothing live
         // is touched.
         await resume.checkDiskGate();
+        // BUG-430: the repair result, returned to main() so
+        // the run summary names what repair did.
+        let invalidCount = 0;
+        let emptied = [];
         await client.query("BEGIN");
         try {
+          // BUG-430: scan the staged rows for invalid
+          // geometry — a source can publish an area
+          // invalid, and the swap repairs validity (the
+          // flood loaders' pattern, BUG-421 A2). The scan
+          // returns the source_reference values, not just
+          // the count — the repair test below needs the set.
+          progress?.stage("filing · scanning staged areas for invalid geometry");
+          const invalidStaged = await withFilingPulse(
+            progress,
+            { stage: "filing · scanning staged areas for invalid geometry" },
+            () =>
+              client.query(
+                "SELECT source_reference, name FROM built_up_area_stage WHERE NOT ST_IsValid(geom) ORDER BY source_reference",
+              ),
+          );
+          const invalidRefs = invalidStaged.rows.map((row) => row.source_reference);
+          invalidCount = invalidRefs.length;
+          progress?.stage(`filing · invalid staged areas · ${formatCount(invalidCount)}`);
+          // BUG-430: name the areas validity repair will
+          // empty, BEFORE the swap — planning_layers
+          // carries no staged seq, so no JOIN after the
+          // swap could recover which staged rows emptied.
+          // The repair expression runs over the invalid
+          // set only, not the whole staged read — a valid
+          // shape cannot empty (ST_MakeValid is identity
+          // on valid geometry), so the set is exactly the
+          // set the INSERT empties, and the set-match
+          // guard below still fails the run closed if the
+          // naming ever under-names. The expression is
+          // identical to the INSERT below (ST_MakeValid is
+          // deterministic on the same rows).
+          const emptiedRows = await client.query(
+            "SELECT source_reference, name FROM built_up_area_stage WHERE source_reference = ANY($1) AND ST_IsEmpty(ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3))) ORDER BY source_reference",
+            [invalidRefs],
+          );
+          emptied = emptiedRows.rows.map((row) => ({
+            ref: row.source_reference,
+            name: row.name,
+          }));
           await client.query("DELETE FROM planning_layers WHERE constraint_type = 'built_up_area'");
           progress?.stage("filing · live rows deleted");
           progress?.stage(
-            `filing · copying ${formatCount(expectedCount)} areas into planning_layers`,
+            `filing · copying ${formatCount(expectedCount)} areas into planning_layers (validity repair)`,
           );
           await withFilingPulse(
             progress,
             {
-              stage: `filing · copying ${formatCount(expectedCount)} areas into planning_layers`,
+              stage: `filing · copying ${formatCount(expectedCount)} areas into planning_layers (validity repair)`,
             },
             () =>
               client.query(
                 `INSERT INTO planning_layers (constraint_type, name, geom, source_reference, organisation, quality, detail, source_name, source_date, loaded_at)
-           SELECT constraint_type, name, geom, source_reference, organisation, quality, detail, source_name, source_date, loaded_at FROM built_up_area_stage`,
+           SELECT constraint_type, name, ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3)), source_reference, organisation, quality, detail, source_name, source_date, loaded_at FROM built_up_area_stage`,
               ),
           );
           progress?.stage(`filing · copy done · ${formatCount(expectedCount)} areas`);
+          // The emptied areas were inserted as empty
+          // geometries: remove them from the live layer, and
+          // prove the removed set is exactly the named set.
+          const deletedEmptied = await client.query(
+            "DELETE FROM planning_layers WHERE constraint_type = 'built_up_area' AND ST_IsEmpty(geom)",
+          );
+          if (deletedEmptied.rowCount !== emptied.length)
+            throw new Error(
+              `the emptied-area set does not match — deleted ${deletedEmptied.rowCount} but ${emptied.length} were named — rolling back`,
+            );
           const filedCount = await client.query(
             "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = 'built_up_area'",
           );
-          if (filedCount.rows[0].n !== expectedCount)
-            throw new Error("the filed area count does not match — rolling back");
-          progress?.stage(`filing · filed count verified · ${formatCount(expectedCount)} areas`);
+          // Reconciliation accounts for the named empties:
+          // filed + emptied == read.
+          if (filedCount.rows[0].n !== expectedCount - emptied.length)
+            throw new Error(
+              `the filed area count does not match — filed ${filedCount.rows[0].n} + ${emptied.length} emptied != ${expectedCount} expected — rolling back`,
+            );
+          progress?.stage(
+            `filing · filed count verified · ${formatCount(filedCount.rows[0].n)} areas`,
+          );
+          progress?.stage(`filing · emptied by repair · ${formatCount(emptied.length)} areas`);
+          progress?.stage("filing · scanning filed areas for invalid geometry");
+          const invalidFiled = await withFilingPulse(
+            progress,
+            { stage: "filing · scanning filed areas for invalid geometry" },
+            () =>
+              client.query(
+                "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = 'built_up_area' AND NOT ST_IsValid(geom)",
+              ),
+          );
+          if (invalidFiled.rows[0].n !== 0)
+            throw new Error(`${invalidFiled.rows[0].n} filed areas are invalid — rolling back`);
+          progress?.stage(`filing · invalid filed areas · ${formatCount(invalidFiled.rows[0].n)}`);
+          // LOUD, once: the emptied count lands in the
+          // progress log as well as the run summary below —
+          // an excluded area is never silent.
+          if (emptied.length > 0) {
+            progress?.warning({
+              what: "areas emptied by validity repair (BUG-430)",
+              value: `${formatCount(emptied.length)} areas (degenerate source shapes) — refs in run summary`,
+              threshold: "0 filed silently",
+            });
+          }
           await client.query("COMMIT");
-          progress?.stage(`filing · swap committed · ${formatCount(expectedCount)} areas live`);
+          progress?.stage(
+            `filing · swap committed · ${formatCount(filedCount.rows[0].n)} areas live`,
+          );
         } catch (error) {
           await client.query("ROLLBACK").catch(() => {});
           throw error;
@@ -731,6 +822,7 @@ export async function beginFiling(
         // The run is complete: staging + checkpoint go together,
         // so nothing is left behind for the next edition.
         await resume.clear();
+        return { invalidCount, emptied };
       } finally {
         if (ownsClient) await client.end().catch(() => {});
       }
@@ -836,9 +928,10 @@ async function main() {
   const activeFiler = filer;
   filer = null;
   // BUG-265: the filing swap is the run's second long step.
-  progress.stage(`filing ${formatCount(processed.filed)} areas — counts and swap`);
+  progress.stage(`filing ${formatCount(processed.filed)} areas — counts, validity repair and swap`);
+  let filingResult;
   try {
-    await activeFiler.finishFiling(processed.filed);
+    filingResult = await activeFiler.finishFiling(processed.filed);
   } catch (error) {
     // BUG-412: a disk-gate refusal is not a filing failure —
     // nothing was filed and the staging + checkpoint stand
@@ -856,7 +949,18 @@ async function main() {
     });
     throw error;
   }
-  console.log(`${summary()} · golden homes OK · ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  const { invalidCount, emptied } = filingResult;
+  // BUG-430: the emptied areas are named LOUDLY in the run
+  // summary — count plus every source_reference + name — so
+  // an excluded area is never silent. They are degenerate
+  // source shapes, not real built-up areas.
+  const emptiedNote =
+    emptied.length > 0
+      ? ` · ${formatCount(emptied.length)} areas emptied by validity repair (degenerate source shapes, not filed; ${emptied.map((e) => `${e.name} (ref ${e.ref})`).join(", ")})`
+      : "";
+  console.log(
+    `${summary()} · ${formatCount(invalidCount)} invalid geometries made valid${emptiedNote} · golden homes OK · ${Math.round((Date.now() - startedAt) / 1000)}s`,
+  );
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

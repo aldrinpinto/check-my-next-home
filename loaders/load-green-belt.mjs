@@ -348,6 +348,14 @@ export function processPieces(rows) {
 // verified swap, in its own transaction; staging +
 // checkpoint are dropped (clear()) after a successful swap,
 // and stay on any failure.
+//
+// BUG-430: the pieces file as published only up to
+// staging — the swap repairs validity (ST_MakeValid, the
+// flood loaders' pattern, BUG-421 A2): staged rows are
+// scanned for invalid geometry, the ones repair will
+// empty are NAMED before the swap (never silently
+// dropped), the copy files the repaired shapes, and a
+// filed shape that is still invalid fails the run.
 /**
  * @param {import("./progress.mjs").ProgressLogger | null} [progress]
  * @param {{ restart?: boolean, client?: any }} [options]
@@ -473,39 +481,124 @@ export async function beginFiling(
         // leaves staging + checkpoint standing; nothing live
         // is touched.
         await resume.checkDiskGate();
+        // BUG-430: the repair result, returned to main() so
+        // the run summary names what repair did.
+        let invalidCount = 0;
+        let emptied = [];
         await client.query("BEGIN");
         try {
+          // BUG-430: scan the staged rows for invalid
+          // geometry — the source can publish a piece
+          // invalid, and the swap repairs validity (the
+          // flood loaders' pattern, BUG-421 A2). The scan
+          // returns the source_reference values, not just
+          // the count — the repair test below needs the set.
+          progress?.stage("filing · scanning staged pieces for invalid geometry");
+          const invalidStaged = await withFilingPulse(
+            progress,
+            { stage: "filing · scanning staged pieces for invalid geometry" },
+            () =>
+              client.query(
+                "SELECT source_reference, name FROM green_belt_stage WHERE NOT ST_IsValid(geom) ORDER BY source_reference",
+              ),
+          );
+          const invalidRefs = invalidStaged.rows.map((row) => row.source_reference);
+          invalidCount = invalidRefs.length;
+          progress?.stage(`filing · invalid staged pieces · ${formatCount(invalidCount)}`);
+          // BUG-430: name the pieces validity repair will
+          // empty, BEFORE the swap — planning_layers
+          // carries no staged seq, so no JOIN after the
+          // swap could recover which staged rows emptied.
+          // The repair expression runs over the invalid
+          // set only, not the whole staged read — a valid
+          // shape cannot empty (ST_MakeValid is identity
+          // on valid geometry), so the set is exactly the
+          // set the INSERT empties, and the set-match
+          // guard below still fails the run closed if the
+          // naming ever under-names. The expression is
+          // identical to the INSERT below (ST_MakeValid is
+          // deterministic on the same rows).
+          const emptiedRows = await client.query(
+            "SELECT source_reference, name FROM green_belt_stage WHERE source_reference = ANY($1) AND ST_IsEmpty(ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3))) ORDER BY source_reference",
+            [invalidRefs],
+          );
+          emptied = emptiedRows.rows.map((row) => ({
+            ref: row.source_reference,
+            name: row.name,
+          }));
           await client.query("DELETE FROM planning_layers WHERE constraint_type = 'green_belt'");
           progress?.stage("filing · live rows deleted");
           progress?.stage(
-            `filing · copying ${formatCount(expectedPieces)} pieces into planning_layers`,
+            `filing · copying ${formatCount(expectedPieces)} pieces into planning_layers (validity repair)`,
           );
           await withFilingPulse(
             progress,
             {
-              stage: `filing · copying ${formatCount(expectedPieces)} pieces into planning_layers`,
+              stage: `filing · copying ${formatCount(expectedPieces)} pieces into planning_layers (validity repair)`,
             },
             () =>
               client.query(
                 `INSERT INTO planning_layers (constraint_type, name, geom, source_reference, organisation, quality, detail, source_name, source_date, loaded_at)
-             SELECT constraint_type, name, geom, source_reference, organisation, quality, detail, source_name, source_date, loaded_at FROM green_belt_stage`,
+             SELECT constraint_type, name, ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3)), source_reference, organisation, quality, detail, source_name, source_date, loaded_at FROM green_belt_stage`,
               ),
           );
           progress?.stage(`filing · copy done · ${formatCount(expectedPieces)} pieces`);
+          // The emptied pieces were inserted as empty
+          // geometries: remove them from the live layer, and
+          // prove the removed set is exactly the named set.
+          const deletedEmptied = await client.query(
+            "DELETE FROM planning_layers WHERE constraint_type = 'green_belt' AND ST_IsEmpty(geom)",
+          );
+          if (deletedEmptied.rowCount !== emptied.length)
+            throw new Error(
+              `the emptied-piece set does not match — deleted ${deletedEmptied.rowCount} but ${emptied.length} were named — rolling back`,
+            );
           const filedCount = await client.query(
             "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = 'green_belt'",
           );
-          if (filedCount.rows[0].n !== expectedPieces)
-            throw new Error("the filed piece count does not match — rolling back");
-          progress?.stage(`filing · filed count verified · ${formatCount(expectedPieces)} pieces`);
+          // Reconciliation accounts for the named empties:
+          // filed + emptied == read.
+          if (filedCount.rows[0].n !== expectedPieces - emptied.length)
+            throw new Error(
+              `the filed piece count does not match — filed ${filedCount.rows[0].n} + ${emptied.length} emptied != ${expectedPieces} expected — rolling back`,
+            );
+          progress?.stage(
+            `filing · filed count verified · ${formatCount(filedCount.rows[0].n)} pieces`,
+          );
+          progress?.stage(`filing · emptied by repair · ${formatCount(emptied.length)} pieces`);
+          progress?.stage("filing · scanning filed pieces for invalid geometry");
+          const invalidFiled = await withFilingPulse(
+            progress,
+            { stage: "filing · scanning filed pieces for invalid geometry" },
+            () =>
+              client.query(
+                "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = 'green_belt' AND NOT ST_IsValid(geom)",
+              ),
+          );
+          if (invalidFiled.rows[0].n !== 0)
+            throw new Error(`${invalidFiled.rows[0].n} filed pieces are invalid — rolling back`);
+          progress?.stage(`filing · invalid filed pieces · ${formatCount(invalidFiled.rows[0].n)}`);
+          // LOUD, once: the emptied count lands in the
+          // progress log as well as the run summary below —
+          // an excluded piece is never silent.
+          if (emptied.length > 0) {
+            progress?.warning({
+              what: "pieces emptied by validity repair (BUG-430)",
+              value: `${formatCount(emptied.length)} pieces (degenerate source shapes) — refs in run summary`,
+              threshold: "0 filed silently",
+            });
+          }
           await client.query("COMMIT");
-          progress?.stage(`filing · swap committed · ${formatCount(expectedPieces)} pieces live`);
+          progress?.stage(
+            `filing · swap committed · ${formatCount(filedCount.rows[0].n)} pieces live`,
+          );
         } catch (error) {
           await client.query("ROLLBACK").catch(() => {});
           throw error;
         }
         await resume.clear();
         lastNote = "the start (nothing staged yet)";
+        return { invalidCount, emptied };
       } finally {
         if (ownsClient) await client.end().catch(() => {});
       }
@@ -649,6 +742,7 @@ async function main() {
   // instead of re-staging the whole file.
   const filer = await beginFiling(progress, { restart });
   const edition = greenBeltEdition(sourceDate, text);
+  let filingResult;
   try {
     const prep = await filer.prepareResume(edition, processed.filed.length);
     const startOffset = prep.resumed ? prep.checkpoint.next_start_index : 0;
@@ -656,7 +750,7 @@ async function main() {
     progress.stage(
       `swap started — filing ${formatCount(processed.filed.length)} staged pieces into planning_layers`,
     );
-    await filer.finishFiling(processed.filed.length);
+    filingResult = await filer.finishFiling(processed.filed.length);
   } catch (error) {
     // BUG-412: a disk-gate refusal is not a filing failure —
     // nothing was filed and the staging + checkpoint stand
@@ -681,7 +775,18 @@ async function main() {
     await filer.abortFiling();
     throw error;
   }
-  console.log(`${summary()} · golden homes OK · ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  const { invalidCount, emptied } = filingResult;
+  // BUG-430: the emptied pieces are named LOUDLY in the run
+  // summary — count plus every source_reference + name — so
+  // an excluded piece is never silent. They are degenerate
+  // source shapes, not real green belt pieces.
+  const emptiedNote =
+    emptied.length > 0
+      ? ` · ${formatCount(emptied.length)} pieces emptied by validity repair (degenerate source shapes, not filed; ${emptied.map((e) => `${e.name} (ref ${e.ref})`).join(", ")})`
+      : "";
+  console.log(
+    `${summary()} · ${formatCount(invalidCount)} invalid geometries made valid${emptiedNote} · golden homes OK · ${Math.round((Date.now() - startedAt) / 1000)}s`,
+  );
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

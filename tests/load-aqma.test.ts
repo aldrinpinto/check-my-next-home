@@ -91,6 +91,26 @@ describe("AQMA loader sources", () => {
     for (const field of ["DESCRIPTIO", "CHANGE_LOG", "NO2_LV", "AQMA_ID"])
       expect(loader).not.toContain(`props.${field}`);
   });
+
+  it("repairs invalid geometry at filing time — the flood pattern, not a silent drop (BUG-430)", () => {
+    // Defra publishes 41 of the 374 AQMA shapes invalid
+    // (self-intersections, "too few points"). The live
+    // table must hold only valid shapes.
+    expect(loader).toContain("ST_MakeValid");
+    expect(loader).toContain("ST_IsValid");
+    expect(loader).toContain("ST_IsEmpty");
+    // The repair runs in the INSERT's SELECT list — the
+    // staged table keeps the shapes as published.
+    expect(loader).toContain("ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3))");
+    // The emptied shapes are NAMED before the swap, and the
+    // filed-invalid guard fails the run closed.
+    expect(loader).toContain("ST_IsEmpty(ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3)))");
+    expect(loader).toContain("NOT ST_IsValid(geom)");
+    expect(loader).toContain("emptied");
+    // Repair, never reshape: no simplification, no buffer.
+    expect(loader).not.toContain("ST_Simplify");
+    expect(loader).not.toContain("ST_Buffer");
+  });
 });
 
 describe("AQMA edition discipline (prep check 4)", () => {
@@ -475,6 +495,13 @@ describe("resume (BUG-368)", () => {
     const checkpoints = new Map<string, CheckpointRow>();
     let insertCalls = 0;
     let failAfterInserts: number | null = null;
+    // BUG-430: the fake stands in for PostGIS's repair —
+    // the test declares which staged refs are invalid
+    // (ST_IsValid false) and which of those ST_MakeValid
+    // empties. Both default empty, so the clean case
+    // (the existing resume tests) repairs nothing.
+    let invalidRefs = new Set<string>();
+    let emptiedRefs = new Set<string>();
     let snapshot: {
       staged: StagedRow[];
       live: StagedRow[];
@@ -584,6 +611,49 @@ describe("resume (BUG-368)", () => {
           })),
         };
       }
+      // BUG-430: the validity-repair scan and its guards.
+      // The invalid scan returns the staged rows the test
+      // declared invalid; the emptied scan returns the
+      // subset repair empties; the emptied DELETE removes
+      // exactly those rows from live and returns the count;
+      // the filed-invalid guard returns 0 — the repair made
+      // every filed shape valid. Both the emptied DELETE and
+      // the guard must be answered BEFORE the plain DELETE
+      // and filed-count handlers below, whose regexes would
+      // also match these statements.
+      if (/SELECT source_reference, name FROM aqma_stage WHERE NOT ST_IsValid\(geom\)/.test(text)) {
+        return {
+          rows: staged
+            .filter((r) => invalidRefs.has(r.ref))
+            .map((r) => ({ source_reference: r.ref, name: r.name })),
+        };
+      }
+      if (
+        /SELECT source_reference, name FROM aqma_stage WHERE source_reference = ANY\(\$1\) AND ST_IsEmpty/.test(
+          text,
+        )
+      ) {
+        return {
+          rows: staged
+            .filter((r) => emptiedRefs.has(r.ref))
+            .map((r) => ({ source_reference: r.ref, name: r.name })),
+        };
+      }
+      if (
+        /DELETE FROM planning_layers WHERE constraint_type = 'aqma' AND ST_IsEmpty\(geom\)/.test(
+          text,
+        )
+      ) {
+        const removed = live.filter((r) => emptiedRefs.has(r.ref));
+        live = live.filter((r) => !emptiedRefs.has(r.ref));
+        return { rows: [], rowCount: removed.length };
+      }
+      if (
+        /SELECT count\(\*\)::int AS n FROM planning_layers WHERE constraint_type = 'aqma' AND NOT ST_IsValid\(geom\)/.test(
+          text,
+        )
+      )
+        return { rows: [{ n: 0 }] };
       if (/DELETE FROM planning_layers WHERE constraint_type = 'aqma'/.test(text)) {
         live = [];
         return { rows: [] };
@@ -620,6 +690,12 @@ describe("resume (BUG-368)", () => {
       checkpoints,
       setFailAfterInserts: (n: number | null) => {
         failAfterInserts = n;
+      },
+      setInvalidRefs: (refs: string[]) => {
+        invalidRefs = new Set(refs);
+      },
+      setEmptiedRefs: (refs: string[]) => {
+        emptiedRefs = new Set(refs);
       },
     };
   }
@@ -730,5 +806,97 @@ describe("resume (BUG-368)", () => {
     expect(fake.liveRefs().sort()).toEqual(fixtureRefs().sort());
     expect(fake.staged().length).toBe(0);
     expect(fake.checkpoints.get("load-aqma")).toBeUndefined();
+  });
+
+  describe("validity repair (BUG-430)", () => {
+    it(
+      "an invalid polygon files valid, and a degenerate one is named and excluded",
+      { timeout: 30_000 },
+      async () => {
+        const fake = createFakeClient();
+        // The fake stands in for PostGIS: refs 9002 and 9003
+        // are invalid as published; ST_MakeValid empties 9003
+        // (a zero-area sliver) and repairs 9002 (a bowtie).
+        fake.setInvalidRefs(["9002", "9003"]);
+        fake.setEmptiedRefs(["9003"]);
+        const lines: string[] = [];
+        const progress = createProgressLogger({
+          name: "load-aqma",
+          log: (line: string) => lines.push(line),
+        });
+        const filer = await beginFiling(progress, { client: fake as never });
+        await filer.prepareResume("2026-10-20");
+        const bowtie = {
+          ...syntheticFeature(9002),
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [10, 50],
+                [10.02, 50],
+                [10, 50.02],
+                [10.02, 50.02],
+                [10, 50],
+              ],
+            ],
+          },
+        };
+        const degenerate = {
+          ...syntheticFeature(9003),
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [10, 50],
+                [10.01, 50],
+                [10.02, 50],
+                [10, 50],
+              ],
+            ],
+          },
+        };
+        // Both flow through the read — the loader validates
+        // structure only; validity is repaired at filing.
+        const { filed } = processFeatures([syntheticFeature(9001), bowtie, degenerate]);
+        expect(filed.map((f) => f.ref)).toEqual([9001, 9002, 9003]);
+        await filer.stageItems(filed, "2026-10-20");
+        const result = await filer.finishFiling(3);
+        expect(result.invalidCount).toBe(2);
+        expect(result.emptied).toEqual([{ ref: "9003", name: "Synthetic AQMA 9003" }]);
+        // The bowtie filed (repaired); the degenerate did not.
+        expect(fake.liveRefs().sort()).toEqual(["9001", "9002"]);
+        // The repair ran in the INSERT, and the filed-invalid
+        // guard ran before the commit.
+        expect(
+          fake.statements.some((s) =>
+            /ST_Multi\(ST_CollectionExtract\(ST_MakeValid\(geom\), 3\)\)/.test(s),
+          ),
+        ).toBe(true);
+        expect(
+          fake.statements.some((s) =>
+            /SELECT count\(\*\)::int AS n FROM planning_layers WHERE constraint_type = 'aqma' AND NOT ST_IsValid\(geom\)/.test(
+              s,
+            ),
+          ),
+        ).toBe(true);
+      },
+    );
+
+    it("a clean read repairs nothing and files every area", { timeout: 30_000 }, async () => {
+      const fake = createFakeClient();
+      const lines: string[] = [];
+      const progress = createProgressLogger({
+        name: "load-aqma",
+        log: (line: string) => lines.push(line),
+      });
+      const filer = await beginFiling(progress, { client: fake as never });
+      await filer.prepareResume("2026-10-20");
+      const { filed } = processFeatures([syntheticFeature(9001), syntheticFeature(9002)]);
+      await filer.stageItems(filed, "2026-10-20");
+      const result = await filer.finishFiling(2);
+      expect(result.invalidCount).toBe(0);
+      expect(result.emptied).toEqual([]);
+      expect(fake.liveRefs().sort()).toEqual(["9001", "9002"]);
+    });
   });
 });

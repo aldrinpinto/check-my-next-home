@@ -297,11 +297,16 @@ describe("planning-layers loaders — finishFiling logs every sub-step (BUG-390)
   ] as const;
 
   it.each(loaders)(
-    "%s: staged count, delete, copy, filed count, commit",
+    "%s: staged count, invalid scan, delete, copy, checks, commit",
     async (_name, begin, stageTable, unit) => {
       const rec = record();
       const client = scriptedClient({
         countFor: (sql) => {
+          // BUG-430: the validity guards answer 0 — the
+          // filed-invalid guard is not the filed count.
+          // (The flood pattern, floodCountFor.)
+          if (sql.includes("NOT ST_IsValid(geom)")) return 0;
+          if (sql.includes("ST_IsEmpty(geom)")) return 0;
           if (sql.includes(`FROM ${stageTable}`)) return 3;
           if (sql.includes("FROM planning_layers")) return 3;
           return undefined;
@@ -311,16 +316,25 @@ describe("planning-layers loaders — finishFiling logs every sub-step (BUG-390)
       await filer.finishFiling(3);
       expectSubsequence(rec.stages, [
         `filing · staged count verified · 3 ${unit}`,
+        `filing · scanning staged ${unit} for invalid geometry`,
+        `filing · invalid staged ${unit} · 0`,
         "filing · live rows deleted",
-        `filing · copying 3 ${unit} into planning_layers`,
+        `filing · copying 3 ${unit} into planning_layers (validity repair)`,
         `filing · copy done · 3 ${unit}`,
         `filing · filed count verified · 3 ${unit}`,
+        `filing · emptied by repair · 0 ${unit}`,
+        `filing · scanning filed ${unit} for invalid geometry`,
+        `filing · invalid filed ${unit} · 0`,
         `filing · swap committed · 3 ${unit} live`,
         "staging cleared · checkpoint removed",
       ]);
       expect(rec.failures).toHaveLength(0);
-      expect(rec.pulses).toHaveLength(1);
-      expect(rec.pulses[0].stage).toBe(`filing · copying 3 ${unit} into planning_layers`);
+      expect(rec.pulses).toHaveLength(3);
+      expect(rec.pulses.map((p) => p.stage)).toEqual([
+        `filing · scanning staged ${unit} for invalid geometry`,
+        `filing · copying 3 ${unit} into planning_layers (validity repair)`,
+        `filing · scanning filed ${unit} for invalid geometry`,
+      ]);
       expectPulsesStopped(rec);
     },
   );
@@ -587,7 +601,7 @@ describe("brownfield — finishFiling logs every sub-step (BUG-390)", () => {
 });
 
 describe("planning areas — finishFiling logs every sub-step (BUG-390)", () => {
-  it("staged count, gate, delete, two copies, counts, commit", async () => {
+  it("staged count, invalid scan, gate, delete, two copies, counts, commit", async () => {
     const rec = record();
     const publishers = new Map([
       ["E123", { currentAreas: 2, areasWithGeometry: 2 }],
@@ -595,6 +609,10 @@ describe("planning areas — finishFiling logs every sub-step (BUG-390)", () => 
     ]);
     const client = scriptedClient({
       countFor: (sql) => {
+        // BUG-430: the filed-invalid guard answers 0, not
+        // the filed count. (The flood pattern, floodCountFor.)
+        if (sql.includes("NOT ST_IsValid(geom)")) return 0;
+        if (sql.includes("ST_IsEmpty(geom)")) return 0;
         if (sql.includes("FROM planning_areas_stage")) return 3;
         if (sql.includes("FROM planning_layers")) return 3;
         if (sql.includes("FROM article4_publishers")) return 2;
@@ -605,29 +623,44 @@ describe("planning areas — finishFiling logs every sub-step (BUG-390)", () => 
     await filer.finishFiling(3, publishers, "2026-11-01");
     expectSubsequence(rec.stages, [
       "filing · staged count verified · 3 layers",
+      "filing · scanning staged layers for invalid geometry",
+      "filing · invalid staged layers · 0",
       "filing · live rows deleted",
-      "filing · copying 3 layers into planning_layers",
+      "filing · copying 3 layers into planning_layers (validity repair)",
       "filing · copy done · 3 layers",
       "filing · copying 2 publishers into article4_publishers",
       "filing · copy done · 2 publishers",
       "filing · filed count verified · 3 layers",
+      "filing · emptied by repair · 0 layers",
+      "filing · scanning filed layers for invalid geometry",
+      "filing · invalid filed layers · 0",
       "filing · gate filed · 2 publishers",
       "filing · swap committed · 3 layers live",
       "staging cleared · checkpoint removed",
     ]);
     expect(rec.counts.some((c) => c.includes("stage gate") && c.includes("2/2"))).toBe(true);
     expect(rec.failures).toHaveLength(0);
-    expect(rec.pulses).toHaveLength(2);
+    expect(rec.pulses).toHaveLength(4);
+    expect(rec.pulses.map((p) => p.stage)).toEqual([
+      "filing · scanning staged layers for invalid geometry",
+      "filing · copying 3 layers into planning_layers (validity repair)",
+      "filing · copying 2 publishers into article4_publishers",
+      "filing · scanning filed layers for invalid geometry",
+    ]);
     expectPulsesStopped(rec);
   });
 });
 
 describe("heritage — finishFiling logs every sub-step (BUG-390)", () => {
-  it("staged counts, delete, two copies, filed counts, commit", async () => {
+  it("staged counts, invalid scan, delete, two copies, filed counts, commit", async () => {
     const rec = record();
     const polygonSets = [{ constraintType: "conservation_area", filed: [{}, {}, {}] }];
     const client = scriptedClient({
       countFor: (sql, params) => {
+        // BUG-430: the filed-invalid guard answers 0, not
+        // the filed count. (The flood pattern, floodCountFor.)
+        if (sql.includes("NOT ST_IsValid(geom)")) return 0;
+        if (sql.includes("ST_IsEmpty(geom)")) return 0;
         if (sql.includes("FROM heritage_listed_stage")) return 2;
         if (sql.includes("FROM heritage_polygon_stage")) return 3;
         if (sql.includes("FROM listed_buildings")) return 2;
@@ -640,17 +673,29 @@ describe("heritage — finishFiling logs every sub-step (BUG-390)", () => {
     await filer.finishFiling(2, 3, polygonSets);
     expectSubsequence(rec.stages, [
       "filing · staged counts verified · 2 listed buildings, 3 polygons",
+      "filing · scanning staged polygons for invalid geometry",
+      "filing · invalid staged polygons · 0",
       "filing · live rows deleted",
       "filing · copying 2 listed buildings into listed_buildings",
       "filing · copy done · 2 listed buildings",
-      "filing · copying 3 polygons into planning_layers",
+      "filing · live polygon rows deleted",
+      "filing · copying 3 polygons into planning_layers (validity repair)",
       "filing · copy done · 3 polygons",
+      "filing · emptied by repair · 0 polygons",
+      "filing · scanning filed polygons for invalid geometry",
+      "filing · invalid filed polygons · 0",
       "filing · filed counts verified · 2 listed buildings, 3 polygons",
       "filing · swap committed · 2 listed buildings, 3 polygons live",
       "staging cleared · checkpoint removed",
     ]);
     expect(rec.failures).toHaveLength(0);
-    expect(rec.pulses).toHaveLength(2);
+    expect(rec.pulses).toHaveLength(4);
+    expect(rec.pulses.map((p) => p.stage)).toEqual([
+      "filing · scanning staged polygons for invalid geometry",
+      "filing · copying 2 listed buildings into listed_buildings",
+      "filing · copying 3 polygons into planning_layers (validity repair)",
+      "filing · scanning filed polygons for invalid geometry",
+    ]);
     expectPulsesStopped(rec);
   });
 });

@@ -588,6 +588,14 @@ function checkGoldenParks(parks) {
 // complete, verified swap, in its own transaction; staging +
 // checkpoints are dropped (clear()) after a successful swap,
 // and stay on any failure.
+//
+// BUG-430: the polygons file as published only up to
+// staging — the swap repairs validity (ST_MakeValid, the
+// flood loaders' pattern, BUG-421 A2): staged rows are
+// scanned for invalid geometry, the ones repair will
+// empty are NAMED before the swap (never silently
+// dropped), the copy files the repaired shapes, and a
+// filed shape that is still invalid fails the run.
 /**
  * @param {import("./progress.mjs").ProgressLogger | null} [progress]
  * @param {{ restart?: boolean, client?: any }} [options]
@@ -862,8 +870,53 @@ export async function beginFiling(
         // is touched.
         await listedResume.checkDiskGate();
         await polygonResume.checkDiskGate();
+        // BUG-430: the repair result, returned to main() so
+        // the run summary names what repair did.
+        let invalidCount = 0;
+        let emptied = [];
         await client.query("BEGIN");
         try {
+          // BUG-430: scan the staged polygons for invalid
+          // geometry — a source can publish a polygon
+          // invalid, and the swap repairs validity (the
+          // flood loaders' pattern, BUG-421 A2). The scan
+          // returns the constraint type + source_reference
+          // + name, not just the count — the per-set
+          // reconciliation below needs the set.
+          progress?.stage("filing · scanning staged polygons for invalid geometry");
+          const invalidStaged = await withFilingPulse(
+            progress,
+            { stage: "filing · scanning staged polygons for invalid geometry" },
+            () =>
+              client.query(
+                "SELECT constraint_type, source_reference, name FROM heritage_polygon_stage WHERE NOT ST_IsValid(geom) ORDER BY constraint_type, source_reference",
+              ),
+          );
+          const invalidRefs = invalidStaged.rows.map((row) => row.source_reference);
+          invalidCount = invalidRefs.length;
+          progress?.stage(`filing · invalid staged polygons · ${formatCount(invalidCount)}`);
+          // BUG-430: name the polygons validity repair will
+          // empty, BEFORE the swap — planning_layers
+          // carries no staged seq, so no JOIN after the
+          // swap could recover which staged rows emptied.
+          // The repair expression runs over the invalid
+          // set only, not the whole staged read — a valid
+          // shape cannot empty (ST_MakeValid is identity
+          // on valid geometry), so the set is exactly the
+          // set the INSERT empties, and the set-match
+          // guard below still fails the run closed if the
+          // naming ever under-names. The expression is
+          // identical to the INSERT below (ST_MakeValid is
+          // deterministic on the same rows).
+          const emptiedRows = await client.query(
+            "SELECT constraint_type, source_reference, name FROM heritage_polygon_stage WHERE source_reference = ANY($1) AND ST_IsEmpty(ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3))) ORDER BY constraint_type, source_reference",
+            [invalidRefs],
+          );
+          emptied = emptiedRows.rows.map((row) => ({
+            constraintType: row.constraint_type,
+            ref: row.source_reference,
+            name: row.name,
+          }));
           await client.query("DELETE FROM listed_buildings");
           progress?.stage("filing · live rows deleted");
           progress?.stage(
@@ -888,20 +941,31 @@ export async function beginFiling(
           }
           progress?.stage("filing · live polygon rows deleted");
           progress?.stage(
-            `filing · copying ${formatCount(expectedPolygons)} polygons into planning_layers`,
+            `filing · copying ${formatCount(expectedPolygons)} polygons into planning_layers (validity repair)`,
           );
           await withFilingPulse(
             progress,
             {
-              stage: `filing · copying ${formatCount(expectedPolygons)} polygons into planning_layers`,
+              stage: `filing · copying ${formatCount(expectedPolygons)} polygons into planning_layers (validity repair)`,
             },
             () =>
               client.query(
                 `INSERT INTO planning_layers (constraint_type, name, geom, source_reference, organisation, quality, detail, source_name, source_date, loaded_at)
-             SELECT constraint_type, name, geom, source_reference, organisation, quality, detail, source_name, source_date, loaded_at FROM heritage_polygon_stage`,
+             SELECT constraint_type, name, ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3)), source_reference, organisation, quality, detail, source_name, source_date, loaded_at FROM heritage_polygon_stage`,
               ),
           );
           progress?.stage(`filing · copy done · ${formatCount(expectedPolygons)} polygons`);
+          // The emptied polygons were inserted as empty
+          // geometries: remove them from the live layer, and
+          // prove the removed set is exactly the named set.
+          const deletedEmptied = await client.query(
+            "DELETE FROM planning_layers WHERE constraint_type = ANY($1) AND ST_IsEmpty(geom)",
+            [polygonSets.map((set) => set.constraintType)],
+          );
+          if (deletedEmptied.rowCount !== emptied.length)
+            throw new Error(
+              `the emptied-polygon set does not match — deleted ${deletedEmptied.rowCount} but ${emptied.length} were named — rolling back`,
+            );
           const filedListed = await client.query("SELECT count(*)::int AS n FROM listed_buildings");
           if (filedListed.rows[0].n !== expectedListed)
             throw new Error("the filed listed-building count does not match — rolling back");
@@ -910,17 +974,48 @@ export async function beginFiling(
               "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = $1",
               [set.constraintType],
             );
-            if (filedSet.rows[0].n !== set.filed.length)
+            // Reconciliation accounts for the named empties
+            // in this set: filed + emptied == read.
+            const emptiedInSet = emptied.filter(
+              (e) => e.constraintType === set.constraintType,
+            ).length;
+            if (filedSet.rows[0].n !== set.filed.length - emptiedInSet)
               throw new Error(
-                `the filed ${set.constraintType} count does not match — rolling back`,
+                `the filed ${set.constraintType} count does not match — filed ${filedSet.rows[0].n} + ${emptiedInSet} emptied != ${set.filed.length} expected — rolling back`,
               );
           }
+          progress?.stage(`filing · emptied by repair · ${formatCount(emptied.length)} polygons`);
+          progress?.stage("filing · scanning filed polygons for invalid geometry");
+          const invalidFiled = await withFilingPulse(
+            progress,
+            { stage: "filing · scanning filed polygons for invalid geometry" },
+            () =>
+              client.query(
+                "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = ANY($1) AND NOT ST_IsValid(geom)",
+                [polygonSets.map((set) => set.constraintType)],
+              ),
+          );
+          if (invalidFiled.rows[0].n !== 0)
+            throw new Error(`${invalidFiled.rows[0].n} filed polygons are invalid — rolling back`);
           progress?.stage(
-            `filing · filed counts verified · ${formatCount(expectedListed)} listed buildings, ${formatCount(expectedPolygons)} polygons`,
+            `filing · invalid filed polygons · ${formatCount(invalidFiled.rows[0].n)}`,
+          );
+          // LOUD, once: the emptied count lands in the
+          // progress log as well as the run summary below —
+          // an excluded polygon is never silent.
+          if (emptied.length > 0) {
+            progress?.warning({
+              what: "polygons emptied by validity repair (BUG-430)",
+              value: `${formatCount(emptied.length)} polygons (degenerate source shapes) — refs in run summary`,
+              threshold: "0 filed silently",
+            });
+          }
+          progress?.stage(
+            `filing · filed counts verified · ${formatCount(expectedListed)} listed buildings, ${formatCount(expectedPolygons - emptied.length)} polygons`,
           );
           await client.query("COMMIT");
           progress?.stage(
-            `filing · swap committed · ${formatCount(expectedListed)} listed buildings, ${formatCount(expectedPolygons)} polygons live`,
+            `filing · swap committed · ${formatCount(expectedListed)} listed buildings, ${formatCount(expectedPolygons - emptied.length)} polygons live`,
           );
         } catch (error) {
           await client.query("ROLLBACK").catch(() => {});
@@ -929,6 +1024,7 @@ export async function beginFiling(
         await listedResume.clear();
         await polygonResume.clear();
         lastNote = "the start (nothing staged yet)";
+        return { invalidCount, emptied };
       } finally {
         if (ownsClient) await client.end().catch(() => {});
       }
@@ -1155,6 +1251,7 @@ async function main() {
     set.filed.map((item) => ({ constraintType: set.constraintType, item })),
   );
   const edition = heritageEdition(sourceDate, [lbText, smText, ...newLayerTexts, parksText ?? ""]);
+  let filingResult;
   try {
     const prep = await filer.prepareResume(edition, lb.filed.length, expectedPolygons);
     const listedStart = prep.listed.resumed ? prep.listed.checkpoint.next_start_index : 0;
@@ -1164,7 +1261,7 @@ async function main() {
     progress.stage(
       `swap started — filing ${formatCount(lb.filed.length + expectedPolygons)} staged rows into the live tables`,
     );
-    await filer.finishFiling(lb.filed.length, expectedPolygons, polygonSets);
+    filingResult = await filer.finishFiling(lb.filed.length, expectedPolygons, polygonSets);
   } catch (error) {
     // BUG-412: a disk-gate refusal is not a filing failure —
     // nothing was filed and the staging + checkpoint stand
@@ -1186,7 +1283,19 @@ async function main() {
     await filer.abortFiling();
     throw error;
   }
-  console.log(`${summary()} · golden homes OK · ${Math.round((Date.now() - startedAt) / 1000)}s`);
+  const { invalidCount, emptied } = filingResult;
+  // BUG-430: the emptied polygons are named LOUDLY in the
+  // run summary — count plus every constraint type +
+  // source_reference + name — so an excluded polygon is
+  // never silent. They are degenerate source shapes, not
+  // real heritage polygons.
+  const emptiedNote =
+    emptied.length > 0
+      ? ` · ${formatCount(emptied.length)} polygons emptied by validity repair (degenerate source shapes, not filed; ${emptied.map((e) => `${e.constraintType} ${e.name} (ref ${e.ref})`).join(", ")})`
+      : "";
+  console.log(
+    `${summary()} · ${formatCount(invalidCount)} invalid geometries made valid${emptiedNote} · golden homes OK · ${Math.round((Date.now() - startedAt) / 1000)}s`,
+  );
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

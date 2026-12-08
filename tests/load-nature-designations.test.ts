@@ -201,6 +201,26 @@ describe("nature designations loader sources", () => {
     }
     expect(canary).toContain("never decreases");
   });
+
+  it("repairs invalid geometry at filing time — the flood pattern, not a silent drop (BUG-430)", () => {
+    // A source can publish a layer invalid (Defra
+    // published 41 of the 374 AQMA shapes invalid); the
+    // live table must hold only valid shapes.
+    expect(loader).toContain("ST_MakeValid");
+    expect(loader).toContain("ST_IsValid");
+    expect(loader).toContain("ST_IsEmpty");
+    // The repair runs in the INSERT's SELECT list — the
+    // staged table keeps the shapes as published.
+    expect(loader).toContain("ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3))");
+    // The emptied layers are NAMED before the swap, and the
+    // filed-invalid guard fails the run closed.
+    expect(loader).toContain("ST_IsEmpty(ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3)))");
+    expect(loader).toContain("NOT ST_IsValid(geom)");
+    expect(loader).toContain("emptied");
+    // Repair, never reshape: no simplification, no buffer.
+    expect(loader).not.toContain("ST_Simplify");
+    expect(loader).not.toContain("ST_Buffer");
+  });
 });
 
 describe("fixture golden facts", () => {
@@ -513,6 +533,38 @@ describe("resume (BUG-368)", () => {
           })),
         };
       }
+      // BUG-430: the validity-repair scan and its guards —
+      // the clean case (the existing resume tests) repairs
+      // nothing: no staged layer is invalid, nothing
+      // empties, the filed-invalid guard is 0. Both the
+      // emptied DELETE and the guard must be answered
+      // BEFORE the plain DELETE and filed-count handlers
+      // below, whose regexes would also match these
+      // statements.
+      if (
+        /SELECT constraint_type, source_reference, name FROM nature_stage WHERE NOT ST_IsValid\(geom\)/.test(
+          text,
+        )
+      )
+        return { rows: [] };
+      if (
+        /SELECT constraint_type, source_reference, name FROM nature_stage WHERE source_reference = ANY\(\$1\) AND ST_IsEmpty/.test(
+          text,
+        )
+      )
+        return { rows: [] };
+      if (
+        /DELETE FROM planning_layers WHERE constraint_type IN \('sssi', 'sac', 'spa', 'ramsar', 'ancient_woodland'\) AND ST_IsEmpty\(geom\)/.test(
+          text,
+        )
+      )
+        return { rows: [], rowCount: 0 };
+      if (
+        /SELECT count\(\*\)::int AS n FROM planning_layers WHERE constraint_type IN \('sssi', 'sac', 'spa', 'ramsar', 'ancient_woodland'\) AND NOT ST_IsValid\(geom\)/.test(
+          text,
+        )
+      )
+        return { rows: [{ n: 0 }] };
       if (/DELETE FROM planning_layers WHERE constraint_type IN/.test(text)) {
         live = [];
         return { rows: [] };

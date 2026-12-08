@@ -114,6 +114,28 @@ describe("heritage loader sources", () => {
     expect(loader).toContain("without a point counted");
     expect(loader).toContain("ended excluded");
   });
+
+  it("repairs invalid polygon geometry at filing time — the flood pattern, not a silent drop (BUG-430)", () => {
+    // A source can publish a polygon invalid (Defra
+    // published 41 of the 374 AQMA shapes invalid); the
+    // live table must hold only valid shapes. The repair
+    // applies to the polygon stream only — listed
+    // buildings are points and file untouched.
+    expect(loader).toContain("ST_MakeValid");
+    expect(loader).toContain("ST_IsValid");
+    expect(loader).toContain("ST_IsEmpty");
+    // The repair runs in the INSERT's SELECT list — the
+    // staged table keeps the shapes as published.
+    expect(loader).toContain("ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3))");
+    // The emptied polygons are NAMED before the swap, and
+    // the filed-invalid guard fails the run closed.
+    expect(loader).toContain("ST_IsEmpty(ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3)))");
+    expect(loader).toContain("NOT ST_IsValid(geom)");
+    expect(loader).toContain("emptied");
+    // Repair, never reshape: no simplification, no buffer.
+    expect(loader).not.toContain("ST_Simplify");
+    expect(loader).not.toContain("ST_Buffer");
+  });
 });
 
 describe("fixture golden facts", () => {
@@ -455,6 +477,38 @@ describe("resume (BUG-368)", () => {
       }
       if (/SELECT count\(\*\)::int AS n FROM listed_buildings/.test(text))
         return { rows: [{ n: liveListed.length }] };
+      // BUG-430: the validity-repair scan and its guards —
+      // the clean case (the existing resume test) repairs
+      // nothing: no staged polygon is invalid, nothing
+      // empties, the filed-invalid guard is 0. Both the
+      // emptied DELETE and the guard must be answered
+      // BEFORE the plain DELETE and filed-count handlers
+      // below, whose regexes would also match these
+      // statements.
+      if (
+        /SELECT constraint_type, source_reference, name FROM heritage_polygon_stage WHERE NOT ST_IsValid\(geom\)/.test(
+          text,
+        )
+      )
+        return { rows: [] };
+      if (
+        /SELECT constraint_type, source_reference, name FROM heritage_polygon_stage WHERE source_reference = ANY\(\$1\) AND ST_IsEmpty/.test(
+          text,
+        )
+      )
+        return { rows: [] };
+      if (
+        /DELETE FROM planning_layers WHERE constraint_type = ANY\(\$1\) AND ST_IsEmpty\(geom\)/.test(
+          text,
+        )
+      )
+        return { rows: [], rowCount: 0 };
+      if (
+        /SELECT count\(\*\)::int AS n FROM planning_layers WHERE constraint_type = ANY\(\$1\) AND NOT ST_IsValid\(geom\)/.test(
+          text,
+        )
+      )
+        return { rows: [{ n: 0 }] };
       if (/DELETE FROM planning_layers WHERE constraint_type =/.test(text)) {
         livePolygons = livePolygons.filter((r) => r.constraintType !== (params[0] as string));
         return { rows: [] };
