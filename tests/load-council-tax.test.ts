@@ -465,8 +465,16 @@ describe("the schema — migration 0049 (BUG-426): the CHECK widened to +10p", (
   );
 
   it("widens check2 to +10p on the live table and on the stage table, and nothing else", () => {
-    // Both ALTERs target the same constraint name the
-    // live failure named (verified in pg_constraint).
+    // The live table's CHECK is council_tax_charges_check2 on every
+    // database (migration 0014's anonymous CHECK, auto-named). The
+    // stage table's name depends on how it was created: live it is
+    // council_tax_charges_check2 (the loader LIKE-created it from
+    // the live table, copying the name); on a fresh database it is
+    // council_tax_charges_stage_check2 (migration 0048's anonymous
+    // CHECK, auto-named) — that split is what failed CI on the
+    // first version of this migration (BUG-426). The migration
+    // drops both stage names if present, then adds the named +10p
+    // CHECK on both tables.
     expect(migration49).toMatch(
       /ALTER TABLE council_tax_charges DROP CONSTRAINT council_tax_charges_check2;/,
     );
@@ -474,14 +482,25 @@ describe("the schema — migration 0049 (BUG-426): the CHECK widened to +10p", (
       /ALTER TABLE council_tax_charges ADD CONSTRAINT council_tax_charges_check2 CHECK \(/,
     );
     expect(migration49).toMatch(
-      /ALTER TABLE council_tax_charges_stage DROP CONSTRAINT council_tax_charges_check2;/,
+      /ALTER TABLE council_tax_charges_stage DROP CONSTRAINT IF EXISTS council_tax_charges_check2;/,
+    );
+    expect(migration49).toMatch(
+      /ALTER TABLE council_tax_charges_stage DROP CONSTRAINT IF EXISTS council_tax_charges_stage_check2;/,
     );
     expect(migration49).toMatch(
       /ALTER TABLE council_tax_charges_stage ADD CONSTRAINT council_tax_charges_check2 CHECK \(/,
     );
     expect(migration49).toMatch(/<= band_d_area_average_pence \+ 10/);
-    expect(migration49).not.toMatch(/DROP CONSTRAINT (?!council_tax_charges_check2)/);
     expect(migration49).not.toMatch(/band_d_area_average_pence \+ 1\b/);
+    // No DROP CONSTRAINT other than the two named above.
+    const drops = [...migration49.matchAll(/DROP CONSTRAINT (?:IF EXISTS )?(\w+);/g)].map(
+      (m) => m[1],
+    );
+    expect(drops.sort()).toEqual([
+      "council_tax_charges_check2",
+      "council_tax_charges_check2",
+      "council_tax_charges_stage_check2",
+    ]);
   });
 
   it("leaves the applied migration 0014 alone — the +1p original stays as history", () => {

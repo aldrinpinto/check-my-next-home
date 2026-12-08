@@ -18,16 +18,34 @@
 -- THE FIX (founder's word, option A, 8 Dec 2026) widens the
 -- CHECK's tolerance from +1p to +10p on BOTH tables — the live
 -- table and the stage table the failed run left behind with 200
--- rows (checkpoint 200, edition 2026-27). The stage carries the
--- CHECK under the same name (the loader creates it LIKE the live
--- table INCLUDING ALL), so it must be widened too or the resume
--- still fails at the same row. The loader's 1p gate is untouched:
--- it still holds every other authority to the penny, and the
--- CHECK stays a backstop against gross errors. The +10p bound is
--- the founder-ruled exception, not a looser one: an 11p gap
--- still fails. (db/prove.mjs proves all three points against a
--- real database; tests/load-council-tax.test.ts pins the
--- migration text and the arithmetic.)
+-- rows (checkpoint 200, edition 2026-27). The stage must be
+-- widened too or the resume still fails at the same row.
+--
+-- THE NAME SPLIT (the CI failure on the first version of this
+-- migration, 8 Dec 2026): the stage table's CHECK does NOT carry
+-- the same name on every database. On live it is
+-- council_tax_charges_check2 — the loader LIKE-created the stage
+-- from the live table, copying the constraint name (verified in
+-- pg_constraint on the live database). On a fresh database it is
+-- council_tax_charges_stage_check2 — migration 0048's anonymous
+-- CHECK, auto-named by PostgreSQL (verified against a fresh
+-- PGlite database). The first version of this migration dropped
+-- only council_tax_charges_check2 on the stage, so CI's fresh
+-- database failed with: constraint
+-- "council_tax_charges_check2" of relation
+-- "council_tax_charges_stage" does not exist. This version drops
+-- IF EXISTS both stage names, then adds the named +10p CHECK on
+-- both tables, so it applies on either shape. After it, both
+-- tables carry the CHECK under the one name
+-- council_tax_charges_check2.
+--
+-- The loader's 1p gate is untouched: it still holds every other
+-- authority to the penny, and the CHECK stays a backstop against
+-- gross errors. The +10p bound is the founder-ruled exception,
+-- not a looser one: an 11p gap still fails. (db/prove.mjs proves
+-- all three points against a real database;
+-- tests/load-council-tax.test.ts pins the migration text and the
+-- arithmetic.)
 --
 -- KNOWN REMAINDER: loaders/stage-tables.mjs (the BUG-413
 -- registry) still carries the stage CREATE with +1p — its
@@ -49,7 +67,8 @@ ALTER TABLE council_tax_charges ADD CONSTRAINT council_tax_charges_check2 CHECK 
   <= band_d_area_average_pence + 10
 );
 
-ALTER TABLE council_tax_charges_stage DROP CONSTRAINT council_tax_charges_check2;
+ALTER TABLE council_tax_charges_stage DROP CONSTRAINT IF EXISTS council_tax_charges_check2;
+ALTER TABLE council_tax_charges_stage DROP CONSTRAINT IF EXISTS council_tax_charges_stage_check2;
 ALTER TABLE council_tax_charges_stage ADD CONSTRAINT council_tax_charges_check2 CHECK (
   COALESCE(billing_authority_component_pence, 0)
     + COALESCE(county_component_pence, 0)
