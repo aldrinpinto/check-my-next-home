@@ -72,11 +72,14 @@ test.describe("report door — regression", () => {
       await expect(bar.locator(".buy-bar__mystery")).toContainText(
         "Every report comes with a mystery extra, on us",
       );
-      // Item 19: the bar's button is the UNPRICED form on
-      // the contract href; the priced form is the head's
-      // button alone, on the same href.
+      // BUG-414 follow-up: the bar's button carries the
+      // PRICED form now (Section 3 audit fixes, BUG-324-345,
+      // wired the bar to BUY_BAR_BUTTON_LABEL) — the same
+      // priced label as the head's button, on the same
+      // contract href. The old Item 19 unpriced
+      // expectation is stale.
       const button = bar.locator(".report-btn");
-      await expect(button).toHaveText("Get the full report");
+      await expect(button).toHaveText("Get the full report — £4.99");
       await expect(button).toHaveAttribute("href", BIRKDALE_DOOR_HREF);
       const headButton = page.locator(".results-actions .report-btn");
       await expect(headButton).toHaveText("Get the full report — £4.99");
