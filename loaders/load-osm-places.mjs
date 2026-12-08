@@ -640,7 +640,7 @@ export async function filePlaces(
       latitude double precision, longitude double precision,
       source_name text, source_date date,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
     const resume = createLoaderResume(client, {
       loader: "load-osm-places",
       stageTable: "osm_places_stage",

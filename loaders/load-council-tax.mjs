@@ -2050,7 +2050,7 @@ export async function fileAllRows(
   try {
     if (resumeOpts) {
       await client.query(
-        `CREATE TABLE IF NOT EXISTS council_tax_charges_stage (LIKE council_tax_charges INCLUDING ALL, seq bigint NOT NULL, UNIQUE (seq))`,
+        `CREATE TABLE IF NOT EXISTS council_tax_charges_stage (LIKE council_tax_charges INCLUDING ALL, seq bigint NOT NULL, UNIQUE (seq)) TABLESPACE staging_space`,
       );
       resume = createLoaderResume(client, {
         loader: "load-council-tax",

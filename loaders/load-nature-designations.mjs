@@ -1293,7 +1293,7 @@ export async function beginFiling(
          source_name text, source_date date,
          loaded_at timestamptz NOT NULL DEFAULT now(),
          seq bigint NOT NULL, UNIQUE (layer, seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
   } catch (error) {
     if (ownsClient) await client.end().catch(() => {});

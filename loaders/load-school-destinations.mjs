@@ -772,7 +772,7 @@ export async function fileDestinations(
           employment double precision, employment_low boolean,
           state text, source_name text, source_date date,
           seq bigint NOT NULL, UNIQUE (seq)
-        )`);
+        ) TABLESPACE staging_space`);
       resume = createLoaderResume(client, {
         loader: "load-school-destinations",
         stageTable: "school_destinations_stage",

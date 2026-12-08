@@ -542,7 +542,7 @@ export async function beginFiling(
          source_name text, source_date date,
          loaded_at timestamptz NOT NULL DEFAULT now(),
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
   } catch (error) {
     await closeClient();

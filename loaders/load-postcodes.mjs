@@ -555,7 +555,7 @@ async function main() {
         msoa_code text,
         seq bigint NOT NULL,
         UNIQUE (seq)
-      )
+      ) TABLESPACE staging_space
     `);
     resume = createLoaderResume(client, {
       loader: "load-postcodes",

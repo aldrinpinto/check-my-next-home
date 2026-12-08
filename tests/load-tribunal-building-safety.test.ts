@@ -378,7 +378,7 @@ describe("fileCases — the stage-swap", () => {
     // is the first statement, and the swap's BEGIN comes
     // only after the staging is complete and verified.
     expect(rec.statements[0]).toBe(
-      "CREATE TABLE IF NOT EXISTS tribunal_building_safety_stage ( case_ref text, decision_date date, order_kind text, property_text text, postcode text, building_key text, is_single_flat boolean, source_url text, source_name text, source_date date, seq bigint NOT NULL, UNIQUE (seq) )",
+      "CREATE TABLE IF NOT EXISTS tribunal_building_safety_stage ( case_ref text, decision_date date, order_kind text, property_text text, postcode text, building_key text, is_single_flat boolean, source_url text, source_name text, source_date date, seq bigint NOT NULL, UNIQUE (seq) ) TABLESPACE staging_space",
     );
     expect(at("INSERT INTO tribunal_building_safety_stage")).toBeGreaterThan(0);
     expect(at("BEGIN")).toBeGreaterThan(at("INSERT INTO tribunal_building_safety_stage"));

@@ -425,7 +425,7 @@ export async function ensureStreetStage(pool) {
   await pool.query(`CREATE TABLE IF NOT EXISTS street_lines_stage (
     osm_id bigint PRIMARY KEY, name text, highway text NOT NULL, geom geometry(LineString, 4326) NOT NULL,
     source_name text NOT NULL, source_date date
-  )`);
+  ) TABLESPACE staging_space`);
   await pool.query("ALTER TABLE street_lines_stage ADD COLUMN IF NOT EXISTS seq bigint");
 }
 

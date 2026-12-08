@@ -428,7 +428,7 @@ export async function fileNoise(client, rows, { progress = null, restart = false
       area_ref text, source_kind text, day_band text, night_band text,
       latitude double precision, longitude double precision,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
   const resume = createLoaderResume(client, {
     loader: "load-noise",
     stageTable: "noise_stage",

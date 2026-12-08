@@ -727,7 +727,7 @@ export async function fileCases(pool, rows, { progress = null, restart = false }
       postcode text, building_key text, is_single_flat boolean,
       source_url text, source_name text, source_date date,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
   const resume = createLoaderResume(client, {
     loader: "load-tribunal-building-safety",
     stageTable: "tribunal_building_safety_stage",

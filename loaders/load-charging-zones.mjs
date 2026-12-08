@@ -630,7 +630,7 @@ export async function beginFiling(
          loaded_at timestamptz NOT NULL DEFAULT now(),
          geom_hash text,
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
   } catch (error) {
     if (ownsClient) await client.end().catch(() => {});

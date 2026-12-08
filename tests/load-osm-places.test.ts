@@ -560,7 +560,7 @@ describe("filing — the stage-table transaction", () => {
     await filePlaces(rec.pool as never, rows as never, "2026-11-13T00:00:00Z");
     const at = (prefix: string) => rec.statements.findIndex((s) => s.startsWith(prefix));
     expect(rec.statements[0]).toBe(
-      "CREATE TABLE IF NOT EXISTS osm_places_stage ( osm_id bigint, name text, place_type text, detail text, latitude double precision, longitude double precision, source_name text, source_date date, seq bigint NOT NULL, UNIQUE (seq) )",
+      "CREATE TABLE IF NOT EXISTS osm_places_stage ( osm_id bigint, name text, place_type text, detail text, latitude double precision, longitude double precision, source_name text, source_date date, seq bigint NOT NULL, UNIQUE (seq) ) TABLESPACE staging_space",
     );
     expect(at("INSERT INTO osm_places_stage")).toBeGreaterThan(
       at("CREATE TABLE IF NOT EXISTS osm_places_stage"),

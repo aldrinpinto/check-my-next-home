@@ -654,7 +654,7 @@ export async function createGreenspaceFiler(
          latitude double precision, longitude double precision,
          source_name text, source_date date,
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
   } catch (err) {
     client.release();

@@ -858,7 +858,7 @@ export async function createUcFiler(pool, retrievedAt, { progress = null, restar
       lsoa_code text, lsoa_name text, series text, reference_month date,
       count integer, source_name text,
       seq bigint NOT NULL, UNIQUE (series, seq)
-    )`);
+    ) TABLESPACE staging_space`);
   } catch (err) {
     client.release();
     throw err;

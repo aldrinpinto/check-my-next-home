@@ -248,7 +248,7 @@ export async function fileLsoaBases(
         lsoa_code text, lsoa_name text, residents integer, households integer,
         source_name text, source_date date,
         seq bigint NOT NULL, UNIQUE (seq)
-      )`);
+      ) TABLESPACE staging_space`);
       resume = createLoaderResume(client, {
         loader: "load-lsoa-bases",
         stageTable: "lsoa_bases_stage",

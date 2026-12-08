@@ -374,7 +374,7 @@ export async function runCountAndEmbed(
       `CREATE TABLE IF NOT EXISTS crime_national_stage (
          month text, england_total integer,
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
     resume = createLoaderResume(client, {
       loader: "load-crime-national",

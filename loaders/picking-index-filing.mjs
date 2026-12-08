@@ -194,7 +194,7 @@ export async function beginPickingStaging(
        home_key text NOT NULL,
        seq bigint NOT NULL,
        UNIQUE (seq)
-     )`,
+     ) TABLESPACE staging_space`,
   );
   await client.query(`ALTER TABLE ${stageTable} ADD COLUMN IF NOT EXISTS seq bigint`);
   // BUG-418: ensure the extract table too (see

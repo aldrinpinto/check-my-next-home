@@ -313,7 +313,7 @@ export async function fileMobile(
       await client.query(`CREATE TABLE IF NOT EXISTS mobile_stage (
           laua_name text, laua_norm text PRIMARY KEY, answer jsonb,
           seq bigint NOT NULL, UNIQUE (seq)
-        )`);
+        ) TABLESPACE staging_space`);
       resume = createLoaderResume(client, {
         loader: "load-mobile",
         stageTable: "mobile_stage",

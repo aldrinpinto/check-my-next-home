@@ -783,7 +783,7 @@ export async function runNational(
        record_status text,
        source_name text,
        source_date date
-     )`,
+     ) TABLESPACE staging_space`,
   );
   // The resume handle, when the caller keyed this pass with an
   // edition: without one there is nothing to match a checkpoint
@@ -1373,7 +1373,7 @@ export async function runLegacy(
        source_name text,
        source_date date,
        UNIQUE (seq)
-     )`,
+     ) TABLESPACE staging_space`,
   );
   if (!resumeEdition) {
     // No edition to key a checkpoint on: this run cannot resume,

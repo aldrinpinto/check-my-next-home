@@ -603,7 +603,7 @@ export async function fileEvPoints(
          operator text, connector_types text, charging_speed text, detail jsonb,
          source_name text, source_date date,
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
     const prep = await resume.prepare({ edition: filerEdition, expected: sites.length });
     const startOffset = prep.resumed ? prep.checkpoint.next_start_index : 0;

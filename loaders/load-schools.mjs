@@ -522,10 +522,10 @@ export async function beginSchoolsFiling(
   { restart = false, client, giasEdition = null, ofstedAsAt = null } = {},
 ) {
   await client.query(
-    `CREATE TABLE IF NOT EXISTS schools_stage (LIKE schools INCLUDING DEFAULTS, seq bigint NOT NULL, UNIQUE (seq))`,
+    `CREATE TABLE IF NOT EXISTS schools_stage (LIKE schools INCLUDING DEFAULTS, seq bigint NOT NULL, UNIQUE (seq)) TABLESPACE staging_space`,
   );
   await client.query(
-    `CREATE TABLE IF NOT EXISTS outcomes_stage (LIKE ofsted_outcomes INCLUDING DEFAULTS, seq bigint NOT NULL, UNIQUE (seq))`,
+    `CREATE TABLE IF NOT EXISTS outcomes_stage (LIKE ofsted_outcomes INCLUDING DEFAULTS, seq bigint NOT NULL, UNIQUE (seq)) TABLESPACE staging_space`,
   );
   const resume = createLoaderResume(client, {
     loader: "load-schools",

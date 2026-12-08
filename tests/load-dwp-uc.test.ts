@@ -436,7 +436,7 @@ describe("filing — statement order and the schema contract", () => {
     // it: staging commits per flush), and only the swap
     // runs inside one transaction after the staging.
     expect(rec.statements[0]).toBe(
-      "CREATE TABLE IF NOT EXISTS uc_stage ( lsoa_code text, lsoa_name text, series text, reference_month date, count integer, source_name text, seq bigint NOT NULL, UNIQUE (series, seq) )",
+      "CREATE TABLE IF NOT EXISTS uc_stage ( lsoa_code text, lsoa_name text, series text, reference_month date, count integer, source_name text, seq bigint NOT NULL, UNIQUE (series, seq) ) TABLESPACE staging_space",
     );
     expect(at("INSERT INTO uc_stage")).toBeGreaterThan(at("CREATE TABLE IF NOT EXISTS uc_stage"));
     expect(at("BEGIN")).toBeGreaterThan(at("INSERT INTO uc_stage"));

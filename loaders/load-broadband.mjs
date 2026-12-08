@@ -459,7 +459,7 @@ export async function createBroadbandFiler(
     await client.query(`CREATE TABLE IF NOT EXISTS broadband_stage (
         postcode text PRIMARY KEY, answer jsonb NOT NULL, merged boolean NOT NULL DEFAULT false,
         seq bigint NOT NULL, UNIQUE (seq)
-      )`);
+      ) TABLESPACE staging_space`);
     // Without resume the stage is rebuilt from scratch by every
     // run, as the TEMP table was. With resume, prepareResume
     // (below) owns the clearing.

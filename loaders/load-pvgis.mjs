@@ -435,7 +435,7 @@ export async function beginSolarFiling(
          mounting text, pv_technology text, radiation_db text,
          year_min integer, year_max integer,
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
   } catch (error) {
     if (ownsClient) await client.end().catch(() => {});

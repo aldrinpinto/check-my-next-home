@@ -381,7 +381,7 @@ export async function beginFiling(
       `CREATE TABLE IF NOT EXISTS crime_stage (
          postcode text, answer jsonb NOT NULL,
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
   } catch (error) {
     if (ownsClient) await client.end().catch(() => {});

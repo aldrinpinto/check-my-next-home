@@ -411,7 +411,7 @@ export async function fileClaimant(
       lsoa_code text, lsoa_name text, reference_month date,
       count integer, pct numeric,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
   const resume = createLoaderResume(client, {
     loader: "load-claimant-count",
     stageTable: "benefits_stage",

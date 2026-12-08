@@ -322,7 +322,7 @@ export async function fileImd(client, rows, { progress = null, resume: resumeOpt
           lsoa_code text, lsoa_name text, stats jsonb, imd_decile integer,
           imd_summary text, source_name text, source_date date,
           seq bigint NOT NULL, UNIQUE (seq)
-        )`);
+        ) TABLESPACE staging_space`);
       resume = createLoaderResume(client, {
         loader: "load-imd",
         stageTable: "imd_stage",

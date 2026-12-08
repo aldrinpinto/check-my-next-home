@@ -641,12 +641,12 @@ export async function filePollutionInventory(
       latitude double precision, longitude double precision,
       data_year integer, source_name text, source_date date,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
   await client.query(`CREATE TABLE IF NOT EXISTS industrial_site_releases_stage (
       permit_id text, substance text, threshold_kg double precision,
       quantity_kg double precision, below_threshold boolean, data_year integer,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
   const sitesPrep = await sitesResume.prepare({ edition, expected: filing.sites.length });
   const releasesPrep = await releasesResume.prepare({
     edition,

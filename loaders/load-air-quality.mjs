@@ -282,7 +282,7 @@ export async function fileAirGrid(client, rows, { progress = null, restart = fal
       grid_ref text, year integer, no2 numeric, pm25 numeric, pm10 numeric,
       latitude double precision, longitude double precision,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
   const resume = createLoaderResume(client, {
     loader: "load-air-quality",
     stageTable: "air_stage",

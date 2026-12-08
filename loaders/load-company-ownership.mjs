@@ -909,7 +909,7 @@ export async function fileTitles(
       additional_proprietor_indicator boolean,
       source_name text, source_date date, retrieved_at timestamptz,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
     resume = createLoaderResume(client, {
       loader: `load-company-ownership:${dataset}`,
       stageTable: "company_titles_stage",
@@ -1082,7 +1082,7 @@ export async function fileSnapshots(
       sic_codes text[], registered_office text,
       source_name text, source_date date, retrieved_at timestamptz,
       seq bigint NOT NULL, UNIQUE (seq)
-    )`);
+    ) TABLESPACE staging_space`);
     resume = createLoaderResume(client, {
       loader: "load-company-ownership:snapshots",
       stageTable: "company_snapshots_stage",

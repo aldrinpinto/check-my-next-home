@@ -548,7 +548,7 @@ export async function beginFiling(
       `CREATE TABLE IF NOT EXISTS epc_stage (
          postcode text, answer jsonb NOT NULL, skipped integer NOT NULL DEFAULT 0,
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
   } catch (error) {
     if (ownsClient) await client.end().catch(() => {});

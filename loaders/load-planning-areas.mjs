@@ -452,14 +452,14 @@ export async function beginFiling(
          source_name text, source_date date,
          loaded_at timestamptz NOT NULL DEFAULT now(),
          seq bigint NOT NULL, UNIQUE (seq)
-       )`,
+       ) TABLESPACE staging_space`,
     );
     await client.query(
       `CREATE TABLE IF NOT EXISTS article4_gate_stage (
          organisation_entity text, current_areas integer, areas_with_geometry integer,
          source_name text, source_date date,
          loaded_at timestamptz NOT NULL DEFAULT now()
-       )`,
+       ) TABLESPACE staging_space`,
     );
   } catch (error) {
     if (ownsClient) await client.end().catch(() => {});

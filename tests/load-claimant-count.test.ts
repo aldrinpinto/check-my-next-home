@@ -207,7 +207,7 @@ describe("filing — statement order and the schema contract", () => {
     // is the first statement, and the swap's BEGIN comes
     // only after the staging is complete and verified.
     expect(rec.statements[0]).toBe(
-      "CREATE TABLE IF NOT EXISTS benefits_stage ( lsoa_code text, lsoa_name text, reference_month date, count integer, pct numeric, seq bigint NOT NULL, UNIQUE (seq) )",
+      "CREATE TABLE IF NOT EXISTS benefits_stage ( lsoa_code text, lsoa_name text, reference_month date, count integer, pct numeric, seq bigint NOT NULL, UNIQUE (seq) ) TABLESPACE staging_space",
     );
     expect(at("INSERT INTO benefits_stage")).toBeGreaterThan(0);
     expect(at("BEGIN")).toBeGreaterThan(at("INSERT INTO benefits_stage"));
