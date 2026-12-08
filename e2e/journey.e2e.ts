@@ -195,7 +195,9 @@ test.describe("checker journey — regression", () => {
         .getByRole("option", { name: "19 Birkdale Rise" })
         .click();
 
-      await expect(page.locator(".checking .page-title")).toHaveText("Your check is under way");
+      await expect(page.locator(".checking .page-title").first()).toHaveText(
+        "Your check is under way",
+      );
       const rows = page.locator(".checking__row");
       await expect(rows).toHaveCount(5);
       // BUG-144: Safety & surroundings stands last in
@@ -465,11 +467,11 @@ test.describe("checker journey — regression", () => {
     async ({ page }) => {
       await searchFromHome(page, "EH1 1AD");
       await page.waitForURL("**/search/home?postcode=EH1+1AD");
-      await expect(page.locator("h1")).toHaveText("EH1 1AD is in Scotland");
       // M7.4: the not-covered page is the results page —
       // the four tabs (D76) render with each section's
       // served not-covered line in place.
       await expect(page.locator(".results")).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator("h1")).toHaveText("EH1 1AD is in Scotland");
       await expect(page.getByRole("tab")).toHaveCount(4);
       await expect(page.locator('[data-section="flood"]')).toContainText(/not covered/i);
       await expect(page.locator(".picker")).toHaveCount(0);
@@ -511,8 +513,8 @@ test.describe("checker journey — regression", () => {
       // EH1 1AD resolves to Scotland.
       await searchFromHome(page, "BT1 1AA");
       await page.waitForURL("**/search/home?postcode=BT1+1AA");
-      await expect(page.locator("h1")).toHaveText("BT1 1AA is in Northern Ireland");
       await expect(page.locator(".results")).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator("h1")).toHaveText("BT1 1AA is in Northern Ireland");
       await expect(page.getByRole("tab")).toHaveCount(4);
       await expect(page.locator('[data-section="flood"]')).toContainText(/not covered/i);
       await expect(page.locator(".picker")).toHaveCount(0);
@@ -691,7 +693,7 @@ test.describe("checker journey — regression", () => {
       await page.locator("#postcode").fill("CM3 2JT");
       await page.getByRole("button", { name: "Check this home" }).click();
       await expect(page.locator(".field__message")).toHaveText(
-        "The robot check couldn't run, so your search hasn't been sent. Please try again.",
+        "The robot check could not run — pick your home from the list as you type, or try again in a moment.",
       );
       expect(page.url()).toBe("http://127.0.0.1:4173/");
       await expect(page.locator("#postcode")).toHaveValue("CM3 2JT");

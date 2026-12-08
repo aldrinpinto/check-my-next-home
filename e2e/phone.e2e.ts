@@ -206,6 +206,7 @@ const MINERVA_SEED = specCard({
 });
 const MINERVA_CARD: ShortlistCard = {
   ...MINERVA_SEED,
+  lastSale: null,
   comparison: {
     ...MINERVA_SEED.comparison,
     flood: { kind: "line", text: "Rivers & sea: Very low · Surface water: Low" },
@@ -511,7 +512,7 @@ test.describe("phone-first — 360×740 (T-WEB-01)", () => {
       // apply here — the tables must fit the screen
       // instead, which the sideways-scroll check below
       // covers.
-      const bridgeInput = page.locator(".district-bridge .postcode-box input");
+      const bridgeInput = page.locator(".district-bridge .postcode-box input#postcode");
       const fontSize = await bridgeInput.evaluate((element) => getComputedStyle(element).fontSize);
       expect(fontSize, "the bridge's postcode input computes to 16px").toBe("16px");
       await expectNoSidewaysScroll(page);
@@ -606,7 +607,7 @@ test.describe("phone-first — 360×740 (T-WEB-01)", () => {
       await expect(
         table.getByRole("columnheader", { name: "19 Birkdale Rise, CM3 2JT" }),
       ).toHaveCount(1);
-      await expect(table.locator("tbody tr")).toHaveCount(12);
+      await expect(table.locator("tbody tr")).toHaveCount(13);
       await expectTapTarget(
         page.getByRole("button", { name: "Remove 19 Birkdale Rise, CM3 2JT" }),
         "the header's Remove button",
@@ -645,7 +646,7 @@ test.describe("phone-first — 360×740 (T-WEB-01)", () => {
       // only, no invented line.
       await expect(heads.nth(3)).toContainText("Flat 4, Minerva House, KT17 1FH");
       await expect(heads.nth(3)).not.toContainText("£");
-      await expect(table.locator("tbody tr")).toHaveCount(12);
+      await expect(table.locator("tbody tr")).toHaveCount(13);
       const reportButtons = table.locator("tfoot .report-btn");
       await expect(reportButtons).toHaveCount(3);
       for (const button of await reportButtons.all()) {
@@ -822,7 +823,7 @@ test.describe("phone-first — 480px, the small breakpoint's upper edge (P6)", (
       await expect(heads.nth(2)).toContainText("6 Exeter Road, E16 1GN");
       await expect(heads.nth(3)).toContainText("Flat 4, Minerva House, KT17 1FH");
       await expect(heads.nth(3)).not.toContainText("£");
-      await expect(table.locator("tbody tr")).toHaveCount(12);
+      await expect(table.locator("tbody tr")).toHaveCount(13);
       await expect(table.locator("tfoot .report-btn")).toHaveCount(3);
       await expectNoSidewaysScroll(page);
     },

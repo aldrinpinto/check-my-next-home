@@ -23,6 +23,7 @@ import { expect, test } from "./fixtures";
 
 const ISSUED_ONE = "seed-gift-issued-one-0000000000001";
 const ISSUED_TWO = "seed-gift-issued-two-0000000000002";
+const GIFT_ISSUED_VISUAL = "seed-gift-issued-visual-0000000008";
 const CLAIMED = "seed-gift-claimed-0000000000000003";
 const REDEEMED = "seed-gift-redeemed-000000000000004";
 const EXPIRED = "seed-gift-expired-0000000000000005";
@@ -223,7 +224,13 @@ test.describe("Check Together claim flow — regression", () => {
       // the limiter (the limiter counts per caller IP
       // across the whole run, and tripping it here would
       // poison the claim tests that follow).
-      await page.goto(`/gift/${ISSUED_ONE}?error=rate-limited`);
+      // BUG-288: the visual claim-form specs' own Issued
+      // gift — the happy-path test claims Issued-one
+      // earlier in this file, so giftClaimPageView
+      // returns the claimed-guard before the rateLimited
+      // branch (lib/gift.ts:410); this token is claimed
+      // by no spec.
+      await page.goto(`/gift/${GIFT_ISSUED_VISUAL}?error=rate-limited`);
       await expect(page.locator(".gift-alert")).toHaveText(
         "Too many attempts — please try again in a moment.",
       );

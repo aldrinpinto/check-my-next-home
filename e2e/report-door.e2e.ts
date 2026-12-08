@@ -196,11 +196,14 @@ test.describe("report door — regression", () => {
     async ({ page }) => {
       await page.goto("/report");
       await expect(page.locator("h1")).toHaveText("The detailed report");
-      await expect(page.locator(".report-door__card h2").first()).toHaveText(
-        "What the detailed report adds",
+      // BUG-329: a generic visit renders no checkout —
+      // the door's plain line that no home was named,
+      // with the postcode box so the buyer can name one.
+      await expect(page.locator(".report-door__subline")).toHaveText(
+        "No home was named for this report — enter a postcode below to start a check.",
       );
-      await expect(page.locator("#payment-email")).toBeVisible();
-      await expect(page.locator("#payment-consent")).toBeVisible();
+      await expect(page.locator(".report-door__card")).toHaveCount(0);
+      await expect(page.locator("#payment-email")).toHaveCount(0);
     },
   );
 });

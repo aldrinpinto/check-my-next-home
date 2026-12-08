@@ -101,15 +101,6 @@ test.describe("journey counting — regression", () => {
           page.getByRole("button", { name: "Shortlisted — tap to remove" }).first(),
         ).toBeVisible();
 
-        await page.getByRole("link", { name: "Get the full report — £4.99" }).first().click();
-        await page.waitForURL("**/report**");
-
-        await page.goto("/shortlist");
-        // BUG-304 (founder ruling, 25 Nov 2026): the tiles
-        // row is gone — the saved home stands as the
-        // compare table's header column.
-        await expect(page.locator(".compare-table thead th[data-rung]")).toHaveCount(1);
-
         // The posts this browser made: each pinned event
         // of the journey exactly once (page_view fires per
         // page entered — landing, both checks, the report
@@ -117,6 +108,24 @@ test.describe("journey counting — regression", () => {
         const countPosts = (event: string, rung?: number) =>
           posts.filter((post) => post.event === event && (rung === undefined || post.rung === rung))
             .length;
+        await page.getByRole("link", { name: "Get the full report — £4.99" }).first().click();
+        await page.waitForURL("**/report**");
+
+        // The report door's page_view posts from an
+        // effect after first paint — the instant
+        // navigation below can leave before it fires,
+        // so wait for it here (landing, both checks
+        // and the report door: 4 by this point).
+        await expect
+          .poll(() => countPosts("page_view"), { timeout: 10_000, intervals: [250] })
+          .toBeGreaterThanOrEqual(4);
+
+        await page.goto("/shortlist");
+        // BUG-304 (founder ruling, 25 Nov 2026): the tiles
+        // row is gone — the saved home stands as the
+        // compare table's header column.
+        await expect(page.locator(".compare-table thead th[data-rung]")).toHaveCount(1);
+
         // Arrival before counting (the scheduled
         // Regression run 44512835240 follow-up, 19 Nov
         // 2026): the counts below are a snapshot, and the

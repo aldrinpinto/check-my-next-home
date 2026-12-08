@@ -397,12 +397,12 @@ test.describe("cold checks — regression", () => {
       // carries an explicit 30s budget.
       await expect(page.getByRole("heading", { name: display(span.street) })).toBeVisible();
       for (const postcode of span.postcodes) {
-        await expect(page.getByRole("link", { name: new RegExp(`^${postcode} —`) })).toBeVisible({
+        await expect(page.getByRole("link", { name: new RegExp(`^${postcode} `) })).toBeVisible({
           timeout: 30_000,
         });
       }
       const first = span.postcodes[0];
-      await page.getByRole("link", { name: new RegExp(`^${first} —`) }).click();
+      await page.getByRole("link", { name: new RegExp(`^${first} `) }).click();
       await page.waitForURL(new RegExp(`/search/home\\?postcode=${first.replace(" ", "\\+")}`));
       await expectResultsWhole(page);
     },
@@ -530,6 +530,7 @@ test.describe("cold checks — regression", () => {
       await page.waitForURL(
         `**/search/home?postcode=${encodeURIComponent(pick.postcode).replace(/%20/g, "+")}`,
       );
+      await expect(page.locator(".results")).toBeVisible({ timeout: 60_000 });
       await expect(page.locator("h1")).toHaveText(`${pick.postcode} is in Scotland`);
       await expect(page.locator(".error-page")).toHaveCount(0);
     },
@@ -546,6 +547,7 @@ test.describe("cold checks — regression", () => {
       await page.waitForURL(
         `**/search/home?postcode=${encodeURIComponent(pick.postcode).replace(/%20/g, "+")}`,
       );
+      await expect(page.locator(".results")).toBeVisible({ timeout: 60_000 });
       await expect(page.locator("h1")).toHaveText(`${pick.postcode} is in Northern Ireland`);
       await expect(page.locator(".error-page")).toHaveCount(0);
     },

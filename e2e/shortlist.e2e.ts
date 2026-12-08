@@ -106,7 +106,7 @@ const WIDER_AREA_CARD = specCard({
   scopeLabel: "Wider area — E16, not this exact home",
   addressLine: "Wider area — E16, not this exact home",
   lastSale: null,
-  factsLine: "sold prices need an exact postcode • crime counts need an exact postcode",
+  factsLine: "Sold prices need an exact postcode • Crime counts need an exact postcode",
 });
 
 async function seedShortlist(page: Page, cards: ShortlistCard[]) {
@@ -193,14 +193,14 @@ test.describe("shortlist — regression", () => {
     { tag: "@regression" },
     async ({ page }) => {
       await reachResults(page, "CM3 2JT", "19 Birkdale Rise");
-      await expect(page.locator(".shortlist-count")).toHaveCount(0);
+      await expect(page.locator(".site-nav__list .shortlist-count")).toHaveCount(0);
       // Two controls render on a rung-1 page (results head
       // + buy bar, item 6); they stay in sync, so the first
       // drives both assertions.
       await page.getByRole("button", { name: "Shortlist this home" }).first().click();
-      await expect(page.locator(".shortlist-count")).toHaveText("1");
+      await expect(page.locator(".site-nav__list .shortlist-count")).toHaveText("1");
       await page.getByRole("button", { name: "Shortlisted — tap to remove" }).first().click();
-      await expect(page.locator(".shortlist-count")).toHaveCount(0);
+      await expect(page.locator(".site-nav__list .shortlist-count")).toHaveCount(0);
     },
   );
 
@@ -231,7 +231,7 @@ test.describe("shortlist — regression", () => {
       await expect(heads.first()).toContainText("6 Exeter Road, E16 1GN");
       await page.reload();
       await expect(heads).toHaveCount(1);
-      await expect(page.locator(".shortlist-count")).toHaveText("1");
+      await expect(page.locator(".site-nav__list .shortlist-count")).toHaveText("1");
     },
   );
 
@@ -393,7 +393,7 @@ test.describe("shortlist — regression", () => {
       await expect(page.locator(".shortlist-full-line")).toHaveCount(2);
       await expect(page.getByRole("button", { name: "Shortlist this home" })).toHaveCount(0);
       // Nothing was saved by either tap.
-      await expect(page.locator(".shortlist-count")).toHaveText("3");
+      await expect(page.locator(".site-nav__list .shortlist-count")).toHaveText("3");
 
       // Free a slot on the shortlist page, via the message's
       // own link, and the same home then saves.
@@ -406,7 +406,7 @@ test.describe("shortlist — regression", () => {
       await expect(
         page.getByRole("button", { name: "Shortlisted — tap to remove" }).first(),
       ).toBeVisible();
-      await expect(page.locator(".shortlist-count")).toHaveText("3");
+      await expect(page.locator(".site-nav__list .shortlist-count")).toHaveText("3");
       await page.goto("/shortlist");
       await expect(page.locator(".compare-table thead th[data-rung]")).toHaveCount(3);
       await expect(page.locator(".compare-table thead th[data-rung]").nth(2)).toContainText(
@@ -481,10 +481,10 @@ test.describe("shortlist — regression", () => {
       // the table (the rung-1 headers carry the sale line
       // instead).
       await expect(areaHead.locator(".compare-table__facts")).toContainText(
-        "sold prices need an exact postcode",
+        "Sold prices need an exact postcode",
       );
       await expect(areaHead.locator(".compare-table__facts")).toContainText(
-        "crime counts need an exact postcode",
+        "Crime counts need an exact postcode",
       );
       await expect(page.locator(".compare-table thead th[data-rung]")).toHaveCount(3);
     },
@@ -528,7 +528,7 @@ test.describe("shortlist — regression", () => {
         "No homes have been saved yet, so there is nothing to compare.",
       );
       await expect(empty).toContainText("kept only in this browser");
-      await expect(page.locator(".shortlist-count")).toHaveCount(0);
+      await expect(page.locator(".site-nav__list .shortlist-count")).toHaveCount(0);
       // Sample parity (view 14; 18 Nov 2026): the empty
       // state carries no lead, and the sample's search card
       // sits under the empty card.

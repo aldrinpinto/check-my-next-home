@@ -228,7 +228,7 @@ test.describe("results page — regression", () => {
       // The district median serves in the district's own
       // form, under its own caption.
       await expect(page.locator('[data-section="sold-prices"]')).toContainText(
-        "The district median across E16 as a whole — it does not value any one home.",
+        "Sales are filed for 1 of the district's 2 postcodes so far — these figures cover those postcodes only, and they do not value any one home.",
       );
       const body = await page.locator("main").innerText();
       // The seeded home's own sale price never appears —
