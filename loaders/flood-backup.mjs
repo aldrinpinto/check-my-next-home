@@ -52,6 +52,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   createReadStream,
   createWriteStream,
@@ -341,7 +342,16 @@ export async function runBackupCopy({
     }
     const checksum = await sha256File(tempPath);
     const list = restoreListCommand();
-    const listed = await runChild(spawnFn, list, { stdinStream: fs.createReadStream(tempPath) });
+    // The archive stream opens asynchronously, and the child
+    // can close before the open lands (the test fake closes on
+    // the next tick; a real pg_restore can too). If the temp
+    // file is renamed or deleted before the open, it fails
+    // with an uncaught ENOENT — the load-flood-backup flake
+    // (BUG-425). Wait for the open first: once the fd is held,
+    // rename and unlink cannot break the stream.
+    const verifyStream = fs.createReadStream(tempPath);
+    await once(verifyStream, "open");
+    const listed = await runChild(spawnFn, list, { stdinStream: verifyStream });
     const hasTableData = listed.stdout.includes(`TABLE DATA public ${table} `);
     const hasTable = listed.stdout.includes(`TABLE public ${table} `);
     if (listed.code !== 0 || !hasTableData || !hasTable) {
