@@ -799,9 +799,12 @@ export async function fileDestinations(
       ) ON COMMIT DROP`);
     }
     // Edition detection: the edition already standing
-    // files nothing.
+    // files nothing. BUG-434: the count rides with the
+    // edition — a golden cut of this release (75 rows)
+    // must not count as the national filing (7,291 rows)
+    // standing, or the national load files nothing.
     const standing = await client.query(
-      "SELECT stage, cohort_year, version, source_date::text AS source_date FROM school_destinations GROUP BY stage, cohort_year, version, source_date",
+      "SELECT stage, cohort_year, version, source_date::text AS source_date, count(*)::int AS row_count FROM school_destinations GROUP BY stage, cohort_year, version, source_date",
     );
     const standingByStage = new Map(standing.rows.map((r) => [r.stage, r]));
     const editionOf = (stage) => ({
@@ -813,10 +816,17 @@ export async function fileDestinations(
       const row = standingByStage.get(stage);
       if (!row) return false;
       const edition = editionOf(stage);
+      // BUG-434: the edition stands only when the standing
+      // rows are the full incoming set, not a golden cut of
+      // it — standing fewer than incoming means the national
+      // filing has not landed yet, so file. Standing at
+      // least as many means the filing already stands (and a
+      // golden-cut re-run never overwrites a national one).
       return (
         row.cohort_year === edition.cohort_year &&
         row.version === edition.version &&
-        row.source_date === edition.source_date
+        row.source_date === edition.source_date &&
+        row.row_count >= filing.collections[stage].filed.length
       );
     });
     if (unchanged) {

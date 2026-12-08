@@ -405,11 +405,12 @@ describe("school destinations loader — the filing rules", () => {
 
 describe("school destinations loader — the filing transaction", () => {
   type Call = { text: string; params?: unknown[] };
-  const standingRow = (stage: string, partial: Record<string, string> = {}) => ({
+  const standingRow = (stage: string, partial: Record<string, string | number> = {}) => ({
     stage,
     cohort_year: "2023/24",
     version: "Provisional",
     source_date: "2026-10-15",
+    row_count: 1,
     ...partial,
   });
   const fakeClient = ({
@@ -483,6 +484,39 @@ describe("school destinations loader — the filing transaction", () => {
 
   it("an unchanged edition files nothing and says so", async () => {
     const client = fakeClient({ standing: [standingRow("ks4"), standingRow("ks5")] });
+    const result = await fileDestinations(client as never, filing() as never, {
+      enforceJoin: true,
+    });
+    expect(result).toEqual({ filed: false, reason: "edition unchanged" });
+    expect(client.calls.some((c) => c.text === "DELETE FROM school_destinations")).toBe(false);
+  });
+
+  it("a golden-cut standing set does not count as the edition standing (BUG-434)", async () => {
+    // Standing 1 row per stage, incoming 2 per stage: the
+    // same edition, but the national filing has not landed
+    // yet — so it files.
+    const big = filing();
+    big.collections.ks4.filed = [record("900001", "ks4"), record("900002", "ks4")];
+    big.collections.ks5.filed = [record("900001", "ks5"), record("900002", "ks5")];
+    const client = fakeClient({
+      standing: [standingRow("ks4"), standingRow("ks5")],
+      staged: 4,
+      filedTotal: 4,
+      joined: { ks4: 2, ks5: 2 },
+    });
+    const result = await fileDestinations(client as never, big as never, {
+      enforceJoin: true,
+    });
+    expect(result).toEqual({ filed: true });
+  });
+
+  it("a national standing set is not overwritten by a golden-cut filing (BUG-434)", async () => {
+    // Standing 2 rows per stage, incoming 1 per stage: the
+    // edition already stands in full, so nothing files —
+    // a golden-cut re-run never clobbers a national filing.
+    const client = fakeClient({
+      standing: [standingRow("ks4", { row_count: 2 }), standingRow("ks5", { row_count: 2 })],
+    });
     const result = await fileDestinations(client as never, filing() as never, {
       enforceJoin: true,
     });
