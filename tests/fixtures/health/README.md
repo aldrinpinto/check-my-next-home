@@ -33,8 +33,18 @@ with Good published 11 Jun 2026; the two KT17 practices tie at
 BUG-423: three non-rating markers ride as Overall rows and must
 file as no rating — Hatfield Peverel Dental Surgery (V07702)
 "Not applicable", Tiptree Medical Centre (F81133) "Not Rated",
-Kingston Hospital (RAX01) "No Approved Rating". Only CQC's four
+Poole Hospital (R0D01) "No Approved Rating". Only CQC's four
 real ratings (Outstanding, Good, Requires improvement,
 Inadequate) file as a rating, and a rating never attaches to a
 pharmacy or dentist point — a mixed-service location's Overall
 rating belongs to its other services.
+
+BUG-424: the BUG-423 hospital case named Kingston Hospital
+(RAX01) "No Approved Rating", but live Kingston genuinely holds
+Overall | Overall | Good, 14 Dec 2022, with no marker row at
+all — the case was invented without checking the live file, and
+the live preload failed on it. The hospital marker case is now
+Poole Hospital (R0D01), verified marker-only in the live Dec
+2026 file (single Overall | Overall | "No Approved Rating",
+27 Nov 2026; directory row and BH15 2JB postcode from the same
+live file), and Kingston carries its real Good row instead.

@@ -1086,7 +1086,7 @@ const LOADERS: { name: string; fixture: string; progressLines: RegExp[] }[] = [
     progressLines: [
       /progress · reading the ODS reports and the CQC files$/,
       /progress · building the health points$/,
-      /progress · build 2,322 points$/,
+      /progress · build 2,323 points$/,
     ],
   },
   {

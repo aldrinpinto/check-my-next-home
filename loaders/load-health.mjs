@@ -787,7 +787,11 @@ function checkGolden(points, byCode) {
   // BUG-423: the live Dec 2026 file marks non-ratings as
   // Overall rows — a dentist "Not applicable", a GP "Not
   // Rated", a hospital "No Approved Rating". None of those
-  // is a rating, and none files as one.
+  // is a rating, and none files as one. BUG-424: the
+  // hospital case is Poole (R0D01) — the BUG-423 case named
+  // Kingston (RAX01), which genuinely holds a Good rating
+  // (14 Dec 2022) and no marker row at all, so Kingston
+  // asserts its real rating instead.
   const hatfieldDental = byCode.get("V07702");
   expect(
     hatfieldDental && hatfieldDental.serviceType === "dentist" && !hatfieldDental.rating,
@@ -798,10 +802,18 @@ function checkGolden(points, byCode) {
     tiptree && tiptree.serviceType === "gp_practice" && !tiptree.rating,
     "Tiptree Medical Centre (F81133) must file no rating for its 'Not Rated' Overall row",
   );
+  const poole = byCode.get("R0D01");
+  expect(
+    poole && poole.serviceType === "hospital" && !poole.rating,
+    "Poole Hospital (R0D01) must file no rating for its 'No Approved Rating' Overall row",
+  );
   const kingston = byCode.get("RAX01");
   expect(
-    kingston && kingston.serviceType === "hospital" && !kingston.rating,
-    "Kingston Hospital (RAX01) must file no rating for its 'No Approved Rating' Overall row",
+    kingston &&
+      kingston.serviceType === "hospital" &&
+      kingston.rating?.rating === "Good" &&
+      kingston.rating?.ratingDate === "2022-12-14",
+    "Kingston Hospital (RAX01) must file Good (2022-12-14) for its real Overall row",
   );
   if (fails.length > 0) throw new Error(`golden checks failed:\n - ${fails.join("\n - ")}`);
 }
