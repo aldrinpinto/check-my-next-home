@@ -296,6 +296,30 @@ describe("industrial sites — the served block (prep checks 2, 6–9, 11)", () 
     expect(n?.noAirReturnsLine).toBe("No releases to air were reported for this site for 2024.");
   });
 
+  it("a NULL sector (BUG-431: the 2025 vintage files sector blank) serves as NULL — no invented value, no error", async () => {
+    const site = siteAt(0.5, {
+      permitId: "NULLSEC1",
+      sector: null,
+      subSector: null,
+      releases: [
+        { substance: "Ammonia", quantityKg: 3060, thresholdKg: 1000, belowThreshold: false },
+      ],
+    });
+    const served = await block({ ...FILED, sites: [site] });
+    expect(served?.state).toBe("served");
+    expect(served?.sites).toHaveLength(1);
+    expect(served!.sites[0]).toMatchObject({
+      permitId: "NULLSEC1",
+      operator: "An Operator Limited",
+      activityDescription: "SOME ACTIVITY",
+      sector: null,
+      subSector: null,
+    });
+    expect(served!.sites[0]?.releases).toEqual([
+      { substance: "Ammonia", quantityKg: 3060, thresholdKg: 1000 },
+    ]);
+  });
+
   it("a threshold of 0 serves as 0, and a decimal quantity serves as filed", async () => {
     const site = siteAt(0.5, {
       permitId: "THRESH001",

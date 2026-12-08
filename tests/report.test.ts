@@ -709,6 +709,23 @@ describe("report — Section 5 and its map", () => {
     expect(sectionText(bare, 5)).not.toContain("Industrial sites");
     expect(sectionText(bare, 4)).not.toContain("Industrial sites");
   });
+
+  it("a site with a NULL sector (BUG-431: the 2025 vintage files sector blank) still renders its activity, with no 'null' in the line", () => {
+    const nullSector = input();
+    if (nullSector.nearby.kind !== "distances" || !nullSector.nearby.industrialSites)
+      throw new Error("expected a distances bundle with industrial sites");
+    nullSector.nearby.industrialSites.sites[0]!.sector = null;
+    nullSector.nearby.industrialSites.sites[0]!.subSector = null;
+    const nullSectorView = buildReportView(nullSector);
+    const s4Text = sectionText(nullSectorView, 4);
+    expect(s4Text).toContain("Example Chemicals Ltd");
+    // The detail is address + activity only — the sector
+    // never stands in the line, so a NULL sector leaves
+    // no blank, no trailing separator, no "null".
+    expect(s4Text).toContain("1 Industrial Way · Chemical plant");
+    expect(s4Text).not.toContain("null ·");
+    expect(s4Text).not.toContain("· null");
+  });
 });
 
 describe("report — Section 6 the neighbourhood", () => {

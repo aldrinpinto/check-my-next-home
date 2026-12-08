@@ -703,8 +703,8 @@ export const CHECK_PAGES: Record<string, CheckPageContent> = {
       {
         heading: "Regulated industrial sites near a home",
         paragraphs: [
-          "The check also shows the regulated industrial sites recorded near a home, and it shows exactly what the regulator's record holds. The regulator is the Environment Agency, and the data is its Pollution Inventory — its regulated industry record, the annual register (the 2024 vintage, published in November 2025) of the sites the Agency permits for large industrial activities in England.",
-          "For each site recorded within five miles of the postcode point, nearest first, the check serves the site's filed address — the record carries no site name, so the address is the site's identity — its operator, its permit reference, the activity and sector the record describes, and the releases to air the operator reported for that year.",
+          "The check also shows the regulated industrial sites recorded near a home, and it shows exactly what the regulator's record holds. The regulator is the Environment Agency, and the data is its Pollution Inventory — its regulated industry record, the annual register (the 2025 vintage, published in November 2026) of the sites the Agency permits for large industrial activities in England.",
+          "For each site recorded within five miles of the postcode point, nearest first, the check serves the site's filed address — the record carries no site name, so the address is the site's identity — its operator, its permit reference, the activity the record describes, and the releases to air the operator reported for that year.",
           "Every release figure is the quantity the operator reported to the Environment Agency for that year, served with the reporting threshold for the substance — the level at or above which a quantity must be reported. A substance reported below its threshold was still released: below the reporting threshold is not a measurement of zero, so those returns serve as names on their own labelled line, never as numbers.",
           "A site with no releases to air reported for the year says exactly that. Nothing is added together across substances or across sites, and no site is placed in any order but distance.",
         ],
@@ -720,6 +720,7 @@ export const CHECK_PAGES: Record<string, CheckPageContent> = {
         paragraphs: [
           "The Pollution Inventory covers England only: Wales, Scotland and Northern Ireland keep their own inventories — the Welsh Emissions Inventory, the Scottish Pollutant Release Inventory and the Northern Ireland Pollution Inventory — which are not filed here, so for a home in those nations the industrial sites answer serves its named not-covered state.",
           "The inventory is an annual register, so a site permitted, closed or changed since the filed year will show as that year's record stands.",
+          "The 2025 vintage's sector values are scrambled across the Agency's own rows, so no sector is shown for those sites — the activity description still says what each site does.",
           "A site's reported releases are the operator's own returns for the year: they describe what the site reported releasing to air, not the air at a home two miles, or two streets, away.",
           "The modelled square has its own limits, stated on this page above: it is a background model for a kilometre square in one modelled year, not a measurement, not a roadside figure, and never a compliance determination for a home or a place.",
         ],

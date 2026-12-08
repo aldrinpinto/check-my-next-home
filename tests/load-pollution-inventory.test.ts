@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 import { haversineMiles } from "../lib/nearby";
 import {
   BRT_TEXT,
-  GOLDEN,
+  GOLDEN_BY_YEAR,
   HEADERS,
+  MEASURED_VINTAGES,
+  PINNED_YEAR,
+  SECTOR_BLANK_YEARS,
   buildFiling,
   deletePollutionInventory,
   dosDate,
@@ -254,7 +257,7 @@ describe("Pollution Inventory vintage discipline", () => {
   });
 
   it("an unmeasured vintage refuses to file, naming the operator action", () => {
-    expect(() => goldenChecks(filingWith({}, 2025) as never, { full: true })).toThrow(
+    expect(() => goldenChecks(filingWith({}, 2026) as never, { full: true })).toThrow(
       /no measured counts pinned/,
     );
   });
@@ -269,10 +272,142 @@ describe("Pollution Inventory vintage discipline", () => {
     );
   });
 
-  it("the golden register is the prep's seven permits", () => {
-    expect(Object.keys(GOLDEN).sort()).toEqual(
+  it("the golden register is the prep's seven permits for 2024, and six for 2025", () => {
+    expect(Object.keys(GOLDEN_BY_YEAR[2024]).sort()).toEqual(
       ["BP3530YR", "DP3906BE", "EP3507SL", "FP3839YQ", "MP3530HZ", "SP3237JU", "YP3432XR"].sort(),
     );
+    // BUG-431: SP3237JU left the register in 2025, so the
+    // 2025 set holds six permits — removed, not replaced.
+    expect(Object.keys(GOLDEN_BY_YEAR[2025]).sort()).toEqual(
+      ["BP3530YR", "DP3906BE", "EP3507SL", "FP3839YQ", "MP3530HZ", "YP3432XR"].sort(),
+    );
+    expect(GOLDEN_BY_YEAR[2025]).not.toHaveProperty("SP3237JU");
+  });
+});
+
+describe("Pollution Inventory 2025 — the BUG-431 blank-sector vintage", () => {
+  it("the 2025 counts are pinned as measured, and 2025 is the pinned year", () => {
+    expect(MEASURED_VINTAGES[2025]).toEqual({
+      sites: 2835,
+      airSites: 2681,
+      airRows: 17652,
+      brtAir: 12730,
+    });
+    expect(MEASURED_VINTAGES[2024]).toEqual({
+      sites: 2870,
+      airSites: 2720,
+      airRows: 17907,
+      brtAir: 12841,
+    });
+    expect(PINNED_YEAR).toBe(2025);
+    // The 2025 sector is blank by founder decision; the
+    // 2024 sector files as published.
+    expect(SECTOR_BLANK_YEARS.has(2025)).toBe(true);
+    expect(SECTOR_BLANK_YEARS.has(2024)).toBe(false);
+  });
+
+  it("the loader records the exemption in its header and run summary", () => {
+    expect(loader).toContain("SECTOR_BLANK_YEARS");
+    expect(loader).toContain("BUG-431");
+    expect(loader).toContain("sector blank by decision (BUG-431");
+  });
+
+  it("rows whose sector disagrees file NULL under the blank-sector rule — and still fail without it", () => {
+    const LETTERS = "ABCDEFGHIJKLMN".split("");
+    const headerRow = () => new Map(HEADERS.map((h, i) => [LETTERS[i], h] as [string, string]));
+    const dataRow = (cells: Record<string, string | number>) =>
+      new Map(Object.entries(cells) as [string, string | number][]);
+    // BU5453IY as the 2025 file carries it: "Food & Drink"
+    // on the water rows, "Chemicals" on the air rows.
+    const rows = [
+      headerRow(),
+      dataRow({
+        A: "BU5453IY",
+        B: "ORGANIC CHEMICALS; HALOGEN CONTAINING COMPOUNDS",
+        C: "AGC Chemicals Europe Limited",
+        D: "Hillhouse, Fleetwood",
+        E: "FY5 4FX",
+        F: 531000,
+        G: 445000,
+        I: "Controlled Waters",
+        J: "Copper",
+        K: 100,
+        L: 5,
+        M: "Food & Drink",
+        N: "Food & Drink",
+      }),
+      dataRow({
+        A: "BU5453IY",
+        B: "ORGANIC CHEMICALS; HALOGEN CONTAINING COMPOUNDS",
+        C: "AGC Chemicals Europe Limited",
+        D: "Hillhouse, Fleetwood",
+        E: "FY5 4FX",
+        F: 531000,
+        G: 445000,
+        I: "Air",
+        J: "Ammonia",
+        K: 1000,
+        L: 5,
+        M: "Chemicals",
+        N: "Chemicals",
+      }),
+    ];
+    // Without the rule the identity check stands — the
+    // load fails on the disagreement, as it did on 8 Dec.
+    expect(() => parseSubstances(rows)).toThrow(
+      /BU5453IY: identity column sector differs between its rows/,
+    );
+    // With the rule the permit files, both sector columns
+    // NULL — no value from the scrambled columns is
+    // trusted, and the air release still files.
+    const parsed = parseSubstances(rows, { blankSector: true });
+    expect(parsed.sites).toHaveLength(1);
+    expect(parsed.sites[0]).toMatchObject({ sector: null, subSector: null });
+    expect(parsed.releases).toHaveLength(1);
+    expect(parsed.counts).toEqual({ sites: 1, airSites: 1, airRows: 1, brtAir: 0 });
+  });
+
+  it("golden checks are keyed by vintage: 2025 values pass for 2025 and fail for 2024", () => {
+    const filingFromGolden = (year: number) => {
+      const set = GOLDEN_BY_YEAR[year as keyof typeof GOLDEN_BY_YEAR];
+      const sites = Object.entries(set).map(([permitId, golden]) => ({
+        permitId,
+        operator: golden.operator,
+      }));
+      const releases = Object.entries(set).flatMap(([permitId, golden]) => [
+        ...Object.entries(golden.quantified).map(([substance, [quantityKg, thresholdKg]]) => ({
+          permitId,
+          substance,
+          quantityKg,
+          thresholdKg,
+          belowThreshold: false,
+        })),
+        ...golden.belowThreshold.map((substance) => ({
+          permitId,
+          substance,
+          quantityKg: null,
+          thresholdKg: 0,
+          belowThreshold: true,
+        })),
+      ]);
+      return { year, sourceDate: "2026-11-26", sites, releases, counts: {} };
+    };
+    // Each year's values pass against their own year's set.
+    expect(() => goldenChecks(filingFromGolden(2025) as never, { full: false })).not.toThrow();
+    expect(() => goldenChecks(filingFromGolden(2024) as never, { full: false })).not.toThrow();
+    // And fail against the other year's set — the values
+    // moved, so the keying is doing work, not decoration.
+    expect(() =>
+      goldenChecks({ ...filingFromGolden(2025), year: 2024 } as never, { full: false }),
+    ).toThrow(/golden checks failed/);
+    expect(() =>
+      goldenChecks({ ...filingFromGolden(2024), year: 2025 } as never, { full: false }),
+    ).toThrow(/golden checks failed/);
+    // A vintage with no golden set fails closed, naming
+    // the operator action.
+    expect(() =>
+      goldenChecks({ ...filingFromGolden(2025), year: 2026 } as never, { full: false }),
+    ).toThrow(/no golden permits measured/);
   });
 });
 

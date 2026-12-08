@@ -3,8 +3,9 @@
 //
 //   load-pollution-inventory — the yearly workbook the EA
 //   publishes on the Defra Data Services Platform (the
-//   data.gov.uk dataset "Pollution Inventory": twelve yearly
-//   ZIPs, 2013–2024, and nothing else — no CSV, no API, no
+//   data.gov.uk dataset "Pollution Inventory": yearly ZIPs
+//   — the 2025 vintage is the latest on the record at the
+//   BUG-431 fix — and nothing else: no CSV, no API, no
 //   spatial service). Each ZIP holds one workbook; only its
 //   "<year> Substances" sheet files. The Waste Transfers and
 //   Radioactive Wastes sheets are out of scope (decisions
@@ -15,7 +16,12 @@
 //   * The register is the Substances sheet's permits (2,870
 //     in the 2024 vintage, published 20 Nov 2025 — an
 //     ~11-month lag the served answers never hide: serving
-//     always names its data year). England only, verified
+//     always names its data year). 2,835 in the 2025 vintage
+//     (published 26 Nov 2026). BUG-431: the 2025 file's
+//     sector/subSector columns are scrambled across rows,
+//     so no sector value from that vintage is trusted — it
+//     files sector/subSector NULL by founder decision (see
+//     SECTOR_BLANK_YEARS below). England only, verified
 //     three ways at prep: the publisher's remit, the
 //     record's England bounding box, and the filed postcodes
 //     and EA areas measured from the file itself.
@@ -137,87 +143,172 @@ export const HEADERS = [
 // published file at build (16 Nov 2026): 2,870 permits in
 // the Substances register; 2,720 of them report to air in
 // some form; 17,907 air-route rows; 12,841 of those the
-// below-threshold marker.
+// below-threshold marker. 2025, measured on the published
+// file at the BUG-431 fix (8 Dec 2026): 2,835 permits;
+// 2,681 report to air; 17,652 air-route rows; 12,730
+// below-threshold. The 2025 counts are sane (within ~1–2%
+// of 2024, well inside the ±10% band); only the
+// sector/subSector columns are corrupt — see
+// SECTOR_BLANK_YEARS below.
 export const MEASURED_VINTAGES = {
   2024: { sites: 2870, airSites: 2720, airRows: 17907, brtAir: 12841 },
+  2025: { sites: 2835, airSites: 2681, airRows: 17652, brtAir: 12730 },
 };
 export const PINNED_YEAR = Math.max(...Object.keys(MEASURED_VINTAGES).map(Number));
+
+// BUG-431 (founder decision, 8 Dec 2026): the EA's 2025
+// file carries the sector columns scrambled across rows —
+// sector varies across a permit's rows for 1,736 of 2,835
+// permits (61%), and only 74 of 2,643 permits present in
+// both vintages have a 2025 Air-row sector matching their
+// 2024 sector — so no sector value from a blank-sector
+// vintage is trusted: the vintage files sector/subSector
+// NULL. The identity check exempts those two columns for
+// a blank-sector vintage only (they file null, so they
+// cannot disagree); every other identity column still
+// fails the load on disagreement. The served output prints
+// the activity without the sector for these vintages —
+// the activity description still says what the site does.
+export const SECTOR_BLANK_YEARS = new Set([2025]);
 // The sanity band: a filed count outside ±10% of its
 // measured value refuses the load (a collapse in the
 // below-threshold share signals a format change, not a
 // quieter year).
 export const BAND_TOLERANCE = 0.1;
 
-// The golden permits (prep Section 6, measured on the
-// published 2024 file): the register facts and the air
-// content the loader must reproduce exactly, checked BEFORE
-// anything files. Quantified releases map substance →
-// [quantity kg, threshold kg]; belowThreshold names the
-// marker returns, which file no quantity.
-export const GOLDEN = {
-  YP3432XR: {
-    operator: "Stuart Davis Limited",
-    quantified: { Ammonia: [3128, 1000], "Particulate matter - PM10": [3066, 1000] },
-    belowThreshold: ["Nitrogen oxides (NO and NO2) as NO2"],
-  },
-  SP3237JU: {
-    operator: "Telehouse International Corporation of Europe Limited",
-    quantified: {},
-    belowThreshold: [
-      "Carbon dioxide",
-      "Carbon monoxide",
-      "Nitrogen oxides (NO and NO2) as NO2",
-      "Particulate matter - total",
-    ],
-  },
-  BP3530YR: {
-    operator: "Global Switch Limited",
-    quantified: {},
-    belowThreshold: [
-      "Carbon monoxide",
-      "Nitrous oxide",
-      "Particulate matter - PM10",
-      "Sulphur oxides (SO2 and SO3) as SO2",
-    ],
-  },
-  FP3839YQ: {
-    operator: "Greencore Food To Go Limited",
-    quantified: {},
-    belowThreshold: ["Carbon dioxide", "Chloroform (Trichloromethane)"],
-  },
-  EP3507SL: {
-    operator: "Telehouse International Corporation of Europe Limited",
-    quantified: { "Carbon Dioxide From Qualifying Renewable Fuel Sources": [670, 0] },
-    belowThreshold: ["Carbon dioxide"],
-  },
-  MP3530HZ: {
-    operator: "T & L Sugars Limited",
-    quantified: {
-      "Carbon dioxide": [88988870, 10000000],
-      "Carbon Dioxide From Qualifying Renewable Fuel Sources": [22090, 0],
+// The golden permits, measured per vintage on the
+// published file (prep Section 6 for 2024; BUG-431 for
+// 2025): the register facts and the air content the loader
+// must reproduce exactly, checked BEFORE anything files.
+// Quantified releases map substance → [quantity kg,
+// threshold kg]; belowThreshold names the marker returns,
+// which file no quantity. The set is keyed by vintage
+// because the values move year on year — the 2024 fixture
+// still checks against the 2024 set, and a 2025 pull
+// against the 2025 set. SP3237JU left the register in
+// 2025, so the 2025 set holds six permits; its role
+// (below-threshold-only returns) is still covered by
+// BP3530YR and FP3839YQ, so it is removed, not replaced.
+export const GOLDEN_BY_YEAR = {
+  2024: {
+    YP3432XR: {
+      operator: "Stuart Davis Limited",
+      quantified: { Ammonia: [3128, 1000], "Particulate matter - PM10": [3066, 1000] },
+      belowThreshold: ["Nitrogen oxides (NO and NO2) as NO2"],
     },
-    belowThreshold: [
-      "Carbon monoxide",
-      "Nitrous oxide",
-      "Particulate matter - total",
-      "Sulphur oxides (SO2 and SO3) as SO2",
-    ],
+    SP3237JU: {
+      operator: "Telehouse International Corporation of Europe Limited",
+      quantified: {},
+      belowThreshold: [
+        "Carbon dioxide",
+        "Carbon monoxide",
+        "Nitrogen oxides (NO and NO2) as NO2",
+        "Particulate matter - total",
+      ],
+    },
+    BP3530YR: {
+      operator: "Global Switch Limited",
+      quantified: {},
+      belowThreshold: [
+        "Carbon monoxide",
+        "Nitrous oxide",
+        "Particulate matter - PM10",
+        "Sulphur oxides (SO2 and SO3) as SO2",
+      ],
+    },
+    FP3839YQ: {
+      operator: "Greencore Food To Go Limited",
+      quantified: {},
+      belowThreshold: ["Carbon dioxide", "Chloroform (Trichloromethane)"],
+    },
+    EP3507SL: {
+      operator: "Telehouse International Corporation of Europe Limited",
+      quantified: { "Carbon Dioxide From Qualifying Renewable Fuel Sources": [670, 0] },
+      belowThreshold: ["Carbon dioxide"],
+    },
+    MP3530HZ: {
+      operator: "T & L Sugars Limited",
+      quantified: {
+        "Carbon dioxide": [88988870, 10000000],
+        "Carbon Dioxide From Qualifying Renewable Fuel Sources": [22090, 0],
+      },
+      belowThreshold: [
+        "Carbon monoxide",
+        "Nitrous oxide",
+        "Particulate matter - total",
+        "Sulphur oxides (SO2 and SO3) as SO2",
+      ],
+    },
+    DP3906BE: {
+      operator: "Equinix (UK) Limited",
+      quantified: {},
+      belowThreshold: [
+        "Carbon dioxide",
+        "Carbon monoxide",
+        "Methane",
+        "Nitrogen oxides (NO and NO2) as NO2",
+        "Nitrous oxide",
+        "Non-methane volatile organic compounds (NMVOCs)",
+        "Particulate matter - PM10",
+        "Particulate matter - PM2.5",
+        "Particulate matter - total",
+        "Sulphur oxides (SO2 and SO3) as SO2",
+      ],
+    },
   },
-  DP3906BE: {
-    operator: "Equinix (UK) Limited",
-    quantified: {},
-    belowThreshold: [
-      "Carbon dioxide",
-      "Carbon monoxide",
-      "Methane",
-      "Nitrogen oxides (NO and NO2) as NO2",
-      "Nitrous oxide",
-      "Non-methane volatile organic compounds (NMVOCs)",
-      "Particulate matter - PM10",
-      "Particulate matter - PM2.5",
-      "Particulate matter - total",
-      "Sulphur oxides (SO2 and SO3) as SO2",
-    ],
+  2025: {
+    YP3432XR: {
+      operator: "Stuart Davis Limited",
+      quantified: { Ammonia: [3060, 1000], "Particulate matter - PM10": [3000, 1000] },
+      belowThreshold: ["Methane", "Nitrogen oxides (NO and NO2) as NO2"],
+    },
+    BP3530YR: {
+      operator: "Global Switch Limited",
+      quantified: {},
+      belowThreshold: [
+        "Carbon dioxide",
+        "Carbon monoxide",
+        "Nitrous oxide",
+        "Particulate matter - PM10",
+        "Sulphur oxides (SO2 and SO3) as SO2",
+      ],
+    },
+    FP3839YQ: {
+      operator: "Greencore Food To Go Limited",
+      quantified: {},
+      belowThreshold: ["Carbon dioxide", "Chloroform (Trichloromethane)", "Nitrous oxide"],
+    },
+    EP3507SL: {
+      operator: "Telehouse International Corporation of Europe Limited",
+      quantified: { "Carbon Dioxide From Qualifying Renewable Fuel Sources": [6420, 0] },
+      belowThreshold: ["Carbon dioxide"],
+    },
+    MP3530HZ: {
+      operator: "T & L Sugars Limited",
+      quantified: { "Carbon dioxide": [89424220, 10000000] },
+      belowThreshold: [
+        "Carbon monoxide",
+        "Nitrogen oxides (NO and NO2) as NO2",
+        "Particulate matter - total",
+        "Sulphur oxides (SO2 and SO3) as SO2",
+      ],
+    },
+    DP3906BE: {
+      operator: "Equinix (UK) Limited",
+      quantified: {},
+      belowThreshold: [
+        "Carbon dioxide",
+        "Carbon monoxide",
+        "Methane",
+        "Nitrogen oxides (NO and NO2) as NO2",
+        "Nitrous oxide",
+        "Non-methane volatile organic compounds (NMVOCs)",
+        "Particulate matter - PM10",
+        "Particulate matter - PM2.5",
+        "Particulate matter - total",
+        "Sulphur oxides (SO2 and SO3) as SO2",
+      ],
+    },
   },
 };
 
@@ -404,9 +495,13 @@ function numeric(value, what) {
 
 // Parse the Substances rows into the register + the air
 // releases. Throws on any contract breach — a failed parse
-// files nothing.
-/** @param {Map<string, string | number>[]} rows @returns {PiParsed} */
-export function parseSubstances(rows) {
+// files nothing. blankSector (BUG-431): for a vintage
+// whose sector columns are corrupt, sector/subSector file
+// NULL and are exempt from the identity check below —
+// they file null, so they cannot disagree. Every other
+// identity column still fails the load on disagreement.
+/** @param {Map<string, string | number>[]} rows @param {{ blankSector?: boolean }} [options] @returns {PiParsed} */
+export function parseSubstances(rows, { blankSector = false } = {}) {
   const headerAt = rows.findIndex((row) => cell(row, "A") === HEADERS[0]);
   if (headerAt === -1)
     throw new Error(`the Substances sheet's header row ("${HEADERS[0]}") was not found`);
@@ -448,8 +543,10 @@ export function parseSubstances(rows) {
       sitePostcode:
         typeof cell(row, "E") === "string" && cell(row, "E") !== "" ? cell(row, "E") : null,
       activityDescription: typeof cell(row, "B") === "string" ? cell(row, "B") : null,
-      sector: typeof cell(row, "M") === "string" ? cell(row, "M") : null,
-      subSector: typeof cell(row, "N") === "string" ? cell(row, "N") : null,
+      // BUG-431: a blank-sector vintage files these NULL —
+      // the published values are scrambled and untrusted.
+      sector: blankSector ? null : typeof cell(row, "M") === "string" ? cell(row, "M") : null,
+      subSector: blankSector ? null : typeof cell(row, "N") === "string" ? cell(row, "N") : null,
       easting: hasEasting ? numeric(eastingRaw, `${permitId} easting`) : null,
       northing: hasNorthing ? numeric(northingRaw, `${permitId} northing`) : null,
     };
@@ -463,6 +560,9 @@ export function parseSubstances(rows) {
       // permit (verified identical across all 2,870 permits
       // of the 2024 file): a vintage that stops repeating
       // them identically is a format change, not data.
+      // Sector/subSector are exempt for a blank-sector
+      // vintage (BUG-431) — they file null there, so the
+      // comparison can never trip on them.
       for (const key of Object.keys(identity))
         if (existing[key] !== identity[key])
           throw new Error(`${permitId}: identity column ${key} differs between its rows`);
@@ -536,7 +636,16 @@ export function goldenChecks(filing, { full }) {
     byPermit.get(release.permitId).push(release);
   }
   const siteByPermit = new Map(filing.sites.map((s) => [s.permitId, s]));
-  for (const [permitId, golden] of Object.entries(GOLDEN)) {
+  // The golden set is keyed by vintage (BUG-431): a
+  // vintage with no measured golden set fails closed,
+  // naming the operator action — the same discipline as
+  // the measured counts above.
+  const goldenSet = GOLDEN_BY_YEAR[filing.year];
+  if (!goldenSet)
+    throw new Error(
+      `the ${filing.year} vintage has no golden permits measured — measure them on the published file and pin them in GOLDEN_BY_YEAR before this vintage can file`,
+    );
+  for (const [permitId, golden] of Object.entries(goldenSet)) {
     const site = siteByPermit.get(permitId);
     if (!site) {
       problems.push(`golden permit ${permitId} missing from the register`);
@@ -1020,7 +1129,13 @@ async function run() {
   let year;
   try {
     ({ rows, sourceDate, year } = await loadPollutionInventoryRows({ fileDir }));
-    filing = buildFiling(parseSubstances(rows), { year, sourceDate });
+    // BUG-431: a blank-sector vintage parses with its
+    // sector columns nulled — the published values are
+    // scrambled and untrusted.
+    filing = buildFiling(parseSubstances(rows, { blankSector: SECTOR_BLANK_YEARS.has(year) }), {
+      year,
+      sourceDate,
+    });
     goldenChecks(filing, { full: !fileDir });
   } catch (err) {
     progress.failed({
@@ -1043,7 +1158,13 @@ async function run() {
     `load-pollution-inventory · Pollution Inventory ${year} · ` +
     `${filing.counts.sites.toLocaleString("en-GB")} sites filed ` +
     `(${filing.counts.airSites.toLocaleString("en-GB")} reporting to air) · ` +
-    `vintage published ${sourceDate ?? "date not stated"}`;
+    `vintage published ${sourceDate ?? "date not stated"}` +
+    // BUG-431: the exemption is named in the run summary
+    // so a future reader knows the blank sector is by
+    // decision, not by omission.
+    (SECTOR_BLANK_YEARS.has(year)
+      ? ` · sector blank by decision (BUG-431: the ${year} file's sector values are scrambled)`
+      : "");
   if (verifyOnly) {
     console.log(`${base} — golden checks OK (verify-only, nothing filed)`);
     return;
