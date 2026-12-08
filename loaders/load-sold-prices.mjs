@@ -1430,6 +1430,16 @@ export async function runLegacy(
   // postcodes, staged as it is read (the target records are
   // sparse, so the checkpoint cadence is lines read, not rows
   // staged — a batch flush alone would never advance it).
+  // TEMPORARY BUG-437 diagnostic logging — remove once the
+  // served spawn/filing rejection is named. Marks entry
+  // into the intake so the served child's buffered stdout
+  // shows whether the run reached the stream at all, and
+  // with which postcodes (the run dies minutes after the
+  // trigger with no checkpoint standing, so without this
+  // line a spawn death and an intake death look identical).
+  progress?.stage(
+    `intake started — ${formatCount(targetList.length)} target postcode${targetList.length === 1 ? "" : "s"} · edition ${edition ?? "none"}`,
+  );
   let batch = [];
   let linesRead = resumePhase === "intake" ? 0 : (resumeState.linesRead ?? 0);
   let lineBytes = resumePhase === "intake" ? 0 : (resumeState.lineBytes ?? 0);
