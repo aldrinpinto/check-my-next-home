@@ -32,7 +32,7 @@ on:
       real_turnstile:
         description: Use the real Turnstile widget
         type: boolean
-      default: true
+      default: "true"
 
 permissions:
   contents: read
