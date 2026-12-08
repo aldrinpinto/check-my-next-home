@@ -918,7 +918,22 @@ async function run() {
       note = `${rows.length.toLocaleString("en-GB")} rows from ${fileDir}`;
     } else {
       const workDir = process.env.NOISE_WORK_DIR ?? join(tmpdir(), "cmnh-noise-round4");
-      const { samples, postcodes } = await sampleAll(pool, workDir, { progress });
+      // BUG-433: a fetch retry earns a visible warning line, so a
+      // run parked on a throttled service shows in the log instead
+      // of looking stalled — the 8 Dec national load sat 14+
+      // minutes on one tile with a frozen log while retry-cycling
+      // on a Defra DSP HTTP 429. Same shape as the flood
+      // loaders' BUG-384 callback.
+      const onRetry = (error, attempt, delay, what) =>
+        progress?.warning({
+          what: "fetch retry",
+          value: `${what} attempt ${attempt} failed (${String(error?.message ?? error).split(/\r?\n/)[0]})`,
+          threshold: `retrying in ${formatDuration(delay)}`,
+        });
+      const { samples, postcodes } = await sampleAll(pool, workDir, {
+        progress,
+        fetchOpts: { onRetry },
+      });
       const pointsByPostcode = new Map(postcodes.map((p) => [p.postcode, p]));
       rows = samplesToRows(samples, pointsByPostcode);
       goldenBandChecks(rows);
