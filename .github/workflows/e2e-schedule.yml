@@ -29,6 +29,10 @@ on:
           - regression
         default: smoke
         required: true
+      real_turnstile:
+      description: Use the real Turnstile widget
+      type: boolean
+      default: true
 
 permissions:
   contents: read
@@ -123,7 +127,7 @@ jobs:
       DATABASE_URL: postgresql://cmnh:cmnh@127.0.0.1:5432/check_my_next_home
       TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA"
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA"
-      E2E_REAL_TURNSTILE: "1"
+      E2E_REAL_TURNSTILE: ${{ inputs.real_turnstile && '1' || '' }}
       E2E_JSON_REPORT: "1"
     steps:
       - name: Check out the code
