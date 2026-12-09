@@ -549,4 +549,30 @@ describe("crime loader — parallel fetch (BUG-441)", () => {
       expect(parallel.windowTo).toBe(LATEST);
     }
   });
+
+  // BUG-445: the callbacks must fire in window order too —
+  // the fetch tally's closing line carries the most recent
+  // tick's label, so completion-order ticks made the 24/24
+  // line name whichever month finished last (CI run #444:
+  // 2026-07 instead of 2026-09). The month reads resolve
+  // latest-first (see the mock above), so a loader that
+  // fires onMonth as each month lands reports the months
+  // out of order and this test fails.
+  it("onMonth fires in window order even when the month reads resolve out of order", async () => {
+    for (const pc of Object.keys(APPROVED)) {
+      const seen: string[] = [];
+      await countPostcodeAnswer({
+        fixture,
+        fileDir: fixtureDir,
+        pc,
+        months: MONTHS,
+        latest: LATEST,
+        fetchConcurrency: 4,
+        onMonth: ({ month }) => {
+          seen.push(month);
+        },
+      });
+      expect(seen, `${pc} onMonth fires in window order`).toEqual(MONTHS);
+    }
+  });
 });

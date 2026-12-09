@@ -293,13 +293,39 @@ export async function countPostcodeAnswer({
   // after a fetch (the old politeness pause, per fetch
   // rather than per month). Results land by month index, so
   // the filed answer's month order is the window order,
-  // exactly as the sequential loop produced it; the
-  // categories sum the same way, and onMonth still fires
-  // once per counted month — in completion order, not
-  // window order, which the tally does not depend on.
+  // exactly as the sequential loop produced it, and the
+  // categories sum the same way. BUG-445: onMonth fires once
+  // per counted month, in window order — the fetch tally's
+  // closing line carries the most recent tick's label, so
+  // completion-order ticks made it name whichever month
+  // finished last (CI run #444: 2026-07, not 2026-09).
   const perMonth = new Array(months.length);
   const categories = {};
   let nextMonth = 0;
+  // BUG-445: the fetches stay parallel, but onMonth must fire
+  // in window order (see the comment above). Each landing
+  // records its callback args by month index; a single
+  // promise chain serialises the callbacks and fires the
+  // next expected month plus any consecutive months that
+  // already landed, awaiting each callback before the next
+  // fires. The chain is the only writer of nextToReport, so
+  // two workers landing at once cannot interleave callbacks,
+  // and each worker awaits the chain before fetching its
+  // next month, so every callback has fired by the time the
+  // pool drains.
+  const landed = new Array(months.length);
+  let nextToReport = 0;
+  let reportChain = Promise.resolve();
+  const reportDue = () => {
+    reportChain = reportChain.then(async () => {
+      while (nextToReport < months.length && landed[nextToReport]) {
+        const args = landed[nextToReport];
+        nextToReport += 1;
+        await onMonth?.(args);
+      }
+    });
+    return reportChain;
+  };
   const fetchOneMonth = async () => {
     for (;;) {
       const index = nextMonth;
@@ -322,7 +348,8 @@ export async function countPostcodeAnswer({
         const category = record.category ?? "unknown";
         categories[category] = (categories[category] ?? 0) + 1;
       }
-      await onMonth?.({ pc, month, count: records.length, tookMs });
+      landed[index] = { pc, month, count: records.length, tookMs };
+      await reportDue();
       if (!fixture) await new Promise((resolve) => setTimeout(resolve, 250));
     }
   };
