@@ -380,13 +380,13 @@ class CensusAreaSource implements AreaDataSource {
   }
   async chargingZonesFacts() {
     // A filed outside state on every census bundle, the
-    // completeness gate open (all twelve schemes filed,
+    // completeness gate open (all thirteen schemes filed,
     // the set stamped today): the walk must classify the
     // section's figure leaves (filedCount, setDate) and
     // direction one must find the family's line (row 87,
     // area.charging-zones).
     return {
-      filedCount: 12,
+      filedCount: 13,
       filedKeys: [
         "bath",
         "birmingham",
@@ -400,6 +400,7 @@ class CensusAreaSource implements AreaDataSource {
         "edinburgh",
         "dundee",
         "aberdeen",
+        "oxford-zez",
       ],
       oldestLoadedDate: new Date().toISOString().slice(0, 10),
       covering: null,

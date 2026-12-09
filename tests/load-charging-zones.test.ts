@@ -20,16 +20,19 @@ import { probeCazRegister, probeScotlandLez } from "../loaders/canary.mjs";
 import { createProgressLogger } from "../loaders/progress.mjs";
 
 // Guards the charging zones loader (plan step M6.31,
-// decisions D50, D61 and D63): twelve schemes in the
-// register, eleven filing from their operators' own
-// published boundaries, Portsmouth pending (no boundary
-// published — decision D63). The fixtures are cuts of
-// the real published boundaries, captured live at build
-// (16 Nov 2026) and simplified for the repo; the loader's
-// own golden checks run over them; the filing proof runs
-// in CI against a real PostGIS (the golden replay), and
-// the transaction contract is pinned here against a
-// recording fake client.
+// decisions D50, D61 and D63): thirteen schemes in the
+// register, twelve filing — eleven from their operators'
+// own published boundaries and Oxford from its hand-drawn
+// boundary (founder-approved 9 Dec 2026; the council
+// publishes only the nine pilot streets, no boundary),
+// Portsmouth pending (no boundary published — decision
+// D63). The fixtures are cuts of the real published
+// boundaries, captured live at build (16 Nov 2026) and
+// simplified for the repo, plus the Oxford hand-drawn
+// boundary; the loader's own golden checks run over them;
+// the filing proof runs in CI against a real PostGIS (the
+// golden replay), and the transaction contract is pinned
+// here against a recording fake client.
 
 const loader = readFileSync(join(process.cwd(), "loaders/load-charging-zones.mjs"), "utf8");
 const runner = readFileSync(join(process.cwd(), "loaders/run-loaders.mjs"), "utf8");
@@ -55,12 +58,13 @@ function processedFixtures() {
 }
 
 describe("charging zones register (prep sections 1–2, decisions D61/D63)", () => {
-  it("holds exactly twelve schemes: 7 CAZs, the ULEZ and 4 LEZs", () => {
-    expect(SCHEME_COUNT).toBe(12);
+  it("holds exactly thirteen schemes: 7 CAZs, the ULEZ, 4 LEZs and the Oxford ZEZ", () => {
+    expect(SCHEME_COUNT).toBe(13);
     expect(SCHEMES.filter((s) => s.family === "caz")).toHaveLength(7);
     expect(SCHEMES.filter((s) => s.family === "ulez")).toHaveLength(1);
     expect(SCHEMES.filter((s) => s.family === "lez")).toHaveLength(4);
-    expect(new Set(SCHEMES.map((s) => s.key)).size).toBe(12);
+    expect(SCHEMES.filter((s) => s.family === "zez")).toHaveLength(1);
+    expect(new Set(SCHEMES.map((s) => s.key)).size).toBe(13);
   });
 
   it("pins every scheme's name, operator, class and charging-start date (D61)", () => {
@@ -87,6 +91,7 @@ describe("charging zones register (prep sections 1–2, decisions D61/D63)", () 
       edinburgh: ["Edinburgh Low Emission Zone", "City of Edinburgh Council", null, "2024-06-01"],
       dundee: ["Dundee Low Emission Zone", "Dundee City Council", null, "2024-05-30"],
       aberdeen: ["Aberdeen Low Emission Zone", "Aberdeen City Council", null, "2024-06-01"],
+      "oxford-zez": ["Oxford Zero Emission Zone", "Oxfordshire County Council", null, "2022-02-28"],
     };
     for (const scheme of SCHEMES) {
       const [name, operator, cls, date] = expected[scheme.key];
@@ -99,18 +104,19 @@ describe("charging zones register (prep sections 1–2, decisions D61/D63)", () 
     }
   });
 
-  it("only Birmingham, Bristol and the ULEZ charge cars among the charging schemes", () => {
+  it("only Birmingham, Bristol and the ULEZ charge cars among the CAZ and ULEZ schemes", () => {
     const carCharging = SCHEMES.filter(
       (s) => s.family === "ulez" || (s.family === "caz" && s.class === "D"),
     ).map((s) => s.key);
     expect(carCharging.sort()).toEqual(["birmingham", "bristol", "ulez"]);
   });
 
-  it("every scheme's checker is one of the three published landings, with no query string", () => {
+  it("every scheme's checker is one of the four published landings, with no query string", () => {
     const landings = new Set([
       "https://www.gov.uk/clean-air-zones",
       "https://vehicleemissionscheck.service.gov.scot/",
       "https://tfl.gov.uk/modes/driving/check-your-vehicle/",
+      "https://www.oxfordshire.gov.uk/transport-and-travel/oxford-zero-emission-zone-zez/check-your-vehicle-and-pay",
     ]);
     for (const scheme of SCHEMES) {
       expect(landings.has(scheme.checkerUrl)).toBe(true);
@@ -119,16 +125,40 @@ describe("charging zones register (prep sections 1–2, decisions D61/D63)", () 
         expect(scheme.checkerUrl).toBe("https://www.gov.uk/clean-air-zones");
       if (scheme.family === "lez")
         expect(scheme.checkerUrl).toBe("https://vehicleemissionscheck.service.gov.scot/");
+      if (scheme.family === "zez")
+        expect(scheme.checkerUrl).toBe(
+          "https://www.oxfordshire.gov.uk/transport-and-travel/oxford-zero-emission-zone-zez/check-your-vehicle-and-pay",
+        );
     }
+  });
+
+  it("the Oxford ZEZ is the one hand-drawn scheme: local source, approximate, £0 bands file nothing (D50)", () => {
+    const zez = schemeByKey("oxford-zez");
+    expect(zez.family).toBe("zez");
+    expect(zez.source).toEqual({ kind: "local", path: "data/oxford-zez.geojson" });
+    expect(zez.approximate).toBe(true);
+    expect(zez.referenceAreaKm2).toBeCloseTo(0.0603, 4);
+    // The one scheme whose boundary is not published: the
+    // council publishes only the nine pilot streets, and
+    // the boundary is drawn from them (founder-approved
+    // 9 Dec 2026). Every other sourced scheme is exact.
+    for (const scheme of SOURCED_SCHEMES)
+      if (scheme.key !== "oxford-zez") expect(scheme.approximate ?? false).toBe(false);
+    // The committed data file and the fixture copy are
+    // the same boundary: the scheduled refresh files from
+    // the fixture, live runs from the committed file.
+    const committed = readFileSync(join(process.cwd(), "loaders/data/oxford-zez.geojson"), "utf8");
+    const fixture = readFileSync(join(fixtureDir, "oxford-zez.geojson"), "utf8");
+    expect(fixture).toBe(committed);
   });
 
   it("Portsmouth is the one pending scheme: register facts recorded, no source (D63)", () => {
     expect(PENDING_SCHEMES.map((s) => s.key)).toEqual(["portsmouth"]);
     expect(schemeByKey("portsmouth").source).toBeNull();
-    expect(SOURCED_SCHEMES).toHaveLength(11);
+    expect(SOURCED_SCHEMES).toHaveLength(12);
   });
 
-  it("every sourced scheme carries its terms basis and publisher name (the terms register, 11 of 11)", () => {
+  it("every sourced scheme carries its terms basis and publisher name (the terms register, 12 of 12)", () => {
     for (const scheme of SOURCED_SCHEMES) {
       expect(scheme.sourceName, scheme.key).toBeTruthy();
       expect(scheme.termsNote, scheme.key).toBeTruthy();
@@ -156,6 +186,7 @@ describe("charging zones register (prep sections 1–2, decisions D61/D63)", () 
       "sourceDate",
       "termsNote",
       "referenceAreaKm2",
+      "approximate",
       "source",
     ]);
     for (const scheme of SCHEMES)
@@ -190,8 +221,8 @@ describe("charging zones fixtures — the published boundaries, cut at build", (
   const byKey = processedFixtures();
   const filing = assembleFiling(byKey);
 
-  it("files eleven schemes and reports Portsmouth pending", () => {
-    expect(filing.filed).toHaveLength(11);
+  it("files twelve schemes and reports Portsmouth pending", () => {
+    expect(filing.filed).toHaveLength(12);
     expect(filing.pending.map((s) => s.key)).toEqual(["portsmouth"]);
   });
 
@@ -237,6 +268,7 @@ describe("charging zones fixtures — the published boundaries, cut at build", (
       edinburgh: [-3.199695, 55.948497],
       dundee: [-2.971307, 56.461576],
       aberdeen: [-2.105825, 57.145086],
+      "oxford-zez": [-1.258695, 51.753248],
     };
     for (const entry of filing.filed) {
       const [lng, lat] = witnesses[entry.scheme.key];
@@ -316,8 +348,8 @@ function recordingClient(
       if (head.includes("cz_stage a JOIN cz_stage b")) {
         return { rows: overrides.overlap ? [{ a: "bath", b: "ulez" }] : [] };
       }
-      if (head.includes("count(*)::int AS n FROM cz_stage")) return { rows: [{ n: 11 }] };
-      if (head.includes("count(*)::int AS n FROM charging_zones")) return { rows: [{ n: 11 }] };
+      if (head.includes("count(*)::int AS n FROM cz_stage")) return { rows: [{ n: 12 }] };
+      if (head.includes("count(*)::int AS n FROM charging_zones")) return { rows: [{ n: 12 }] };
       return { rows: [], rowCount: 0 };
     },
   };
@@ -330,7 +362,7 @@ describe("charging zones filing — staged, validated, then swapped (BUG-368)", 
   it("stages per scheme, validates and swaps in its own transaction — stage create first, swap COMMIT, clear COMMIT last", async () => {
     const rec = recordingClient();
     const result = await fileChargingZones(rec.client as never, filing);
-    expect(result).toEqual({ filedCount: 11, pendingCount: 1 });
+    expect(result).toEqual({ filedCount: 12, pendingCount: 1 });
     const at = (prefix: string) => rec.statements.findIndex((s) => s.startsWith(prefix));
     // BUG-368: the staging is no longer inside the swap
     // transaction — the stage table is created first, each
@@ -482,33 +514,33 @@ describe("progress logging (BUG-265)", () => {
     });
     const filing = assembleFiling(processedFixtures());
     const result = await fileChargingZones(rec.client as never, filing, { progress });
-    expect(result).toEqual({ filedCount: 11, pendingCount: 1 });
+    expect(result).toEqual({ filedCount: 12, pendingCount: 1 });
     // BUG-368: the filing stage line is joined by one
-    // checkpoint line per staged scheme (11), the ten
+    // checkpoint line per staged scheme (12), the ten
     // BUG-390 filing sub-step lines, the BUG-412 disk-gate
     // line between the overlap check and the swap, and the
     // staging-cleared line after the swap.
-    expect(lines).toHaveLength(24);
+    expect(lines).toHaveLength(25);
     expect(lines[0]).toMatch(
-      /progress · filing 11 schemes — validity, area and disjointness checks, then the swap$/,
+      /progress · filing 12 schemes — validity, area and disjointness checks, then the swap$/,
     );
     expect(
       lines.filter((l) =>
-        /checkpoint \d+\/11 schemes \(\d+%\) · staged \d+ · resume from \d+/.test(l),
+        /checkpoint \d+\/12 schemes \(\d+%\) · staged \d+ · resume from \d+/.test(l),
       ),
-    ).toHaveLength(11);
-    expect(lines.slice(12, 23)).toEqual([
-      expect.stringMatching(/filing · staged count verified · 11 schemes$/),
+    ).toHaveLength(12);
+    expect(lines.slice(13, 24)).toEqual([
+      expect.stringMatching(/filing · staged count verified · 12 schemes$/),
       expect.stringMatching(/filing · checking staged boundaries for validity and area$/),
-      expect.stringMatching(/filing · validity and area checked · 11 schemes$/),
+      expect.stringMatching(/filing · validity and area checked · 12 schemes$/),
       expect.stringMatching(/filing · checking staged boundaries for overlaps$/),
       expect.stringMatching(/filing · no overlapping boundaries$/),
       expect.stringMatching(/disk gate passed · staged/),
       expect.stringMatching(/filing · live rows deleted$/),
-      expect.stringMatching(/filing · copying 11 schemes into charging_zones$/),
-      expect.stringMatching(/filing · copy done · 11 schemes$/),
-      expect.stringMatching(/filing · filed count verified · 11 schemes$/),
-      expect.stringMatching(/filing · swap committed · 11 schemes live$/),
+      expect.stringMatching(/filing · copying 12 schemes into charging_zones$/),
+      expect.stringMatching(/filing · copy done · 12 schemes$/),
+      expect.stringMatching(/filing · filed count verified · 12 schemes$/),
+      expect.stringMatching(/filing · swap committed · 12 schemes live$/),
     ]);
     expect(lines.at(-1)).toMatch(/progress · staging cleared · checkpoint removed$/);
     expect(lines.every((l) => !l.startsWith("load-"))).toBe(true);
@@ -571,6 +603,11 @@ describe("resume (BUG-368)", () => {
         return { rows: [] };
       }
       if (/CREATE TABLE IF NOT EXISTS cz_stage/.test(text)) return { rows: [] };
+      // The loader carries boundary_approximate on the
+      // staging table for pre-existing stage tables
+      // (migration 0051): a no-op here — the fake's rows
+      // carry no columns, only key/hash/seq.
+      if (/ALTER TABLE cz_stage ADD COLUMN IF NOT EXISTS/.test(text)) return { rows: [] };
       if (/INSERT INTO cz_stage/.test(text)) {
         insertCalls += 1;
         if (failAfterInserts !== null && insertCalls > failAfterInserts)
@@ -698,7 +735,7 @@ describe("resume (BUG-368)", () => {
   }
 
   it(
-    "kill mid-stage resumes from the last scheme and files all eleven exactly once",
+    "kill mid-stage resumes from the last scheme and files all twelve exactly once",
     { timeout: 60_000 },
     async () => {
       const fake = createFakeClient();
@@ -713,13 +750,13 @@ describe("resume (BUG-368)", () => {
       expect(fake.live().size).toBe(0);
       expect(
         killLines.some((l) =>
-          /checkpoint 3\/11 schemes \(27%\) · staged 3 · resume from 3/.test(l),
+          /checkpoint 3\/12 schemes \(25%\) · staged 3 · resume from 3/.test(l),
         ),
       ).toBe(true);
 
       fake.setFailAfterInserts(null);
       const { result, lines, edition } = await runLoad(fake, filing);
-      expect(result).toEqual({ filedCount: 11, pendingCount: 1 });
+      expect(result).toEqual({ filedCount: 12, pendingCount: 1 });
       expect(
         lines.some((l) =>
           new RegExp(
@@ -727,11 +764,11 @@ describe("resume (BUG-368)", () => {
           ).test(l),
         ),
       ).toBe(true);
-      expect(fake.live().size).toBe(11);
+      expect(fake.live().size).toBe(12);
       expect([...fake.live().keys()].sort()).toEqual(SOURCED_SCHEMES.map((s) => s.key).sort());
       // Every scheme staged exactly once across the two runs.
-      expect(fake.stagedKeys).toHaveLength(11);
-      expect(new Set(fake.stagedKeys).size).toBe(11);
+      expect(fake.stagedKeys).toHaveLength(12);
+      expect(new Set(fake.stagedKeys).size).toBe(12);
       expect(fake.staged().size).toBe(0);
       expect(fake.checkpoints.get("load-charging-zones")).toBeUndefined();
     },
@@ -757,8 +794,8 @@ describe("resume (BUG-368)", () => {
       );
       fake.setFailAfterInserts(null);
       const { result } = await runLoad(fake, filing, { edition });
-      expect(result).toEqual({ filedCount: 11, pendingCount: 1 });
-      expect(fake.live().size).toBe(11);
+      expect(result).toEqual({ filedCount: 12, pendingCount: 1 });
+      expect(fake.live().size).toBe(12);
       // Bath staged twice (once before the kill, once after
       // the change); Birmingham and Bradford once each — the
       // resumed run skipped their unchanged boundaries.
@@ -769,7 +806,7 @@ describe("resume (BUG-368)", () => {
       expect(counts.bath).toBe(2);
       expect(counts.birmingham).toBe(1);
       expect(counts.bradford).toBe(1);
-      expect(fake.stagedKeys).toHaveLength(12);
+      expect(fake.stagedKeys).toHaveLength(13);
     },
   );
 
@@ -785,7 +822,7 @@ describe("resume (BUG-368)", () => {
 
       const progress = createProgressLogger({ name: "load-charging-zones" });
       const filer = await beginFiling(progress, { client: fake as never });
-      const prep = await filer.prepareResume("deadbeefdeadbeef", 11);
+      const prep = await filer.prepareResume("deadbeefdeadbeef", 12);
       expect(prep.resumed).toBe(false);
       expect(fake.staged().size).toBe(0);
       expect(fake.checkpoints.get("load-charging-zones")).toBeUndefined();
@@ -801,8 +838,8 @@ describe("resume (BUG-368)", () => {
 
     fake.setFailAfterInserts(null);
     const { result } = await runLoad(fake, filing, { restart: true });
-    expect(result).toEqual({ filedCount: 11, pendingCount: 1 });
-    expect(fake.live().size).toBe(11);
+    expect(result).toEqual({ filedCount: 12, pendingCount: 1 });
+    expect(fake.live().size).toBe(12);
     expect(fake.checkpoints.get("load-charging-zones")).toBeUndefined();
   });
 });

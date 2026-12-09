@@ -1136,8 +1136,8 @@ const LOADERS: { name: string; fixture: string; progressLines: RegExp[] }[] = [
     name: "load-charging-zones",
     fixture: "tests/fixtures/charging-zones",
     progressLines: [
-      /progress · reading the 11 scheme boundaries$/,
-      /progress · read 11\/11 schemes \(100%\)$/,
+      /progress · reading the 12 scheme boundaries$/,
+      /progress · read 12\/12 schemes \(100%\)$/,
     ],
   },
 ];

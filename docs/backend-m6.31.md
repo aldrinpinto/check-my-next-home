@@ -93,17 +93,21 @@ before any code was written (16 Nov 2026):
    stamp; both ride in their terms notes instead of an
    invented day).
 2. **The loader** (`loaders/load-charging-zones.mjs`,
-   quarterly): a twelve-scheme register; eleven schemes
-   file, each from its operator's own published boundary
-   (nine ArcGIS query endpoints requested in EPSG:4326,
-   the Bath hub GeoJSON, and the London Datastore ULEZ
-   file, whose EPSG:27700 coordinates are detected on the
-   data — never on the file's CRS label — and transformed
-   with the loaders' proj4 basis). Portsmouth's entry
+   quarterly): a thirteen-scheme register; twelve schemes
+   file — eleven each from its operator's own published
+   boundary (nine ArcGIS query endpoints requested in
+   EPSG:4326, the Bath hub GeoJSON, and the London
+   Datastore ULEZ file, whose EPSG:27700 coordinates are
+   detected on the data — never on the file's CRS label —
+   and transformed with the loaders' proj4 basis), and
+   Oxford from its hand-drawn boundary (founder-approved
+   9 Dec 2026; the council publishes only the nine pilot
+   streets, no boundary — filed with boundary_approximate
+   true, migration 0051). Portsmouth's entry
    carries `source: null`: the pending scheme (D63). Its
    register facts (Class B, 29 Nov 2021) are recorded for
    the day it files; the run reports it pending and files
-   the eleven. Per-scheme contracts: at least one feature,
+   the twelve. Per-scheme contracts: at least one feature,
    no error envelope, no truncated response, usable
    geometry — and for Bristol, STATUS "In force" on every
    feature, the assertion that refuses the WECA hosted
@@ -154,12 +158,12 @@ before any code was written (16 Nov 2026):
    The **completeness gate** is computed in the builder at
    answer time from the filed set: the full outside line —
    "not inside any Clean Air Zone, the London Ultra Low
-   Emission Zone, or any Scottish Low Emission Zone in
-   force on {set date}", the set date being the set's
-   oldest loaded_at date — serves ONLY when all twelve
-   register schemes are filed AND that date is no more
-   than 120 days old. While the set is incomplete, the
-   outside answer is the named-gap line (the exact wording
+   Emission Zone, any Scottish Low Emission Zone, or the
+   Oxford Zero Emission Zone in force on {set date}", the
+   set date being the set's oldest loaded_at date — serves
+   ONLY when all thirteen register schemes are filed AND
+   that date is no more than 120 days old. While the set
+   is incomplete, the outside answer is the named-gap line (the exact wording
    is pinned in the serving tests and flagged for
    integration confirmation): "This postcode point is not
    inside any charging zone whose boundary is published.

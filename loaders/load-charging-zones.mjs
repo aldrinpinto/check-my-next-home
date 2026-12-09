@@ -9,20 +9,29 @@
 //   npm run load:charging-zones -- --file tests/fixtures/charging-zones
 //
 // What the prep settled, and where it lives in this file:
-//   - TWELVE schemes are in the register below: the
+//   - THIRTEEN schemes are in the register below: the
 //     seven Clean Air Zones (GOV.UK's "Driving in a clean
 //     air zone" guidance, re-verified at build), the
-//     London Ultra Low Emission Zone, and the four
+//     London Ultra Low Emission Zone, the four
 //     Scottish Low Emission Zones (lowemissionzones.scot,
-//     re-verified at build). ELEVEN file from published
-//     boundaries. Portsmouth files NO row: the council
-//     publishes no boundary in any form (checked to the
-//     shapefile level at prep; the council was emailed
-//     16 Nov 2026 and the reply is outstanding). Decision
-//     D63: the step ticks on the eleven, the brain serves
-//     a named-gap outside line while the set is
+//     re-verified at build), and the Oxford Zero Emission
+//     Zone (founder-approved 9 Dec 2026). TWELVE file:
+//     eleven from published boundaries, and Oxford from a
+//     HAND-DRAWN boundary — the council publishes only
+//     the nine pilot streets, no boundary in any form —
+//     filed with boundary_approximate true (migration
+//     0051) and served with the approximate wording.
+//     Portsmouth files NO row: the council publishes no
+//     boundary in any form (checked to the shapefile level
+//     at prep; the council was emailed 16 Nov 2026 and
+//     the reply is outstanding). Decision D63: the brain
+//     serves a named-gap outside line while the set is
 //     incomplete, and Portsmouth's first filing is a
-//     routine load whenever a boundary arrives (M12.10(h)).
+//     routine load whenever a boundary arrives (M12.10(h)). Oxford's boundary
+//     can be redrawn the same way whenever the pilot grows
+//     (the wider zone is proposed for late 2027 / early
+//     2028, not approved): redraw the committed file,
+//     re-file, and the hand-drawn boundary updates.
 //   - Each scheme files from its OPERATOR's own published
 //     boundary — the prep verified every endpoint against
 //     the operator's map or hub (the BSR lesson: never a
@@ -77,7 +86,8 @@
 //     first charging date; vans and LGVs joined 17 Jul
 //     2023), London ULEZ 29 Aug 2023 (this boundary's
 //     charging start), Glasgow 1 Jun 2023, Dundee 30 May
-//     2024, Aberdeen 1 Jun 2024, Edinburgh 1 Jun 2024.
+//     2024, Aberdeen 1 Jun 2024, Edinburgh 1 Jun 2024,
+//     Oxford ZEZ 28 Feb 2022 (pilot launch).
 //     The four LEZs were formally introduced on 31 May
 //     2022 with grace periods; the served date is the
 //     penalties-began date, per D61.
@@ -103,7 +113,7 @@
 
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import proj4 from "proj4";
@@ -128,15 +138,18 @@ const toBng = (lng, lat) => proj4("EPSG:4326", "EPSG:27700", [lng, lat]);
 const CAZ_CHECKER = "https://www.gov.uk/clean-air-zones";
 const LEZ_CHECKER = "https://vehicleemissionscheck.service.gov.scot/";
 const ULEZ_CHECKER = "https://tfl.gov.uk/modes/driving/check-your-vehicle/";
+const ZEZ_CHECKER =
+  "https://www.oxfordshire.gov.uk/transport-and-travel/oxford-zero-emission-zone-zez/check-your-vehicle-and-pay";
 
-// The scheme register: the twelve schemes in scope, in
+// The scheme register: the thirteen schemes in scope, in
 // the order the prep's register lists them. referenceAreaKm2
 // is the EPSG:27700 area of the published boundary union,
 // measured at build (16 Nov 2026) from the live services;
-// the filing refuses a scheme whose measured area leaves
-// ±25% of it. Portsmouth's entry carries source: null —
-// the pending scheme (decision D63); its register facts
-// are recorded for the day it files.
+// Oxford's is the hand-drawn boundary's area, measured
+// 9 Dec 2026 from the committed file (its JS and PostGIS
+// measures agree at 0.0603 km2). Portsmouth's entry carries
+// source: null — the pending scheme (decision D63); its
+// register facts are recorded for the day it files.
 export const SCHEMES = [
   {
     key: "bath",
@@ -350,9 +363,29 @@ export const SCHEMES = [
       url: "https://services5.arcgis.com/0sktPVp3t1LvXc9z/arcgis/rest/services/LEZ_Low_Emission_Zone/FeatureServer/52",
     },
   },
+  {
+    key: "oxford-zez",
+    name: "Oxford Zero Emission Zone",
+    family: "zez",
+    class: null,
+    operator: "Oxfordshire County Council",
+    inForceDate: "2022-02-28",
+    checkerUrl: ZEZ_CHECKER,
+    sourceName:
+      "Oxfordshire County Council — Zero Emission Zone pilot (street list; boundary hand-drawn — approximate)",
+    sourceDate: null,
+    termsNote:
+      "Boundary hand-drawn from the council's published street list (nine pilot streets, in force 28 February 2022) — approximate, not the council's published boundary: the council publishes no boundary in any form. Drawn from the project's own OSM street_lines (20 m buffer around the nine streets, holes filled); New Road only between Bonn Square and Castle Street, Market Street only the first 40 m east of Cornmarket. Redraw the committed file if the pilot grows.",
+    referenceAreaKm2: 0.0603,
+    approximate: true,
+    source: {
+      kind: "local",
+      path: "data/oxford-zez.geojson",
+    },
+  },
 ];
 
-export const SCHEME_COUNT = SCHEMES.length; // 12
+export const SCHEME_COUNT = SCHEMES.length; // 13
 export const SOURCED_SCHEMES = SCHEMES.filter((scheme) => scheme.source !== null);
 export const PENDING_SCHEMES = SCHEMES.filter((scheme) => scheme.source === null);
 // The measured-area band: a filing refuses a scheme
@@ -365,6 +398,13 @@ const HOMES = {
   "KT17 1FH": { lat: 51.344571, lng: -0.247104 },
   "CF11 8AA": { lat: 51.467947, lng: -3.192837 },
   "EH1 1AA": { lat: 55.9533, lng: -3.1883 },
+  // Oxford ZEZ (founder-approved 9 Dec 2026): OX1 3HA is a
+  // Cornmarket Street home, inside the hand-drawn boundary;
+  // OX1 1BU is a St Aldate's home 55 m south of it, inside
+  // nothing filed. Both verified against the live picking
+  // index and postcode_cache on 9 Dec 2026.
+  "OX1 3HA": { lat: 51.753248, lng: -1.258695 },
+  "OX1 1BU": { lat: 51.751199, lng: -1.257482 },
 };
 
 // ------------------------------------------------------------------
@@ -524,10 +564,12 @@ export function assembleFiling(processedByKey) {
 // The golden checks, over the processed filing: the
 // prep's verified states. Exeter inside the ULEZ and
 // nothing else; EH1 1AA inside the Edinburgh LEZ and
-// nothing else; Minerva, Birkdale and Cardiff inside
-// nothing filed. (Minerva's 1.362-mile distance to the
-// ULEZ boundary is recorded in docs/backend-m6.31.md —
-// it is never served, so it is not a golden here.)
+// nothing else; OX1 3HA (Cornmarket Street) inside the
+// Oxford ZEZ and nothing else; Minerva, Birkdale,
+// Cardiff and OX1 1BU (St Aldate's) inside nothing filed.
+// (Minerva's 1.362-mile distance to the ULEZ boundary is
+// recorded in docs/backend-m6.31.md — it is never served,
+// so it is not a golden here.)
 export function checkGolden(filed) {
   const fails = [];
   const expect = (condition, message) => {
@@ -549,7 +591,14 @@ export function checkGolden(filed) {
       edinburgh.map((entry) => entry.scheme.name).join(", ") || "no scheme"
     }`,
   );
-  for (const postcode of ["KT17 1FH", "CM3 2JT", "CF11 8AA"]) {
+  const oxford = insideAt(HOMES["OX1 3HA"]);
+  expect(
+    oxford.length === 1 && oxford[0].scheme.key === "oxford-zez",
+    `OX1 3HA: the point should fall inside the Oxford Zero Emission Zone only, got ${
+      oxford.map((entry) => entry.scheme.name).join(", ") || "no scheme"
+    }`,
+  );
+  for (const postcode of ["KT17 1FH", "CM3 2JT", "CF11 8AA", "OX1 1BU"]) {
     const inside = insideAt(HOMES[postcode]);
     expect(
       inside.length === 0,
@@ -561,7 +610,7 @@ export function checkGolden(filed) {
   if (fails.length > 0) throw new Error(`golden checks failed:\n - ${fails.join("\n - ")}`);
 }
 
-// The edition for a run: a hash of the eleven scheme
+// The edition for a run: a hash of the twelve scheme
 // bodies in register order — the sources carry no edition
 // date (source_date is null throughout), so the bodies
 // themselves are the edition: a republication changes the
@@ -594,7 +643,7 @@ export function chargingZonesWktEdition(filed) {
 // Stage, validate, swap — with resume support (BUG-368):
 // the staging is a PERSISTENT table now (migration 0048)
 // and one loader_checkpoint row records the last staged
-// scheme, so a killed run re-reads the eleven boundaries
+// scheme, so a killed run re-reads the twelve boundaries
 // (cheap) and stages only the schemes past the
 // checkpoint. Each staged row carries the sha256 of its
 // WKT, so a resumed run also re-stages a scheme whose
@@ -629,8 +678,15 @@ export async function beginFiling(
          source_name text, source_date date, terms_note text,
          loaded_at timestamptz NOT NULL DEFAULT now(),
          geom_hash text,
-         seq bigint NOT NULL, UNIQUE (seq)
+         seq bigint NOT NULL, UNIQUE (seq),
+         boundary_approximate boolean NOT NULL DEFAULT false
        ) TABLESPACE staging_space`,
+    );
+    // Migration 0051: a stage table created by an earlier
+    // build has no boundary_approximate column — the
+    // CREATE above does not add it to an existing table.
+    await client.query(
+      `ALTER TABLE cz_stage ADD COLUMN IF NOT EXISTS boundary_approximate boolean NOT NULL DEFAULT false`,
     );
   } catch (error) {
     if (ownsClient) await client.end().catch(() => {});
@@ -693,15 +749,16 @@ export async function beginFiling(
       if (seq < 0) throw new Error(`unknown scheme ${scheme.key} — not in the register`);
       if (seq < staged && hashes[scheme.key] === hash) return false;
       await client.query(
-        `INSERT INTO cz_stage (scheme_key, name, family, class, operator, in_force_date, checker_url, geom, source_name, source_date, terms_note, geom_hash, seq)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_GeomFromText($8, 4326)), 3)), $9, $10, $11, $12, $13)
+        `INSERT INTO cz_stage (scheme_key, name, family, class, operator, in_force_date, checker_url, geom, source_name, source_date, terms_note, geom_hash, seq, boundary_approximate)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_GeomFromText($8, 4326)), 3)), $9, $10, $11, $12, $13, $14)
          ON CONFLICT (scheme_key) DO UPDATE SET
            name = EXCLUDED.name, family = EXCLUDED.family, class = EXCLUDED.class,
            operator = EXCLUDED.operator, in_force_date = EXCLUDED.in_force_date,
            checker_url = EXCLUDED.checker_url, geom = EXCLUDED.geom,
            source_name = EXCLUDED.source_name, source_date = EXCLUDED.source_date,
            terms_note = EXCLUDED.terms_note, geom_hash = EXCLUDED.geom_hash,
-           seq = EXCLUDED.seq, loaded_at = now()`,
+           seq = EXCLUDED.seq, boundary_approximate = EXCLUDED.boundary_approximate,
+           loaded_at = now()`,
         [
           scheme.key,
           scheme.name,
@@ -716,6 +773,7 @@ export async function beginFiling(
           scheme.termsNote,
           hash,
           seq,
+          scheme.approximate === true,
         ],
       );
       if (seq >= staged) staged = seq + 1;
@@ -837,8 +895,8 @@ export async function beginFiling(
             },
             () =>
               client.query(
-                `INSERT INTO charging_zones (scheme_key, name, family, class, operator, in_force_date, checker_url, geom, source_name, source_date, terms_note, loaded_at)
-             SELECT scheme_key, name, family, class, operator, in_force_date, checker_url, geom, source_name, source_date, terms_note, loaded_at FROM cz_stage`,
+                `INSERT INTO charging_zones (scheme_key, name, family, class, operator, in_force_date, checker_url, geom, source_name, source_date, terms_note, loaded_at, boundary_approximate)
+             SELECT scheme_key, name, family, class, operator, in_force_date, checker_url, geom, source_name, source_date, terms_note, loaded_at, boundary_approximate FROM cz_stage`,
               ),
           );
           progress?.stage(`filing · copy done · ${formatCount(filed.length)} schemes`);
@@ -893,7 +951,7 @@ export async function fileChargingZones(
     `filing ${formatCount(filed.length)} schemes — validity, area and disjointness checks, then the swap`,
   );
   // BUG-368: the filing is resumable — the edition is the
-  // hash of the eleven scheme bodies (or of the filed
+  // hash of the twelve scheme bodies (or of the filed
   // WKTs when the caller has no bodies), so a kill
   // mid-stage resumes from the last checkpointed scheme
   // instead of re-staging the whole set.
@@ -980,6 +1038,16 @@ export async function fetchJson(url, what, opts) {
 }
 
 async function fetchSchemeBody(scheme, opts) {
+  // Oxford ZEZ (founder-approved 9 Dec 2026): the boundary
+  // is hand-drawn and committed in the repo — there is no
+  // live source to fetch. Read the committed file; the
+  // fixture copy under tests/fixtures/charging-zones holds
+  // the same bytes (pinned identical by the loader tests),
+  // and the scheduled refresh files from the fixture copy.
+  if (scheme.source.kind === "local") {
+    const file = join(dirname(fileURLToPath(import.meta.url)), scheme.source.path);
+    return JSON.parse(await readFile(file, "utf8"));
+  }
   if (scheme.source.kind === "arcgis") {
     const params = new URLSearchParams({
       where: "1=1",
@@ -1011,7 +1079,7 @@ async function main() {
   const progress = createProgressLogger({ name: "load-charging-zones" });
   let filing;
   try {
-    progress.stage("reading the 11 scheme boundaries");
+    progress.stage("reading the 12 scheme boundaries");
     const schemeTally = progress.tally({
       label: "read",
       total: SOURCED_SCHEMES.length,
@@ -1058,7 +1126,7 @@ async function main() {
   const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await client.connect();
   try {
-    // BUG-368: the edition is the hash of the eleven
+    // BUG-368: the edition is the hash of the twelve
     // scheme bodies, so a republication discards the
     // staging and a kill mid-stage resumes from the last
     // checkpointed scheme.

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   beginFiling,
   computeBasisResidents,
@@ -10,6 +10,33 @@ import {
   windowMonths,
 } from "../loaders/load-crime.mjs";
 import { createProgressLogger } from "../loaders/progress.mjs";
+
+// BUG-441: the parallel fetch must be pinned against landing
+// results in completion order. The month reads below resolve
+// latest-first — the delay shrinks as the month approaches
+// the fixture window's latest month (2026-09), so a pool
+// that pushes each month as it lands files the answer in
+// completion order, not window order. The real file content
+// is returned unchanged; only the timing is staged.
+vi.mock(
+  "node:fs/promises",
+  async (importOriginal: () => Promise<typeof import("node:fs/promises")>) => {
+    const actual = await importOriginal();
+    const realReadFile = actual.readFile;
+    return {
+      ...actual,
+      readFile: async (path: string, encoding: BufferEncoding) => {
+        const match = /-(\d{4})-(\d{2})\.json$/.exec(String(path));
+        if (match) {
+          const monthsFromLatest = 2026 * 12 + 9 - (Number(match[1]) * 12 + Number(match[2]));
+          if (monthsFromLatest > 0)
+            await new Promise((resolve) => setTimeout(resolve, monthsFromLatest * 10));
+        }
+        return realReadFile(path, encoding);
+      },
+    };
+  },
+);
 
 // Guards the crime loader (plan step M4.3): it must anchor to the
 // latest published Police.uk month, apply the freshness guard, count
@@ -465,5 +492,61 @@ describe("resume (BUG-368)", () => {
     }
     expect(fake.staged().length).toBe(0);
     expect(fake.checkpoints.get("load-crime")).toBeUndefined();
+  });
+});
+
+// BUG-441: the 12 monthly Police.uk reads run through a
+// bounded pool of 4 instead of one at a time. The pool must
+// count the SAME answer as the sequential fetch — same
+// per-month totals, same month order, same categories —
+// because the filed answer's months array is the window
+// order the report renders. The month reads in this file
+// resolve latest-first (see the node:fs/promises mock
+// above), so a loader that lands results in completion
+// order files the months out of order and this test fails.
+describe("crime loader — parallel fetch (BUG-441)", () => {
+  const LATEST = "2026-09";
+  const MONTHS = windowMonths(LATEST);
+  const APPROVED: Record<string, number> = { "CM3 2JT": 330, "E16 1GN": 10722 };
+
+  // The expected answer, month by month, in window order —
+  // read straight from the fixture files, not from the
+  // loader, so a loader-side ordering slip cannot hide.
+  function expectedMonths(pc: string) {
+    const prefix = (fixture.points as Record<string, { prefix: string }>)[pc].prefix;
+    return MONTHS.map((month) => ({
+      month,
+      count: (
+        JSON.parse(readFileSync(join(fixtureDir, `${prefix}-${month}.json`), "utf8")) as unknown[]
+      ).length,
+    }));
+  }
+
+  it("parallel fetch counts the same answer, in window order", async () => {
+    for (const pc of Object.keys(APPROVED)) {
+      const parallel = await countPostcodeAnswer({
+        fixture,
+        fileDir: fixtureDir,
+        pc,
+        months: MONTHS,
+        latest: LATEST,
+        fetchConcurrency: 4,
+      });
+      const sequential = await countPostcodeAnswer({
+        fixture,
+        fileDir: fixtureDir,
+        pc,
+        months: MONTHS,
+        latest: LATEST,
+        fetchConcurrency: 1,
+      });
+      expect(parallel.total, `${pc} parallel total`).toBe(APPROVED[pc]);
+      expect(parallel.months, `${pc} parallel months in window order`).toEqual(expectedMonths(pc));
+      expect(parallel.months, `${pc} parallel months match sequential`).toEqual(sequential.months);
+      expect(parallel.total).toBe(sequential.total);
+      expect(parallel.categories).toEqual(sequential.categories);
+      expect(parallel.windowFrom).toBe(MONTHS[0]);
+      expect(parallel.windowTo).toBe(LATEST);
+    }
   });
 });

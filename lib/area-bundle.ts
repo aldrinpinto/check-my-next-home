@@ -633,10 +633,10 @@ export interface AqmaFacts {
 export interface ChargingZoneRow {
   schemeKey: string;
   name: string;
-  family: "caz" | "ulez" | "lez";
+  family: "caz" | "ulez" | "lez" | "zez";
   // The GOV.UK class letter for a Clean Air Zone; null
-  // for the ULEZ and the Scottish zones, which have no
-  // class.
+  // for the ULEZ, the Scottish zones and the ZEZ, which
+  // have no class.
   class: string | null;
   operator: string;
   // The date the scheme's charges — or, for a Scottish
@@ -646,6 +646,11 @@ export interface ChargingZoneRow {
   checkerUrl: string;
   sourceName: string | null;
   sourceDate: string | null;
+  // Whether the filed boundary is hand-drawn rather than
+  // published (migration 0051) — true only for the Oxford
+  // ZEZ, whose boundary is drawn from the council's street
+  // list. The inside line qualifies the answer for it.
+  approximate: boolean;
 }
 
 export interface ChargingZonesFacts {
@@ -4650,7 +4655,7 @@ function buildAir(facts: AirFacts | null, aqmaFacts: AqmaFacts): AirSection {
 export interface ChargingZoneSchemeServed {
   name: string;
   operator: string;
-  family: "caz" | "ulez" | "lez";
+  family: "caz" | "ulez" | "lez" | "zez";
   class: string | null;
   classLine: string | null;
   carsLine: string | null;
@@ -4677,7 +4682,7 @@ export interface ChargingZonesSection extends AreaSectionMeta {
 
 // The register the gate judges completeness against —
 // the loader's register (loaders/load-charging-zones.mjs)
-// carries the same twelve keys and names; the step's
+// carries the same thirteen keys and names; the step's
 // tests pin the two copies equal, field for field.
 const CHARGING_ZONE_REGISTER: readonly { key: string; name: string }[] = [
   { key: "bath", name: "Bath Clean Air Zone" },
@@ -4692,6 +4697,7 @@ const CHARGING_ZONE_REGISTER: readonly { key: string; name: string }[] = [
   { key: "edinburgh", name: "Edinburgh Low Emission Zone" },
   { key: "dundee", name: "Dundee Low Emission Zone" },
   { key: "aberdeen", name: "Aberdeen Low Emission Zone" },
+  { key: "oxford-zez", name: "Oxford Zero Emission Zone" },
 ];
 
 // The gate's freshness bound (decision D61): the set's
@@ -4723,6 +4729,7 @@ const CHARGING_ZONE_CITY_POINTS: Record<string, { latitude: number; longitude: n
   edinburgh: { latitude: 55.9533, longitude: -3.1883 },
   dundee: { latitude: 56.462, longitude: -2.9707 },
   aberdeen: { latitude: 57.1497, longitude: -2.0943 },
+  "oxford-zez": { latitude: 51.752, longitude: -1.2577 },
 };
 const CHARGING_ZONE_REACH_MILES = 30;
 
@@ -4744,6 +4751,7 @@ const CHARGING_CHECKER_LABELS: Record<ChargingZoneRow["family"], string> = {
   caz: "Check a vehicle on GOV.UK",
   ulez: "Check a vehicle with TfL",
   lez: "Check a vehicle on Scotland's LEZ checker",
+  zez: "Check a vehicle with Oxfordshire County Council",
 };
 
 function buildChargingZoneScheme(row: ChargingZoneRow): ChargingZoneSchemeServed {
@@ -4763,6 +4771,15 @@ function buildChargingZoneScheme(row: ChargingZoneRow): ChargingZoneSchemeServed
     classLine =
       "Transport for London runs the zone. It applies to cars, motorcycles, vans, minibuses, buses, coaches and heavy goods vehicles that do not meet its emission standards.";
     dateLine = `Charges in this zone, at this boundary, began on ${dateLabel(row.inForceDate)}.`;
+  } else if (row.family === "zez") {
+    // Oxford ZEZ (founder-approved 9 Dec 2026): the bands
+    // and hours are served copy, never filed (decision
+    // D50 — no amount is filed; the bands live here, in
+    // the brain's own words). No single figure is
+    // promised: the charge depends on the vehicle.
+    classLine =
+      "Oxfordshire County Council runs this Zero Emission Zone. Between 7am and 7pm every day, a vehicle that is not zero emission pays a daily charge by its emissions band: £0 for zero emission, £2 for ultra low emission, £4 for low emission, £10 for all other vehicles.";
+    dateLine = `Charges in this zone began on ${dateLabel(row.inForceDate)}.`;
   } else {
     classLine = `${row.operator} runs this Low Emission Zone. A vehicle that does not meet the zone's emission standard may not be driven in the zone. There is no charge to pay to enter: driving a vehicle that does not meet the standard in the zone can lead to a penalty charge notice.`;
     dateLine = `Penalties in this zone began on ${dateLabel(row.inForceDate)}.`;
@@ -4831,7 +4848,9 @@ function buildChargingZones(
       sourceDate: row.sourceDate,
       sourceLine: sourceLineOf(row.sourceName, row.sourceDate),
       state: "inside",
-      line: `This postcode point is inside the ${row.name}.`,
+      line: row.approximate
+        ? `This postcode point is inside the ${row.name}. The zone's boundary is approximate — drawn from the council's street list, not a published boundary — so a home near its edge may be shown inside or outside in error.`
+        : `This postcode point is inside the ${row.name}.`,
       scheme: buildChargingZoneScheme(row),
     };
   }
@@ -4892,7 +4911,7 @@ function buildChargingZones(
     ...filed,
     state: "outside",
     setDate: facts.oldestLoadedDate,
-    line: `This postcode point is not inside any Clean Air Zone, the London Ultra Low Emission Zone, or any Scottish Low Emission Zone in force on ${dateLabel(facts.oldestLoadedDate as string)}.`,
+    line: `This postcode point is not inside any Clean Air Zone, the London Ultra Low Emission Zone, any Scottish Low Emission Zone, or the Oxford Zero Emission Zone in force on ${dateLabel(facts.oldestLoadedDate as string)}.`,
   };
 }
 
@@ -6175,7 +6194,8 @@ export function createAreaSource(
       const { rows: coveringRows } = await db.query(
         `SELECT scheme_key, name, family, class, operator,
                 in_force_date::text AS in_force_date, checker_url,
-                source_name, source_date::text AS source_date
+                source_name, source_date::text AS source_date,
+                boundary_approximate
          FROM charging_zones
          WHERE ST_Covers(geom, ${point12})
          LIMIT 1`,
@@ -6193,6 +6213,7 @@ export function createAreaSource(
             checkerUrl: row.checker_url as string,
             sourceName: (row.source_name as string | null) ?? null,
             sourceDate: (row.source_date as string | null) ?? null,
+            approximate: (row.boundary_approximate as boolean | null) ?? false,
           }
         : null;
       return { filedCount, filedKeys, oldestLoadedDate, covering };
@@ -6444,8 +6465,15 @@ export function createAreaSource(
         throw new Error(
           "DATABASE_URL is not set (see .env.example, Key K6) — cannot load a postcode",
         );
+      // BUG-173 (run #36): resolve through the URL's href
+      // string, never the URL object itself — see
+      // lib/sold-prices.ts; the bundled server's Turbopack
+      // URL class is not Node's, and fileURLToPath rejects
+      // its instances. The `new URL(...)` shape stays so
+      // Turbopack still emits the loader as an asset.
       const loaderPath =
-        options.epcLoaderPath ?? fileURLToPath(new URL("../loaders/load-epc.mjs", import.meta.url));
+        options.epcLoaderPath ??
+        fileURLToPath(new URL("../loaders/load-epc.mjs", import.meta.url).href);
       // Join the postcode's load if one is already
       // running; otherwise start it (see the EPC bound's
       // section header above). The run is the load

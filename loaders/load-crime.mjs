@@ -72,6 +72,15 @@ const SOURCE_NAME = "Police.uk street-level crime";
 const MAX_LAG_MONTHS = 3; // expected lag ~2 months, plus one of tolerance
 const WINDOW_MONTHS = 12;
 
+// BUG-441: how many monthly Police.uk reads run at once in
+// countPostcodeAnswer. Four keeps the fetch polite — the old
+// loop ran one at a time with a 250 ms pause — while landing
+// the fetch phase inside the caller's 10 s wait
+// (CRIME_LOAD_WAIT_MS): the sequential loop took ~13 s of
+// fetch, longer than the bound, so a cold check always
+// burned the full bound and served "still gathering".
+export const CRIME_FETCH_CONCURRENCY = 4;
+
 // The approved reports' totals for the Oct 2025 – Sep 2026 window,
 // asserted in fixture mode only (the live window rolls forward).
 const APPROVED_TOTALS = { "CM3 2JT": 330, "E16 1GN": 10722 };
@@ -236,9 +245,14 @@ export async function fetchJson(
 // the staged answer is what a resumed run reuses instead of
 // counting again. onMonth fires after each month is counted
 // with its record count and fetch duration, so the caller
-// owns the tally, heartbeat and slow-fetch warning.
+// owns the tally, heartbeat and slow-fetch warning. BUG-441:
+// the reads run through a small bounded pool (see
+// CRIME_FETCH_CONCURRENCY) — the months are independent, so
+// the pool lands the fetch phase inside the caller's 10 s
+// wait, and the filed answer's month order stays the window
+// order.
 /**
- * @param {{ client?: any, fixture?: any, fileDir?: string | null, pc: string, months: string[], latest: string, onMonth?: ((args: { pc: string, month: string, count: number, tookMs: number }) => void) | null, delaysMs?: number[], onRetry?: ((error: any, attempt: number, delayMs: number, what: string) => void) | null, retryBudgetMs?: number }} options
+ * @param {{ client?: any, fixture?: any, fileDir?: string | null, pc: string, months: string[], latest: string, onMonth?: ((args: { pc: string, month: string, count: number, tookMs: number }) => void) | null, delaysMs?: number[], onRetry?: ((error: any, attempt: number, delayMs: number, what: string) => void) | null, retryBudgetMs?: number, fetchConcurrency?: number }} options
  */
 export async function countPostcodeAnswer({
   client = null,
@@ -251,6 +265,7 @@ export async function countPostcodeAnswer({
   delaysMs = RETRY_DELAYS_MS,
   onRetry = null,
   retryBudgetMs = TRANSIENT_RETRY_BUDGET_MS,
+  fetchConcurrency = CRIME_FETCH_CONCURRENCY,
 }) {
   let point;
   if (fixture) {
@@ -271,28 +286,49 @@ export async function countPostcodeAnswer({
     point = { lat: res.rows[0].latitude, lng: res.rows[0].longitude };
   }
   if (!point) throw new Error(`${pc}: no point available`);
-  const perMonth = [];
+  // BUG-441: the months are independent reads, so a small
+  // bounded pool fetches them instead of one at a time — the
+  // old sequential loop took ~13 s of fetch, longer than the
+  // caller's 10 s wait. Each worker still pauses 250 ms
+  // after a fetch (the old politeness pause, per fetch
+  // rather than per month). Results land by month index, so
+  // the filed answer's month order is the window order,
+  // exactly as the sequential loop produced it; the
+  // categories sum the same way, and onMonth still fires
+  // once per counted month — in completion order, not
+  // window order, which the tally does not depend on.
+  const perMonth = new Array(months.length);
   const categories = {};
-  for (const month of months) {
-    const fetchStarted = Date.now();
-    const records = fixture
-      ? JSON.parse(await readFile(join(fileDir, `${point.prefix}-${month}.json`), "utf8"))
-      : await fetchJson(`${CRIMES_URL}?lat=${point.lat}&lng=${point.lng}&date=${month}`, {
-          delaysMs,
-          onRetry,
-          retryBudgetMs,
-        });
-    const tookMs = Date.now() - fetchStarted;
-    if (!Array.isArray(records))
-      throw new Error(`${pc} ${month}: Police.uk response is not a list`);
-    perMonth.push({ month, count: records.length });
-    for (const record of records) {
-      const category = record.category ?? "unknown";
-      categories[category] = (categories[category] ?? 0) + 1;
+  let nextMonth = 0;
+  const fetchOneMonth = async () => {
+    for (;;) {
+      const index = nextMonth;
+      nextMonth += 1;
+      if (index >= months.length) return;
+      const month = months[index];
+      const fetchStarted = Date.now();
+      const records = fixture
+        ? JSON.parse(await readFile(join(fileDir, `${point.prefix}-${month}.json`), "utf8"))
+        : await fetchJson(`${CRIMES_URL}?lat=${point.lat}&lng=${point.lng}&date=${month}`, {
+            delaysMs,
+            onRetry,
+            retryBudgetMs,
+          });
+      const tookMs = Date.now() - fetchStarted;
+      if (!Array.isArray(records))
+        throw new Error(`${pc} ${month}: Police.uk response is not a list`);
+      perMonth[index] = { month, count: records.length };
+      for (const record of records) {
+        const category = record.category ?? "unknown";
+        categories[category] = (categories[category] ?? 0) + 1;
+      }
+      await onMonth?.({ pc, month, count: records.length, tookMs });
+      if (!fixture) await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    await onMonth?.({ pc, month, count: records.length, tookMs });
-    if (!fixture) await new Promise((resolve) => setTimeout(resolve, 250));
-  }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(fetchConcurrency, months.length) }, () => fetchOneMonth()),
+  );
   const total = perMonth.reduce((sum, m) => sum + m.count, 0);
   if (fixture && APPROVED_TOTALS[pc] !== undefined && total !== APPROVED_TOTALS[pc])
     throw new Error(

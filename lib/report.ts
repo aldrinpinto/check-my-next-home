@@ -2749,7 +2749,10 @@ function section4(input: ReportInput): ReportSectionView {
   // driving-charge fact about the area's air, and its
   // explanation lives on the air-quality How-we-check
   // page, which this section's link line names. No
-  // charge amount is ever printed.
+  // charge amount is ever printed, except the Oxford
+  // Zero Emission Zone's own bands (£0/£2/£4/£10 by
+  // vehicle type, 7am–7pm) — founder-approved 9 Dec 2026;
+  // the bands are served copy, never filed (D50).
   if (sections) {
     const zones = sections.chargingZones;
     blocks.push({ type: "sub", text: "Clean air zones & driving charges" });

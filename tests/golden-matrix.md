@@ -2249,26 +2249,34 @@ The area bundle gains its own `chargingZones` section at
 report depth: the charging-zone boundaries published by
 the zone operators (the seven English Clean Air Zones,
 the London ULEZ, the four Scottish Low Emission Zones),
-filed into the dedicated `charging_zones` table
+plus the Oxford Zero Emission Zone, whose boundary is
+hand-drawn from the council's street list (founder-
+approved 9 Dec 2026; filed with boundary_approximate
+true), filed into the dedicated `charging_zones` table
 (migration 0026) by the quarterly `load-charging-zones`.
-Charging amounts are never filed or served. The full
+Charging amounts are never filed; the Oxford Zero
+Emission Zone's own bands (£0/£2/£4/£10 by vehicle type,
+7am–7pm) are the one served exception. The full
 outside line serves only behind the completeness gate —
-all twelve register schemes filed and the oldest filing
+all thirteen register schemes filed and the oldest filing
 no more than 120 days old, computed at answer time;
 while the set is incomplete, outside answers carry the
 named-gap line naming the scheme whose boundary is not
 published.
 
-1. **The filing (pinned).** Eleven schemes file from
-   their operators' published boundaries; Portsmouth
-   files no row (no boundary published — decision D63;
-   its register facts, Class B and 29 Nov 2021, are
-   recorded for the day it files). Pinned reference
-   areas (EPSG:27700, measured on the live downloads
-   16 Nov 2026): Bath 3.203 km2, Birmingham 7.657,
-   Bradford 21.985, Bristol 3.258, Sheffield 2.371,
-   Tyneside 2.294, ULEZ 1,528.357, Glasgow 3.062,
-   Edinburgh 3.036, Dundee 0.459, Aberdeen 0.857. The
+1. **The filing (pinned).** Twelve schemes file — eleven
+   from their operators' published boundaries and Oxford
+   from its hand-drawn boundary (0.0603 km2, measured
+   9 Dec 2026; the council publishes no boundary);
+   Portsmouth files no row (no boundary published —
+   decision D63; its register facts, Class B and
+   29 Nov 2021, are recorded for the day it files).
+   Pinned reference areas (EPSG:27700, measured on the
+   live downloads 16 Nov 2026): Bath 3.203 km2,
+   Birmingham 7.657, Bradford 21.985, Bristol 3.258,
+   Sheffield 2.371, Tyneside 2.294, ULEZ 1,528.357,
+   Glasgow 3.062, Edinburgh 3.036, Dundee 0.459,
+   Aberdeen 0.857. The
    filing contract refuses (keeping the last good set):
    any scheme outside ±25% of its reference area, any
    invalid geometry, any positive-area overlap between
@@ -2617,7 +2625,7 @@ by name — is docs/backend-m6-closure.md.
    flood source); charging zones' full outside line
    behind the open completeness gate and the unfiled
    table's not-covered line (tests/charging-zones
-   .test.ts — the corpus files 11 of 12 schemes, so
+   .test.ts — the corpus files 12 of 13 schemes, so
    the gate cannot open in it); the not-filed family
    for AQMA, destinations, defences and climate
    (the serving suites and the contracts pins'

@@ -706,9 +706,21 @@ export function createSoldPricesSource(
         throw new Error(
           "DATABASE_URL is not set (see .env.example, Key K6) — cannot load a postcode",
         );
+      // BUG-173 (run #36): resolve through the URL's href
+      // STRING, never the URL object itself. The bundled
+      // server compiles `new URL(...)` through Turbopack's
+      // own URL class, whose instances Node's fileURLToPath
+      // rejects with TypeError — the first cold check's
+      // sold load threw exactly there, the short bundle
+      // froze on the degrade state, and every later visit
+      // served "still being gathered" from the cache.
+      // fileURLToPath accepts the string form. The `new
+      // URL(...)` shape itself stays: Turbopack treats it
+      // as an asset reference and emits the loader into
+      // .next/server/assets for the postbuild sibling copy.
       const loaderPath =
         options.loaderPath ??
-        fileURLToPath(new URL("../loaders/load-sold-prices.mjs", import.meta.url));
+        fileURLToPath(new URL("../loaders/load-sold-prices.mjs", import.meta.url).href);
 
       // Join the postcode's load if one is already running;
       // otherwise start it. The run is the load exactly as it

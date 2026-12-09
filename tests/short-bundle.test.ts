@@ -1253,7 +1253,7 @@ FACTS.set(keyOf(BIRKDALE_DIR.latitude, BIRKDALE_DIR.longitude), {
     sourceDate: "2026-10-20",
   },
   chargingZones: {
-    filedCount: 11,
+    filedCount: 12,
     filedKeys: [
       "bath",
       "birmingham",
@@ -1266,6 +1266,7 @@ FACTS.set(keyOf(BIRKDALE_DIR.latitude, BIRKDALE_DIR.longitude), {
       "edinburgh",
       "dundee",
       "aberdeen",
+      "oxford-zez",
     ],
     oldestLoadedDate: "2026-11-16",
     covering: null,
@@ -1341,7 +1342,7 @@ FACTS.set(keyOf(EXETER_DIR.latitude, EXETER_DIR.longitude), {
     sourceDate: "2026-10-20",
   },
   chargingZones: {
-    filedCount: 11,
+    filedCount: 12,
     filedKeys: [
       "bath",
       "birmingham",
@@ -1354,6 +1355,7 @@ FACTS.set(keyOf(EXETER_DIR.latitude, EXETER_DIR.longitude), {
       "edinburgh",
       "dundee",
       "aberdeen",
+      "oxford-zez",
     ],
     oldestLoadedDate: "2026-11-16",
     covering: {
@@ -1367,6 +1369,7 @@ FACTS.set(keyOf(EXETER_DIR.latitude, EXETER_DIR.longitude), {
       sourceName:
         "Greater London Authority — London Ultra Low Emission Zone boundary (London Datastore)",
       sourceDate: null,
+      approximate: false,
     },
   },
   solar: { gridFiledCount: 3, cell: solarCell("51.55,0.05", 1009.96, 1289.44) },
@@ -1431,7 +1434,7 @@ FACTS.set(keyOf(MINERVA_DIR.latitude, MINERVA_DIR.longitude), {
     sourceDate: "2026-10-20",
   },
   chargingZones: {
-    filedCount: 11,
+    filedCount: 12,
     filedKeys: [
       "bath",
       "birmingham",
@@ -1444,6 +1447,7 @@ FACTS.set(keyOf(MINERVA_DIR.latitude, MINERVA_DIR.longitude), {
       "edinburgh",
       "dundee",
       "aberdeen",
+      "oxford-zez",
     ],
     oldestLoadedDate: "2026-11-16",
     covering: null,

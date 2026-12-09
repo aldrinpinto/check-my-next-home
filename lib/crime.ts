@@ -672,9 +672,15 @@ export function createCrimeSource(
         throw new Error(
           "DATABASE_URL is not set (see .env.example, Key K6) — cannot load a postcode",
         );
+      // BUG-173 (run #36): resolve through the URL's href
+      // string, never the URL object itself — see
+      // lib/sold-prices.ts; the bundled server's Turbopack
+      // URL class is not Node's, and fileURLToPath rejects
+      // its instances. The `new URL(...)` shape stays so
+      // Turbopack still emits the loader as an asset.
       const loaderPath =
         options.crimeLoaderPath ??
-        fileURLToPath(new URL("../loaders/load-crime.mjs", import.meta.url));
+        fileURLToPath(new URL("../loaders/load-crime.mjs", import.meta.url).href);
       // Join the postcode's load if one is already
       // running; otherwise start it (see the section
       // header). The run is the load exactly as it always

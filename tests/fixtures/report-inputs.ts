@@ -949,7 +949,7 @@ export function areaWith(overrides: Record<string, unknown> = {}): AreaBundle {
     chargingZones: {
       ...meta("Source: charging zones data"),
       state: "outside",
-      line: "not inside any Clean Air Zone, the London Ultra Low Emission Zone, or any Scottish Low Emission Zone in force on 1 November 2026",
+      line: "not inside any Clean Air Zone, the London Ultra Low Emission Zone, any Scottish Low Emission Zone, or the Oxford Zero Emission Zone in force on 1 November 2026",
       basisLine: "ZONES-BASIS",
       scheme: null,
       setDate: "2026-11-01",

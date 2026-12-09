@@ -101,6 +101,13 @@ services:
       # override from 22 Nov; that entry retires when
       # this deploys.
       REPORT_SIGNING_SECRET: ${REPORT_SIGNING_SECRET:-}
+      # K9, the Energy Performance Certificate API token
+      # (8 Dec 2026): without this line the app container
+      # never received it, so the EPC cold load could not
+      # authenticate. The play server carried it through
+      # a server-local override; that entry retires when
+      # this deploys.
+      EPC_API_TOKEN: ${EPC_API_TOKEN:?Set EPC_API_TOKEN in .env.local (Key K9)}
       # The mail configuration (K11's key + one FROM name
       # per sender — the EM-14 wiring fix, 22 Nov 2026:
       # without these lines the app container carried no

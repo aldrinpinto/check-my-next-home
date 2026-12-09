@@ -514,7 +514,7 @@ const GUARDS: Record<
       ),
       // Charging zones (M6.31): the filed-scheme count,
       // and the completeness gate's own value computed
-      // at guard time (all 12 register schemes filed and
+      // at guard time (all 13 register schemes filed and
       // the oldest filing no more than 120 days old) —
       // the gate can flip on the passage of time alone,
       // with no filing at all, so its value rides the
@@ -525,7 +525,7 @@ const GUARDS: Record<
       chargingZonesFiled: await countOf(db, "SELECT count(*)::int AS n FROM charging_zones"),
       chargingZonesGate: await countOf(
         db,
-        `SELECT ((SELECT count(*) FROM charging_zones) = 12
+        `SELECT ((SELECT count(*) FROM charging_zones) = 13
                  AND (SELECT min(loaded_at) FROM charging_zones) > now() - interval '120 days')::int AS n`,
       ),
       listedBuildings: await countOf(db, "SELECT count(*)::int AS n FROM listed_buildings"),
@@ -594,8 +594,15 @@ const GUARDS: Record<
   // the brains except "directory", which is the same
   // value in each, so the merge loses nothing. The sold
   // bundle has no guard of its own (it is read straight
-  // off the register); its filing moves the
-  // load-sold-prices stamp, which rides the version.
+  // off the register). BUG-173 (run #36): a runner filing
+  // moves the load-sold-prices stamp, which rides the
+  // version — but a BRAIN-invoked per-postcode cold load
+  // writes no runner stamp and files (for a no-sale
+  // postcode) no rows, so it moves NOTHING here; a short
+  // written from the cold-load degrade state would freeze
+  // on it. That state is therefore never written at all
+  // (see the cacheable predicate on buildShortBundleCached),
+  // rather than guarded into the version.
   async short(db, resolution) {
     return {
       ...(await GUARDS.crime(db, resolution)),
@@ -1298,13 +1305,29 @@ export async function buildShortBundleCached(
     homeKey: homeKeyOf(resolution),
     kinds: ["short-bundle"],
     compute: async () => buildShortBundle(input),
-    // The short's named states (not-filed crime, the
-    // cold-load degrade sold state) are stable
-    // derivations of the input bundles, whose own
-    // cacheability already guards the retries — a
-    // filing that lands the input busts this entry
-    // through the version, so no state freezes here.
-    cacheable: () => true,
+    // BUG-173 (run #36): a short whose sold section is the
+    // cold-load degrade state is NEVER written. The sold
+    // bundle has no cache of its own, and a brain-invoked
+    // per-postcode cold load moves nothing in this version
+    // — no loader_run_items stamp (the cold load is not a
+    // runner run) and no guard (no price_paid-count guard
+    // rides it) — so a written gathering short would serve
+    // "still being gathered" on every later visit even
+    // after the load lands and every fresh sold read says
+    // loaded-none. The earlier comment claimed the inputs'
+    // cacheability guarded the retry; for sold it does not
+    // — sold's retry lives in buildSoldPricesBundle, which
+    // a cache hit never calls. The not-covered sold state
+    // (Scotland / Northern Ireland) stays cacheable: it is
+    // nation-keyed and never moves on a filing. The same
+    // write-skip rule the area bundle applies to a
+    // not-filed EPC section, applied here to sold.
+    cacheable: (bundle) =>
+      !(
+        bundle.kind === "short-bundle" &&
+        (bundle.sections as { soldPrices?: { state?: unknown } }).soldPrices?.state ===
+          "unavailable"
+      ),
     storable: (bundle) => {
       if (bundle.kind !== "short-bundle") return bundle;
       const sections = { ...bundle.sections };

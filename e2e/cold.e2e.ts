@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import type { Page } from "@playwright/test";
 
+import { labelForAddressParts } from "../lib/address";
 import { expect, test } from "./fixtures";
 
 // Cold checks (cold-check fix stack, 19 Nov 2026).
@@ -137,6 +138,11 @@ function display(value: string): string {
     .replace(/(^|[\s,])([a-z])/g, (_m, sep: string, ch: string) => sep + ch.toUpperCase())
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Escape a literal string for use inside a RegExp.
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 // ------------------------------------------------------------------
@@ -427,12 +433,26 @@ test.describe("cold checks — regression", () => {
         // the typed words.
         await input.fill(`${display(pick.paon)} ${pick.postcode}`);
         await page.waitForTimeout(400);
-        // The option names the home by its house name;
-        // the pick goes straight to its check, as a
-        // numbered home's does.
+        // The option names the home by its served label —
+        // the product's labelForAddressParts, which does
+        // NOT repeat a street the PAON already ends with
+        // (BUG-308: a PAON like "Osney Mead" on street
+        // "Osney Mead" labels as just "Osney Mead", so
+        // the panel shows "Osney Mead, OX2 0ES").
+        // Building "paon, street" by hand here missed
+        // that dedupe and waited for an option that never
+        // exists (BUG-439).
+        const servedLabel = `${labelForAddressParts({
+          postcode: pick.postcode,
+          paon: pick.paon,
+          saon: pick.saon,
+          street: pick.street,
+          locality: null,
+          town: pick.town,
+        })}, ${pick.postcode}`;
         await page
           .getByRole("option", {
-            name: new RegExp(`^${display(pick.paon)}, ${display(pick.street)}`),
+            name: new RegExp(`^${escapeRegExp(servedLabel)}`),
           })
           .first()
           .click();
@@ -462,9 +482,24 @@ test.describe("cold checks — regression", () => {
         // 20 Nov 2026 one dropdown — choosing the home in
         // it goes to the home).
         await page.locator(".picker__trigger").click();
+        // The option's name is its served label, matched
+        // exactly: a substring match also catches a longer
+        // address that merely contains the same words
+        // ("51-53 West Ham Lane" for "3 West Ham Lane",
+        // BUG-440).
         await page
           .locator(".picker__panel")
-          .getByRole("option", { name: `${home.paon} ${display(home.street)}` })
+          .getByRole("option", {
+            name: labelForAddressParts({
+              postcode: pick.postcode,
+              paon: home.paon,
+              saon: home.saon,
+              street: home.street,
+              locality: null,
+              town: home.town,
+            }),
+            exact: true,
+          })
           .click();
         await page.waitForURL(/\/search\/home\?postcode=.*&home=/);
         await expectResultsWhole(page);

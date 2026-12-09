@@ -133,8 +133,16 @@ test.describe("M7.9 headlines — regression", () => {
         await expect(planning).toContainText(
           `Planning applications for this area are published on the planning register kept by ${home.council} — we do not hold a copy, so no applications are listed here; the link below takes you to the official search, where you enter the postcode`,
         );
+        // HCR-09 (BUG-153): this page's link label is the
+        // sample's — "Check planning applications near
+        // this home". The bundle label ("Search the
+        // register of planning decisions (GOV.UK)") is
+        // the report's; the free page overrides it here.
+        // Expect the served label, not the bundle's
+        // (BUG-438: the bundle name never matches this
+        // page — it was masked while :134 failed).
         const registerLink = planning.getByRole("link", {
-          name: "Search the register of planning decisions (GOV.UK)",
+          name: "Check planning applications near this home",
         });
         await expect(registerLink).toHaveAttribute("href", GOV_UK_REGISTER_SEARCH);
         // The register search is the section's only link —

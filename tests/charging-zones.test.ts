@@ -62,6 +62,7 @@ function row(partial: Partial<ChargingZoneRow> & { name: string }): ChargingZone
     checkerUrl: "https://www.gov.uk/clean-air-zones",
     sourceName: "Synthetic Council — boundary service",
     sourceDate: null,
+    approximate: false,
     ...partial,
   };
 }
@@ -97,22 +98,33 @@ const EDINBURGH = row({
   inForceDate: "2024-06-01",
   checkerUrl: "https://vehicleemissionscheck.service.gov.scot/",
 });
+const OXFORD = row({
+  schemeKey: "oxford-zez",
+  name: "Oxford Zero Emission Zone",
+  family: "zez",
+  operator: "Oxfordshire County Council",
+  inForceDate: "2022-02-28",
+  checkerUrl:
+    "https://www.oxfordshire.gov.uk/transport-and-travel/oxford-zero-emission-zone-zez/check-your-vehicle-and-pay",
+  sourceName: "Oxfordshire County Council — Zero Emission Zone streets",
+  approximate: true,
+});
 
 const insideFacts = (covering: ChargingZoneRow, extra: Partial<ChargingZonesFacts> = {}) => ({
-  filedCount: 11,
+  filedCount: 12,
   filedKeys: FILED_KEYS,
   oldestLoadedDate: today(),
   covering,
   ...extra,
 });
 const gapFacts = (): ChargingZonesFacts => ({
-  filedCount: 11,
+  filedCount: 12,
   filedKeys: FILED_KEYS,
   oldestLoadedDate: today(),
   covering: null,
 });
 const fullFacts = (oldestLoadedDate: string): ChargingZonesFacts => ({
-  filedCount: 12,
+  filedCount: 13,
   filedKeys: ALL_KEYS,
   oldestLoadedDate,
   covering: null,
@@ -291,7 +303,7 @@ describe("charging zones — inside, in the family forms (D61)", () => {
     expect(s.scheme?.checkerUrl).toBe("https://www.gov.uk/clean-air-zones");
     expect(s.scheme?.checkerLabel).toBe("Check a vehicle on GOV.UK");
     expect(s.basisLine).toBe(BASIS);
-    expect(s.filedCount).toBe(11);
+    expect(s.filedCount).toBe(12);
     expect(s.sourceName).toBe("Sheffield City Council — Clean Air Zone Boundary");
     expect(s.setDate).toBeNull();
   });
@@ -349,6 +361,28 @@ describe("charging zones — inside, in the family forms (D61)", () => {
     expect(s.scheme?.checkerLabel).toBe("Check a vehicle on Scotland's LEZ checker");
   });
 
+  it("the Oxford ZEZ: the bands line serves, the boundary is marked approximate, the Oxford checker", async () => {
+    const s = await section(insideFacts(OXFORD));
+    expect(s.state).toBe("inside");
+    expect(s.line).toBe(
+      "This postcode point is inside the Oxford Zero Emission Zone. The zone's boundary is approximate — drawn from the council's street list, not a published boundary — so a home near its edge may be shown inside or outside in error.",
+    );
+    expect(s.scheme?.classLine).toBe(
+      "Oxfordshire County Council runs this Zero Emission Zone. Between 7am and 7pm every day, a vehicle that is not zero emission pays a daily charge by its emissions band: £0 for zero emission, £2 for ultra low emission, £4 for low emission, £10 for all other vehicles.",
+    );
+    expect(s.scheme?.class).toBeNull();
+    expect(s.scheme?.carsLine).toBeNull();
+    expect(s.scheme?.dateLine).toBe("Charges in this zone began on 28 February 2022.");
+    expect(s.scheme?.checkerUrl).toBe(
+      "https://www.oxfordshire.gov.uk/transport-and-travel/oxford-zero-emission-zone-zez/check-your-vehicle-and-pay",
+    );
+    expect(s.scheme?.checkerLabel).toBe("Check a vehicle with Oxfordshire County Council");
+    // The approximate mark is what qualifies the line:
+    // a non-approximate zone serves the bare inside line.
+    const exact = await section(insideFacts(SHEFFIELD));
+    expect(exact.line).toBe("This postcode point is inside the Sheffield Clean Air Zone.");
+  });
+
   it("inside serves on its own evidence with the gate wide shut (one scheme filed, a year old)", async () => {
     const s = await section(
       insideFacts(SHEFFIELD, {
@@ -368,10 +402,10 @@ describe("charging zones — outside, in its two forms, and the gate (D61/D63)",
     const s = await section(fullFacts(stamp));
     expect(s.state).toBe("outside");
     expect(s.line).toBe(
-      `This postcode point is not inside any Clean Air Zone, the London Ultra Low Emission Zone, or any Scottish Low Emission Zone in force on ${inWords(stamp)}.`,
+      `This postcode point is not inside any Clean Air Zone, the London Ultra Low Emission Zone, any Scottish Low Emission Zone, or the Oxford Zero Emission Zone in force on ${inWords(stamp)}.`,
     );
     expect(s.setDate).toBe(stamp);
-    expect(s.filedCount).toBe(12);
+    expect(s.filedCount).toBe(13);
     expect(s.basisLine).toBe(BASIS);
     expect(s.scheme).toBeNull();
   });
@@ -395,7 +429,7 @@ describe("charging zones — outside, in its two forms, and the gate (D61/D63)",
       "This postcode point is not inside any charging zone whose boundary is published.",
     );
     expect(s.setDate).toBeNull();
-    expect(s.filedCount).toBe(11);
+    expect(s.filedCount).toBe(12);
     expect(s.basisLine).toBe(BASIS);
   });
 
@@ -464,7 +498,13 @@ describe("charging zones — the depth boundary and the wording fences", () => {
   });
 
   it("no distance to a zone is ever served: the shape has no miles leaf anywhere", async () => {
-    for (const facts of [insideFacts(ULEZ), gapFacts(), fullFacts(today()), NOT_FILED]) {
+    for (const facts of [
+      insideFacts(ULEZ),
+      insideFacts(OXFORD),
+      gapFacts(),
+      fullFacts(today()),
+      NOT_FILED,
+    ]) {
       const s = await section(facts);
       const keys: string[] = [];
       const walk = (value: unknown) => {
@@ -480,7 +520,7 @@ describe("charging zones — the depth boundary and the wording fences", () => {
     }
   });
 
-  it("no charging amount appears in any served state (D50)", async () => {
+  it("no charging amount appears in any served state except the Oxford ZEZ's own bands line (D50)", async () => {
     for (const facts of [
       insideFacts(SHEFFIELD),
       insideFacts(ULEZ),
@@ -493,6 +533,18 @@ describe("charging zones — the depth boundary and the wording fences", () => {
       expect(JSON.stringify(s)).not.toContain("£");
       expect(JSON.stringify(s)).not.toMatch(/\d\s?(pounds|pence|per day)/i);
     }
+    // The one served exception (founder-approved 9 Dec
+    // 2026): the ZEZ's bands line carries the four bands
+    // and the hours — and nothing else in the section
+    // carries an amount.
+    const zez = await section(insideFacts(OXFORD));
+    expect(zez.scheme?.classLine).toContain("£0");
+    expect(zez.scheme?.classLine).toContain("£2");
+    expect(zez.scheme?.classLine).toContain("£4");
+    expect(zez.scheme?.classLine).toContain("£10");
+    expect(zez.scheme?.classLine).toContain("7am and 7pm");
+    const rest = { ...zez, scheme: { ...zez.scheme, classLine: "" } };
+    expect(JSON.stringify(rest)).not.toContain("£");
   });
 
   it("the model words never cross: CAZ/ULEZ lines carry no 'penalty', LEZ lines carry it", async () => {
@@ -522,6 +574,7 @@ describe("charging zones — the depth boundary and the wording fences", () => {
       insideFacts(SHEFFIELD),
       insideFacts(ULEZ),
       insideFacts(EDINBURGH),
+      insideFacts(OXFORD),
       gapFacts(),
       fullFacts(today()),
       NOT_FILED,
@@ -548,15 +601,16 @@ describe("charging zones — the depth boundary and the wording fences", () => {
 });
 
 describe("charging zones — the brain's register matches the loader's (anti-drift pin)", () => {
-  it("the loader register is the gate's register: twelve keys, Portsmouth the gap", () => {
+  it("the loader register is the gate's register: thirteen keys, Portsmouth the gap", () => {
     // The brain's register is module-private; its
     // observable behaviour is the gate and the gap line.
     // The loader's copy is pinned here, and the serving
     // tests above pin the brain's behaviour against the
-    // same twelve keys (full set opens the gate; the
-    // eleven filed keys serve the Portsmouth gap line).
-    expect(SCHEMES).toHaveLength(12);
-    expect(FILED_KEYS).toHaveLength(11);
+    // same thirteen keys (full set opens the gate; the
+    // twelve filed keys serve the Portsmouth gap line).
+    expect(SCHEMES).toHaveLength(13);
+    expect(FILED_KEYS).toHaveLength(12);
     expect(ALL_KEYS).toContain("portsmouth");
+    expect(ALL_KEYS).toContain("oxford-zez");
   });
 });
