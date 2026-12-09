@@ -131,7 +131,7 @@ test.describe("M7.9 headlines — regression", () => {
         // its planning register named, the GOV.UK register
         // search link — never a count, never a named list.
         await expect(planning).toContainText(
-          `planning applications for this area are published on the planning register kept by ${home.council} — we do not hold a copy, so no applications are listed here; the link below takes you to the official search, where you enter the postcode`,
+          `Planning applications for this area are published on the planning register kept by ${home.council} — we do not hold a copy, so no applications are listed here; the link below takes you to the official search, where you enter the postcode`,
         );
         const registerLink = planning.getByRole("link", {
           name: "Search the register of planning decisions (GOV.UK)",
