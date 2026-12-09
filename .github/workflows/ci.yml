@@ -46,6 +46,11 @@ jobs:
       - name: Type-check (TypeScript)
         run: npm run typecheck
 
+      # BUG-443: the render-proof tests fail (rather than
+      # skip) when no browser is installed, so the checks
+      # job installs Chromium before the unit tests run.
+      - name: Install the Playwright browser
+        run: npx playwright install --with-deps chromium
       # The M5.6 parks loader (and so its test) imports
       # node:sqlite, which Node 22 still gates behind
       # --experimental-sqlite (unflagged on Node 23+; the
