@@ -3825,21 +3825,19 @@ describe("results — the rendered page", () => {
     const view = buildResultsView(input());
     const html = renderToStaticMarkup(createElement(ResultsPage, { view }));
     expect(html).toContain("pill pill--summary");
-    // The D9 short form verbatim beside the results
-    // (D66; M7.4's Disclaimer (D9) line): under the
-    // strip, above the tabs — and the closing block
-    // stands at the foot as a separate instance. The
-    // parity batch's item 16 removed the line against
-    // the Master's HTML and this pin asserted its
-    // absence; CI #222 reversed both: where the Final
-    // Design and a decision differ, the decision
-    // governs (M7.4's check line).
+    // The D9 short form verbatim (D66; M7.4's Disclaimer
+    // (D9) line) — at the foot, in small print directly
+    // above the closing block (founder ruling, 9 Dec
+    // 2026). It stood under the strip, above the tabs,
+    // until this ruling; the parity batch's item 16 and
+    // CI #222 history stands — where the Final Design and
+    // a decision differ, the decision governs.
     expect(html).toContain(`<p class="results-disclaimer-short">${DISCLAIMER_SHORT_FORM}</p>`);
-    const stripAt = html.indexOf("results-strip");
     const shortFormAt = html.indexOf("results-disclaimer-short");
+    const closingAt = html.indexOf("results-disclaimer-closing");
     const tabsAt = html.indexOf("Family Checks");
-    expect(shortFormAt).toBeGreaterThan(stripAt);
-    expect(shortFormAt).toBeLessThan(tabsAt);
+    expect(shortFormAt).toBeGreaterThan(tabsAt);
+    expect(shortFormAt).toBeLessThan(closingAt);
     expect(html).toContain(DISCLAIMER_CLOSING_BLOCK);
     expect(html).toContain('<a href="/how-we-check">How we check</a>.');
     // Tab order is fixed (D76): Family, Neighbourhood, Home, Nearby.

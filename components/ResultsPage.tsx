@@ -711,16 +711,6 @@ export default function ResultsPage({
                 {view.warningsStrip.line}
               </p>
             )}
-            {/* The D9 short form verbatim beside the results
-                (D66; M7.4's Disclaimer (D9) line) — under the
-                strip, above the tabs. The parity batch's item
-                16 removed it against the Master's HTML; CI #222
-                restored it: where the Final Design and a
-                decision differ, the decision governs (M7.4's
-                check line), and the Master's stylesheet still
-                carries this class's dress. The closing block
-                at the foot is a separate instance, untouched. */}
-            {!district && <p className="results-disclaimer-short">{DISCLAIMER_SHORT_FORM}</p>}
           </>
         }
         tabs={view.tabs.map((tab) => ({
@@ -752,16 +742,30 @@ export default function ResultsPage({
           strip, then the boxed disclaimers panel (WA-11)
           rendered after the check pills below. */}
       {!district && (
-        <p className="results-disclaimer-closing">
-          {DISCLAIMER_CLOSING_BLOCK}{" "}
-          {/* BUG-402: client-side, so Back restores this
-              page from the router cache instead of
-              re-rendering it behind the fallback. */}
-          <Link href={HOW_WE_CHECK_PATH} prefetch={false}>
-            {DISCLAIMER_CLOSING_LINK_LABEL}
-          </Link>
-          .
-        </p>
+        <>
+          {/* The D9 short form (founder ruling, 9 Dec
+              2026): moved from under the pill strip —
+              where it read as a headline beside the
+              results — to the foot, in small print
+              directly above the closing block it
+              introduces. The wording is verbatim (D66;
+              M7.4's Disclaimer (D9) line); the parity
+              batch's item 16 and CI #222 history stands
+              — where the Final Design and a decision
+              differ, the decision governs — and this
+              ruling is the decision now. */}
+          <p className="results-disclaimer-short">{DISCLAIMER_SHORT_FORM}</p>
+          <p className="results-disclaimer-closing">
+            {DISCLAIMER_CLOSING_BLOCK}{" "}
+            {/* BUG-402: client-side, so Back restores this
+                page from the router cache instead of
+                re-rendering it behind the fallback. */}
+            <Link href={HOW_WE_CHECK_PATH} prefetch={false}>
+              {DISCLAIMER_CLOSING_LINK_LABEL}
+            </Link>
+            .
+          </p>
+        </>
       )}
       {view.bridge && (
         <div className="district-bridge">

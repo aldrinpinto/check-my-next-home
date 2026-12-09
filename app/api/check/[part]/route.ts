@@ -77,6 +77,7 @@ import {
   districtCheckingPayload,
   type DistrictCheckingRowKey,
 } from "../../../../lib/district-checking";
+import { isFloodProgressLayer } from "../../../../lib/flood";
 import {
   areaCheckingGroups,
   floodCheckingSegments,
@@ -91,6 +92,7 @@ import {
   checkDistrictBundleOnly,
   checkDistrictGroup,
   checkFlood,
+  checkFloodLayer,
   checkNearby,
   resolutionForRoute,
 } from "../../../../lib/server/serve";
@@ -111,6 +113,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ part
     part !== "flood" &&
     part !== "crime" &&
     part !== "area" &&
+    part !== "flood-layer" &&
     part !== "district" &&
     !(part in DISTRICT_GROUP_PARTS)
   ) {
@@ -169,6 +172,20 @@ export async function GET(request: Request, { params }: { params: Promise<{ part
     if (part === "flood") {
       const bundle = await checkFlood(resolution);
       return NextResponse.json(floodCheckingSegments(bundle));
+    }
+    if (part === "flood-layer") {
+      // The safety row's per-layer progress (founder
+      // ruling, 9 Dec 2026): one layer's settlement from
+      // the staged build the flood part reads. A bad layer
+      // name is the caller's error; a layer whose read
+      // fails answers 500 here and the row still completes
+      // on the flood part's settlement, so a failed
+      // progress call can never stall the screen (BUG-003).
+      const layer = url.searchParams.get("layer");
+      if (!isFloodProgressLayer(layer))
+        return NextResponse.json({ error: "bad-request" }, { status: 400 });
+      const progress = await checkFloodLayer(resolution, layer);
+      return NextResponse.json({ layer, state: progress.state });
     }
     if (part === "crime") {
       const { crime, area } = await checkCrime(resolution);

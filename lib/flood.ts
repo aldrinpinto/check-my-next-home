@@ -1509,32 +1509,99 @@ export function buildFloodMaps(
   };
 }
 
-export async function buildFloodBundle(
+// ------------------------------------------------------------------
+// The staged build — per-layer progress for the checking
+// screen (the district screen's BUG-171 pattern, brought
+// to the flood bundle): the six layer reads are the
+// bundle's slow work, and the checking screen's last row
+// shows each one landing, on the real read, never on a
+// timer. The build starts every read the plain builder
+// started, in the same moment, and composes the identical
+// bundle — the plain builder below is this build's
+// bundle promise, so the two can never drift.
+// ------------------------------------------------------------------
+
+// The six reads the last row reports, in the order the
+// row lists them: the three present-day layers, the
+// recorded defences, and the two climate scenarios.
+export type FloodProgressLayer = FloodLayerType | "defences" | FloodClimateLayerType;
+
+export type FloodLayerProgress = { state: "done" } | { state: "not-applicable" };
+
+const FLOOD_PROGRESS_LAYERS: readonly FloodProgressLayer[] = [
+  "flood_zone",
+  "rofrs",
+  "rofsw",
+  "defences",
+  "rofrs_cc",
+  "rofsw_cc",
+];
+
+export function isFloodProgressLayer(value: unknown): value is FloodProgressLayer {
+  return typeof value === "string" && (FLOOD_PROGRESS_LAYERS as readonly string[]).includes(value);
+}
+
+export interface FloodBuild {
+  // One promise per layer: it resolves when that layer's
+  // read lands, answers not-applicable when the build
+  // serves a named state with no layer reads at all
+  // (rung 3/4, not-covered), and rejects when its read
+  // fails — the bundle fails with it, so a failed read
+  // settles the flood part failed and can never leave
+  // the row waiting on a sub-step.
+  layers: Record<FloodProgressLayer, Promise<FloodLayerProgress>>;
+  bundle: Promise<FloodBundle>;
+}
+
+function notApplicableLayers(): FloodBuild["layers"] {
+  const notApplicable = Promise.resolve({
+    state: "not-applicable",
+  }) as Promise<FloodLayerProgress>;
+  return {
+    flood_zone: notApplicable,
+    rofrs: notApplicable,
+    rofsw: notApplicable,
+    defences: notApplicable,
+    rofrs_cc: notApplicable,
+    rofsw_cc: notApplicable,
+  };
+}
+
+export function startFloodBuild(
   resolution: AddressResolution,
   source: FloodDataSource,
   options: FloodBundleOptions = {},
-): Promise<FloodBundle> {
+): FloodBuild {
   if (resolution.rung === 3)
     return {
-      rung: 3,
-      kind: "wider-area",
-      flood: { state: "unavailable", reason: FLOOD_UNAVAILABLE_REASON },
+      layers: notApplicableLayers(),
+      bundle: Promise.resolve({
+        rung: 3,
+        kind: "wider-area",
+        flood: { state: "unavailable", reason: FLOOD_UNAVAILABLE_REASON },
+      }),
     };
   if (resolution.rung === 4)
     return {
-      rung: 4,
-      kind: "no-location",
-      flood: { state: "unavailable", reason: FLOOD_UNAVAILABLE_REASON },
+      layers: notApplicableLayers(),
+      bundle: Promise.resolve({
+        rung: 4,
+        kind: "no-location",
+        flood: { state: "unavailable", reason: FLOOD_UNAVAILABLE_REASON },
+      }),
     };
 
   const postcode = resolution.directory.postcode;
   const nation = nationOf(resolution.directory.lsoaCode);
   if (nation !== "england") {
     return {
-      rung: resolution.rung,
-      kind: "not-covered",
-      postcode,
-      flood: { state: "not-covered", reason: notCoveredReason(nation) },
+      layers: notApplicableLayers(),
+      bundle: Promise.resolve({
+        rung: resolution.rung,
+        kind: "not-covered",
+        postcode,
+        flood: { state: "not-covered", reason: notCoveredReason(nation) },
+      }),
     };
   }
 
@@ -1548,19 +1615,17 @@ export async function buildFloodBundle(
   // the options (BUG-179): a promise handed in joins
   // at the end, and a caller without one fetches there,
   // exactly as before.
-  const layerFacts = Promise.all(
-    LAYER_SPECS.map(async (spec) => ({
-      spec,
-      facts: await source.layerFacts(spec.type, latitude, longitude),
-    })),
-  );
+  const layerReads = LAYER_SPECS.map(async (spec) => ({
+    spec,
+    facts: await source.layerFacts(spec.type, latitude, longitude),
+  }));
+  const layerFacts = Promise.all(layerReads);
   const defencesFacts = source.defencesNear(latitude, longitude);
-  const climateFacts = Promise.all(
-    CLIMATE_SPECS.map(async (spec) => ({
-      spec,
-      facts: await source.climateFacts(spec.layer, latitude, longitude),
-    })),
-  );
+  const climateReads = CLIMATE_SPECS.map(async (spec) => ({
+    spec,
+    facts: await source.climateFacts(spec.layer, latitude, longitude),
+  }));
+  const climateFacts = Promise.all(climateReads);
   // The flood-map geometry (M8.3): composed here, for the
   // served England state at rungs 1–2 only, like the
   // defences and climate siblings — the not-covered
@@ -1613,71 +1678,106 @@ export async function buildFloodBundle(
   );
   const rofswFacts = source.mapFacts("rofsw", frame, latitude, longitude, streetName);
 
-  const layers: ServedFloodLayer[] = [];
-  const factsByLayer = new Map<FloodLayerType, FloodLayerFacts>();
-  for (const { spec, facts } of await layerFacts) {
-    factsByLayer.set(spec.type, facts);
-    layers.push(buildLayer(spec, facts));
-  }
-  // The recorded defences (M6.27): composed here, for the
-  // served England state at rungs 1–2 only — the not-covered
-  // nations and the named rung states carry no defences
-  // payload, and the headline derivation never sees it.
-  const defences = buildDefencesBlock(
-    await defencesFacts,
-    factsByLayer.get("rofrs") as FloodLayerFacts,
-  );
-  // The climate outlook (M6.28): composed here, for the
-  // served England state at rungs 1–2 only — the
-  // not-covered nations and the named rung states carry no
-  // climate payload (the scenario products are
-  // England-only like their parents), and the headline
-  // derivation never sees the block.
-  const climateFactsByLayer = new Map<FloodClimateLayerType, FloodClimateFacts>();
-  for (const { spec, facts } of await climateFacts) {
-    climateFactsByLayer.set(spec.layer, facts);
-  }
-  const climate = buildClimateOutlook(climateFactsByLayer);
-  const zone = await zoneFacts;
-  const wide = await wideFacts;
-  const maps = buildFloodMaps(
-    frame,
-    {
-      polygons: zone.polygons,
-      streets: wide.streets.length > 0 ? wide.streets : zone.streets,
-      homeStreet: wide.homeStreet ?? zone.homeStreet,
-    },
-    await rofswFacts,
-  );
-  // The live warnings compose only here — a served England
-  // answer at rungs 1–2, where a point exists to check
-  // against. The not-covered nations and the named rung
-  // states never trigger a fetch (composition is England's,
-  // and rung 3 stays figure-free by construction).
-  const liveWarnings = options.liveWarningsPromise
-    ? await options.liveWarningsPromise
-    : options.warningSource
-      ? await composeFloodLiveWarnings(
-          options.warningSource,
-          latitude,
-          longitude,
-          options.now ?? new Date(),
-        )
-      : null;
-  return {
-    rung: resolution.rung,
-    kind: "flood",
-    postcode,
-    flood: {
-      state: "served",
-      liveWarnings,
-      layers,
-      defences,
-      climate,
-      maps,
-      howWeCheck: FLOOD_HOW_WE_CHECK,
-    },
+  // The per-layer progress: each promise is a projection
+  // of its read — done when the read lands, rejected when
+  // the read fails. The district pattern's guard: a
+  // rejected progress promise nobody awaits must not
+  // surface as an unhandled rejection — the bundle awaits
+  // the same read and carries the failure to the flood
+  // part, so the guard only silences the duplicate
+  // branch, never the failure itself.
+  const progressOf = <T>(read: Promise<T>): Promise<FloodLayerProgress> => {
+    const done: Promise<FloodLayerProgress> = read.then(() => ({ state: "done" }));
+    void done.catch(() => {});
+    return done;
   };
+  const layers: FloodBuild["layers"] = {
+    flood_zone: progressOf(layerReads[0]),
+    rofrs: progressOf(layerReads[1]),
+    rofsw: progressOf(layerReads[2]),
+    defences: progressOf(defencesFacts),
+    rofrs_cc: progressOf(climateReads[0]),
+    rofsw_cc: progressOf(climateReads[1]),
+  };
+
+  const bundle = (async (): Promise<FloodBundle> => {
+    const servedLayers: ServedFloodLayer[] = [];
+    const factsByLayer = new Map<FloodLayerType, FloodLayerFacts>();
+    for (const { spec, facts } of await layerFacts) {
+      factsByLayer.set(spec.type, facts);
+      servedLayers.push(buildLayer(spec, facts));
+    }
+    // The recorded defences (M6.27): composed here, for the
+    // served England state at rungs 1–2 only — the not-covered
+    // nations and the named rung states carry no defences
+    // payload, and the headline derivation never sees it.
+    const defences = buildDefencesBlock(
+      await defencesFacts,
+      factsByLayer.get("rofrs") as FloodLayerFacts,
+    );
+    // The climate outlook (M6.28): composed here, for the
+    // served England state at rungs 1–2 only — the
+    // not-covered nations and the named rung states carry no
+    // climate payload (the scenario products are
+    // England-only like their parents), and the headline
+    // derivation never sees the block.
+    const climateFactsByLayer = new Map<FloodClimateLayerType, FloodClimateFacts>();
+    for (const { spec, facts } of await climateFacts) {
+      climateFactsByLayer.set(spec.layer, facts);
+    }
+    const climate = buildClimateOutlook(climateFactsByLayer);
+    const zone = await zoneFacts;
+    const wide = await wideFacts;
+    const maps = buildFloodMaps(
+      frame,
+      {
+        polygons: zone.polygons,
+        streets: wide.streets.length > 0 ? wide.streets : zone.streets,
+        homeStreet: wide.homeStreet ?? zone.homeStreet,
+      },
+      await rofswFacts,
+    );
+    // The live warnings compose only here — a served England
+    // answer at rungs 1–2, where a point exists to check
+    // against. The not-covered nations and the named rung
+    // states never trigger a fetch (composition is England's,
+    // and rung 3 stays figure-free by construction).
+    const liveWarnings = options.liveWarningsPromise
+      ? await options.liveWarningsPromise
+      : options.warningSource
+        ? await composeFloodLiveWarnings(
+            options.warningSource,
+            latitude,
+            longitude,
+            options.now ?? new Date(),
+          )
+        : null;
+    return {
+      rung: resolution.rung,
+      kind: "flood",
+      postcode,
+      flood: {
+        state: "served",
+        liveWarnings,
+        layers: servedLayers,
+        defences,
+        climate,
+        maps,
+        howWeCheck: FLOOD_HOW_WE_CHECK,
+      },
+    };
+  })();
+  return { layers, bundle };
+}
+
+export async function buildFloodBundle(
+  resolution: AddressResolution,
+  source: FloodDataSource,
+  options: FloodBundleOptions = {},
+): Promise<FloodBundle> {
+  // The plain builder is the staged build's bundle
+  // promise — one build, one composition, never two.
+  return startFloodBuild(resolution, source, options).bundle;
 }
 
 // ------------------------------------------------------------------
@@ -1707,6 +1807,27 @@ function degreeRadius(metres: number, latitude: number): number {
 // absence line stands on its own).
 const BEYOND_STEPS_MILES = [5, 10, 20, 40];
 
+// BUG-450 (9 Dec 2026, found by the flood profile): the
+// beyond walk had no guard — the surface-water 5-mile step
+// alone costs 48.3 s at CA9 3AH (2,555 candidates,
+// single-threaded geography work), and the 10/20/40-mile
+// steps are unmeasured and larger. The guard is two bounds,
+// both checked before a step runs: a candidate cap — the
+// step's cost is its candidates' geography distances, so a
+// step whose geometry-only prefilter already holds more
+// candidates than the cap can cheaply serve never runs —
+// and a wall-clock budget on the whole walk. A step that
+// trips either bound ends the walk: larger steps are
+// strictly more expensive, so skipping ahead never helps.
+// The within-2mi path is untouched, and break-on-first-hit
+// stands where the guard does not trigger. A guarded walk
+// serves exactly as a walk that found nothing: no beyond
+// entry, the absence line standing on its own — the served
+// lines never claim a wider radius was searched, so no
+// copy changes.
+export const BEYOND_CANDIDATE_CAP = 250;
+export const BEYOND_BUDGET_MS = 5_000;
+
 interface NearestRow {
   riskLabel: string;
   detail: string | null;
@@ -1716,6 +1837,31 @@ interface NearestRow {
 export function createFloodSource(db: AddressQueryable): FloodDataSource {
   const point = "ST_SetSRID(ST_MakePoint($2, $3), 4326)";
 
+  // L12 (founder ruling, 9 Dec 2026): the exact
+  // geography distance is measured on a handful of
+  // shapes, never on the whole pool inside the radius.
+  // The within-2mi filter is exactly as it was — the
+  // same ST_DWithin prefilter bounds the pool (437
+  // surface-water shapes at a dense point). The rough
+  // distance is the cheap planar distance on the
+  // Ordnance Survey grid (British National Grid,
+  // EPSG:27700 — accurate to a metre or two over 2
+  // miles); per risk label, every shape whose rough
+  // distance sits within 100 m of that label's closest
+  // rough distance passes through, and the exact
+  // geography distance is measured only on those —
+  // in practice about 3–12 shapes instead of 437.
+  // The 100 m band is the safety margin: the rough
+  // measure can only be off by a couple of metres, so
+  // the true nearest cannot hide outside it — a shape
+  // exact-nearest in its label sits within twice that
+  // error of the rough minimum. The winner per label
+  // is picked exactly as before (DISTINCT ON
+  // risk_label, smallest exact distance), so the served
+  // rows are identical — only the work shrinks. One
+  // query, no migration, no loader change, no change
+  // to the filed bundle shape. The beyond path runs
+  // through here too, under the BUG-450 guard.
   async function nearestRows(
     layer: FloodLayerType,
     latitude: number,
@@ -1724,10 +1870,26 @@ export function createFloodSource(db: AddressQueryable): FloodDataSource {
   ): Promise<NearestRow[]> {
     const metres = radiusMiles * METRES_PER_MILE;
     const { rows } = await db.query(
-      `SELECT DISTINCT ON (risk_label) risk_label, detail,
+      `WITH rough AS (
+         SELECT risk_label, detail, geom,
+                ST_Distance(ST_Transform(geom, 27700), ST_Transform(${point}, 27700)) AS rough_m
+         FROM flood_layers
+         WHERE layer_type = $1 AND ST_DWithin(geom, ${point}, $4)
+       ),
+       minima AS (
+         SELECT risk_label, MIN(rough_m) AS min_rough
+         FROM rough
+         GROUP BY risk_label
+       ),
+       near AS (
+         SELECT r.risk_label, r.detail, r.geom
+         FROM rough r
+         JOIN minima m ON m.risk_label = r.risk_label
+         WHERE r.rough_m <= m.min_rough + 100
+       )
+       SELECT DISTINCT ON (risk_label) risk_label, detail,
               ST_Distance(geom::geography, ${point}::geography) / ${METRES_PER_MILE} AS miles
-       FROM flood_layers
-       WHERE layer_type = $1 AND ST_DWithin(geom, ${point}, $4)
+       FROM near
        ORDER BY risk_label, ST_Distance(geom::geography, ${point}::geography)`,
       [layer, longitude, latitude, degreeRadius(metres, latitude)],
     );
@@ -1736,6 +1898,25 @@ export function createFloodSource(db: AddressQueryable): FloodDataSource {
       detail: (row.detail as string | null) ?? null,
       miles: Number(row.miles),
     }));
+  }
+
+  // The guard's cheap count (BUG-450): the same
+  // geometry-only prefilter the step itself would scan, so
+  // it costs ~nothing beside the step it replaces — no
+  // geography distance is computed for any candidate.
+  async function beyondCandidateCount(
+    layer: FloodLayerType,
+    latitude: number,
+    longitude: number,
+    radiusMiles: number,
+  ): Promise<number> {
+    const metres = radiusMiles * METRES_PER_MILE;
+    const { rows } = await db.query(
+      `SELECT count(*)::int AS n FROM flood_layers
+       WHERE layer_type = $1 AND ST_DWithin(geom, ${point}, $4)`,
+      [layer, longitude, latitude, degreeRadius(metres, latitude)],
+    );
+    return Number(rows[0]?.n ?? 0);
   }
 
   return {
@@ -1776,7 +1957,16 @@ export function createFloodSource(db: AddressQueryable): FloodDataSource {
 
       let nearestBeyond: NearestRow | null = null;
       if (covering.length === 0 && nearestWithin.length === 0) {
+        const beyondStartedAt = Date.now();
         for (const step of BEYOND_STEPS_MILES) {
+          // BUG-450: the walk's time budget, in total — a
+          // step that would start past it never starts.
+          if (Date.now() - beyondStartedAt > BEYOND_BUDGET_MS) break;
+          // BUG-450: the step's candidate cap — a step
+          // whose prefilter already holds more candidates
+          // than the cap can cheaply serve never runs.
+          const candidates = await beyondCandidateCount(layer, latitude, longitude, step);
+          if (candidates > BEYOND_CANDIDATE_CAP) break;
           const rows = await nearestRows(layer, latitude, longitude, step);
           const hits = rows.filter((row) => row.miles > RADIUS_MILES && row.miles <= step);
           if (hits.length > 0) {

@@ -117,8 +117,17 @@ test.describe("results page — smoke", () => {
       await expect(pills.nth(4)).toContainText("8 of 10");
       await expect(page.locator(".results-strip .place-row__miles")).toHaveCount(0);
 
-      // The D9 short form, verbatim, beside the results.
-      await expect(page.locator(".results-disclaimer-short")).toHaveText(DISCLAIMER_SHORT_FORM);
+      // The D9 short form, verbatim, at the foot in
+      // small print directly above the closing block
+      // (founder ruling, 9 Dec 2026).
+      const shortForm = page.locator(".results-disclaimer-short");
+      await expect(shortForm).toHaveText(DISCLAIMER_SHORT_FORM);
+      await expect(shortForm).toHaveCSS("color", "rgb(91, 107, 102)");
+      const closingPreviousClass = await page.evaluate(() => {
+        const closing = document.querySelector(".results-disclaimer-closing");
+        return closing?.previousElementSibling?.className ?? "";
+      });
+      expect(closingPreviousClass).toBe("results-disclaimer-short");
 
       // Family Checks opens by default.
       await expect(page.getByRole("tab", { name: "Family Checks" })).toHaveAttribute(

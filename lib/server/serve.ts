@@ -35,7 +35,7 @@ import {
   type DistrictCheckingGroupPayload,
   type DistrictCheckingRowKey,
 } from "../district-checking";
-import { buildFloodBundle, createFloodSource } from "../flood";
+import { buildFloodBundle, createFloodSource, type FloodProgressLayer } from "../flood";
 import { buildNearbyBundle, createNearbySource, reportListSizeFor } from "../nearby";
 import { buildShortBundle } from "../short-bundle";
 import {
@@ -369,6 +369,16 @@ export async function checkNearby(resolution: AddressResolution) {
 export async function checkFlood(resolution: AddressResolution) {
   const brains = createCachedBrains(getDbPool());
   return brains.buildFloodBundle(resolution);
+}
+
+// The safety row's per-layer progress (founder ruling,
+// 9 Dec 2026): one layer's settlement from the same staged
+// build the flood part reads — the checking screen's
+// per-layer parts join the build the flood part and the
+// streamed results share, never a second build.
+export async function checkFloodLayer(resolution: AddressResolution, layer: FloodProgressLayer) {
+  const brains = createCachedBrains(getDbPool());
+  return brains.floodLayerProgress(resolution, layer);
 }
 
 // The crime part (BUG-144): the crime bundle, plus the

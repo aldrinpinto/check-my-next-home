@@ -27,9 +27,13 @@ import {
   createFloodSource,
   createFloodWarningSource,
   nationOf,
+  startFloodBuild,
+  type FloodBuild,
   type FloodBundle,
   type FloodBundleOptions,
   type FloodDataSource,
+  type FloodLayerProgress,
+  type FloodProgressLayer,
 } from "./flood";
 import {
   buildNearbyBundle,
@@ -916,14 +920,157 @@ export async function buildCrimeBundleCached(
   });
 }
 
-export async function buildFloodBundleCached(
+// ------------------------------------------------------------------
+// The staged flood build behind the cache (the district
+// screen's BUG-171 pattern, brought to the flood bundle):
+// the registry holds the build itself, not just its
+// bundle promise, so the checking screen's per-layer
+// parts join the same single flight as the streamed
+// results and settle layer by layer. One build, one
+// filing, per postcode — the per-layer endpoints never
+// start a second build. The registry is anchored to
+// globalThis (the sold-prices loads' pattern) because
+// the serving runtime does not share one module instance
+// between routes. A caller joins the in-flight build and
+// receives the very build the first caller started. The
+// entry evicts itself when the bundle settles, success or
+// failure alike: the next serve takes the ordinary cache
+// path, and a failed build is retried by the next serve
+// exactly as before.
+// One softening, stated plainly: two serves that join
+// one build share the first caller's live-warnings
+// composition — the cache-hit path still refreshes the
+// warnings on every serve, and a shared build is by
+// definition one serve moment. A second softening, also
+// stated: the registry key carries no version (the
+// district registry's shape, not serveCached's
+// version-keyed flight) — a filing that lands while a
+// build runs moves the next read's version and busts the
+// entry the build writes, exactly as a filing landing
+// during serveCached's compute does.
+// ------------------------------------------------------------------
+const floodBuildsGlobal = globalThis as typeof globalThis & {
+  __cmnhFloodBuilds?: Map<string, FloodBuild>;
+};
+
+function floodBuildsInFlight(): Map<string, FloodBuild> {
+  floodBuildsGlobal.__cmnhFloodBuilds ??= new Map();
+  return floodBuildsGlobal.__cmnhFloodBuilds;
+}
+
+export function floodBuildFor(
   resolution: AddressResolution,
   source: FloodDataSource,
   cache: BundleCache,
   options: FloodBundleOptions = {},
-): Promise<FloodBundle> {
+): FloodBuild {
+  // Rung 3/4 never touch the cache (buildFloodBundleCached's
+  // bypass, kept): the staged build answers the named state
+  // directly, with no registry entry to evict.
   if (resolution.rung === 3 || resolution.rung === 4)
-    return buildFloodBundle(resolution, source, options);
+    return startFloodBuild(resolution, source, options);
+  const key = `flood:${resolution.directory.postcode}:${resolution.rung}`;
+  const inFlight = floodBuildsInFlight();
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+  const build = startFloodBuildCached(resolution, source, cache, options);
+  inFlight.set(key, build);
+  const evict = () => {
+    if (inFlight.get(key) === build) inFlight.delete(key);
+  };
+  void build.bundle.then(evict, evict);
+  return build;
+}
+
+// A build whose every promise derives from one filed bundle
+// (the cache-hit path): the layers were computed when the
+// entry was filed, so each layer answers done at once, and
+// the bundle is the stored answer (its live warnings
+// composed fresh by the caller, as ever).
+function floodBuildFromBundle(bundle: FloodBundle): FloodBuild {
+  const done = Promise.resolve({ state: "done" }) as Promise<FloodLayerProgress>;
+  return {
+    layers: {
+      flood_zone: done,
+      rofrs: done,
+      rofsw: done,
+      defences: done,
+      rofrs_cc: done,
+      rofsw_cc: done,
+    },
+    bundle: Promise.resolve(bundle),
+  };
+}
+
+// The M6.22 shape contract, in the established pattern:
+// a stored served entry written before the step lacks the
+// liveWarnings key entirely, so it degrades to a recompute
+// rather than serving the block's absence as current. (The
+// stored value is null by design — the key's presence is
+// the contract.) The defences key (M6.27) extends the same
+// contract: a pre-M6.27 entry carries no defences block and
+// degrades to a recompute; the stored form KEEPS the block
+// (it is filed data, unlike the live warnings), so presence
+// is again the whole test. The climate key (M6.28) extends
+// it once more, identically: a pre-M6.28 entry carries no
+// climate block and recomputes; the stored form keeps the
+// block whole (filed data, serve-time-stable). The maps key
+// (M8.3) extends it a third time, identically: a pre-M8.3
+// entry carries no map geometry and recomputes; the stored
+// form keeps the geometry whole. The maps.streetRead marker
+// (BUG-116) extends it a fourth time: a bundle stored before
+// the banded wide street read carries maps without the
+// marker, so it recomputes rather than serving its starved
+// outer streets — the cache-version move the fix requires.
+function floodShapeOk(bundle: unknown): boolean {
+  if (typeof bundle !== "object" || bundle === null) return false;
+  const b = bundle as { kind?: unknown; flood?: unknown };
+  if (b.kind !== "flood") return true;
+  const flood = b.flood as Record<string, unknown> | null | undefined;
+  if (!flood || flood.state !== "served") return true;
+  const maps = flood.maps as Record<string, unknown> | null | undefined;
+  return (
+    "liveWarnings" in flood &&
+    "defences" in flood &&
+    "climate" in flood &&
+    "maps" in flood &&
+    !!maps &&
+    typeof maps === "object" &&
+    "streetRead" in maps
+  );
+}
+
+// The live-warnings block (M6.22, decision D42) is never
+// stored: the entry holds the filed answer with the block
+// stripped to null, and the block is composed fresh on
+// every serve — the crime stale-line pattern, one step
+// further (crime's line is recomputed from stored fields;
+// flood's block is re-fetched from the live feed). A bundle
+// cached before a warning is raised serves the warning on
+// its next read; a lapsed warning disappears with no cache
+// write in between.
+function floodStorable(bundle: FloodBundle): unknown {
+  return bundle.kind === "flood" && bundle.flood.state === "served"
+    ? { ...bundle, flood: { ...bundle.flood, liveWarnings: null } }
+    : bundle;
+}
+
+// The cache probe stands in front of the build (the version
+// is read BEFORE the compute, the D29 discipline: a filing
+// that lands during the compute moves the next read's
+// version and busts the entry), so the returned build's
+// promises derive from an inner build that resolves once
+// the probe answers: a hit serves the stored bundle's
+// layers as done at once (its warnings composed fresh, as
+// ever); a miss starts the staged build and chains the
+// cache write onto its bundle exactly as the once-path
+// wrote it.
+function startFloodBuildCached(
+  resolution: Extract<AddressResolution, { rung: 1 | 2 }>,
+  source: FloodDataSource,
+  cache: BundleCache,
+  options: FloodBundleOptions = {},
+): FloodBuild {
   const now = options.now ?? new Date();
   // BUG-179: the live-warnings fetch starts here, at
   // request start, alongside the cache reads — the
@@ -948,85 +1095,85 @@ export async function buildFloodBundleCached(
           now,
         )
       : null;
-  return serveCached(cache, {
-    brain: "flood",
-    resolution,
-    homeKey: "",
-    kinds: ["flood", "not-covered"],
-    shareFlight: true,
-    compute: () =>
-      buildFloodBundle(resolution, source, {
-        ...options,
-        liveWarningsPromise: liveWarningsPromise ?? undefined,
-      }),
-    // Flood's per-layer not-filed states cache safely: the
-    // layers' filed counts are in the version's guards, so
-    // a first filing busts the entry whoever ran it.
-    cacheable: () => true,
-    // The live-warnings block (M6.22, decision D42) is
-    // never stored: the entry holds the filed answer with
-    // the block stripped to null, and the block is composed
-    // fresh on every serve — the crime stale-line pattern,
-    // one step further (crime's line is recomputed from
-    // stored fields; flood's block is re-fetched from the
-    // live feed). A bundle cached before a warning is
-    // raised serves the warning on its next read; a lapsed
-    // warning disappears with no cache write in between.
-    storable: (bundle) =>
-      bundle.kind === "flood" && bundle.flood.state === "served"
-        ? { ...bundle, flood: { ...bundle.flood, liveWarnings: null } }
-        : bundle,
-    onServe: async (bundle) => {
-      if (bundle.kind !== "flood" || bundle.flood.state !== "served" || !liveWarningsPromise)
-        return bundle;
-      return {
-        ...bundle,
-        flood: {
-          ...bundle.flood,
-          liveWarnings: await liveWarningsPromise,
-        },
-      };
-    },
-    // The M6.22 shape contract, in the established pattern:
-    // a stored served entry written before the step lacks
-    // the liveWarnings key entirely, so it degrades to a
-    // recompute rather than serving the block's absence as
-    // current. (The stored value is null by design — the
-    // key's presence is the contract.) The defences key
-    // (M6.27) extends the same contract: a pre-M6.27 entry
-    // carries no defences block and degrades to a recompute;
-    // the stored form KEEPS the block (it is filed data,
-    // unlike the live warnings), so presence is again the
-    // whole test. The climate key (M6.28) extends it once
-    // more, identically: a pre-M6.28 entry carries no
-    // climate block and recomputes; the stored form keeps
-    // the block whole (filed data, serve-time-stable). The
-    // maps key (M8.3) extends it a third time, identically:
-    // a pre-M8.3 entry carries no map geometry and
-    // recomputes; the stored form keeps the geometry whole.
-    // The maps.streetRead marker (BUG-116) extends it a
-    // fourth time: a bundle stored before the banded wide
-    // street read carries maps without the marker, so it
-    // recomputes rather than serving its starved outer
-    // streets — the cache-version move the fix requires.
-    shapeOk: (bundle) => {
-      if (typeof bundle !== "object" || bundle === null) return false;
-      const b = bundle as { kind?: unknown; flood?: unknown };
-      if (b.kind !== "flood") return true;
-      const flood = b.flood as Record<string, unknown> | null | undefined;
-      if (!flood || flood.state !== "served") return true;
-      const maps = flood.maps as Record<string, unknown> | null | undefined;
-      return (
-        "liveWarnings" in flood &&
-        "defences" in flood &&
-        "climate" in flood &&
-        "maps" in flood &&
-        !!maps &&
-        typeof maps === "object" &&
-        "streetRead" in maps
+  const inner: Promise<FloodBuild> = (async () => {
+    const version = await cache.versionFor("flood", resolution);
+    if (version !== null) {
+      const entry = await cache.readEntry(
+        resolution.directory.postcode,
+        "flood",
+        resolution.rung,
+        "",
       );
+      if (
+        entry &&
+        versionsEqual(entry.version, version) &&
+        keyAgreement(
+          entry.bundle,
+          ["flood", "not-covered"],
+          resolution.directory.postcode,
+          resolution.rung,
+        ) &&
+        floodShapeOk(entry.bundle)
+      ) {
+        const stored = entry.bundle as FloodBundle;
+        if (stored.kind === "flood" && stored.flood.state === "served" && liveWarningsPromise) {
+          return floodBuildFromBundle({
+            ...stored,
+            flood: { ...stored.flood, liveWarnings: await liveWarningsPromise },
+          });
+        }
+        return floodBuildFromBundle(stored);
+      }
+    }
+
+    const fresh = startFloodBuild(resolution, source, {
+      ...options,
+      liveWarningsPromise: liveWarningsPromise ?? undefined,
+    });
+    const bundle = fresh.bundle.then(async (built) => {
+      if (version !== null) {
+        await cache.writeEntry(
+          resolution.directory.postcode,
+          "flood",
+          resolution.rung,
+          "",
+          version,
+          floodStorable(built),
+        );
+      }
+      return built;
+    });
+    return { layers: fresh.layers, bundle };
+  })();
+  const derive = <T>(pick: (build: FloodBuild) => Promise<T>): Promise<T> => {
+    const promise = inner.then(pick);
+    void promise.catch(() => {});
+    return promise;
+  };
+  return {
+    layers: {
+      flood_zone: derive((build) => build.layers.flood_zone),
+      rofrs: derive((build) => build.layers.rofrs),
+      rofsw: derive((build) => build.layers.rofsw),
+      defences: derive((build) => build.layers.defences),
+      rofrs_cc: derive((build) => build.layers.rofrs_cc),
+      rofsw_cc: derive((build) => build.layers.rofsw_cc),
     },
-  });
+    bundle: derive((build) => build.bundle),
+  };
+}
+
+export async function buildFloodBundleCached(
+  resolution: AddressResolution,
+  source: FloodDataSource,
+  cache: BundleCache,
+  options: FloodBundleOptions = {},
+): Promise<FloodBundle> {
+  // The cached builder is the staged build's bundle
+  // promise — every flood caller, the checking screen's
+  // parts and the streamed results alike, joins one
+  // build per postcode.
+  return floodBuildFor(resolution, source, cache, options).bundle;
 }
 
 export async function buildNearbyBundleCached(
@@ -1482,6 +1629,14 @@ export interface CachedBrains {
     options?: CrimeBundleOptions,
   ): Promise<CrimeBundle>;
   buildFloodBundle(resolution: AddressResolution): Promise<FloodBundle>;
+  // One layer's progress from the same staged build the
+  // bundle comes from — the checking screen's per-layer
+  // parts join the build the flood part and the streamed
+  // results share, never a second build.
+  floodLayerProgress(
+    resolution: AddressResolution,
+    layer: FloodProgressLayer,
+  ): Promise<FloodLayerProgress>;
   buildNearbyBundle(
     resolution: AddressResolution,
     options?: NearbyBundleOptions,
@@ -1509,6 +1664,10 @@ export function createCachedBrains(db: AddressQueryable): CachedBrains {
       buildFloodBundleCached(resolution, floodSource, cache, {
         warningSource: floodWarningSource,
       }),
+    floodLayerProgress: (resolution, layer) =>
+      floodBuildFor(resolution, floodSource, cache, {
+        warningSource: floodWarningSource,
+      }).layers[layer],
     buildNearbyBundle: (resolution, options) =>
       buildNearbyBundleCached(resolution, nearbySource, cache, options),
     buildAreaBundle: (resolution) => buildAreaBundleCached(resolution, areaSource, cache),

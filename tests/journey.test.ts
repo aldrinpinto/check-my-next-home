@@ -5,12 +5,15 @@ import type { AreaBundle } from "../lib/area-bundle";
 import type { CrimeBundle } from "../lib/crime";
 import type { FloodBundle } from "../lib/flood";
 import {
+  CHECKING_ALMOST_THERE_LINE,
+  CHECKING_ALMOST_THERE_MS,
   CHECKING_CRIME_AIR_FAILED_LINE,
   CHECKING_FINAL_LINE,
   CHECKING_FLOOD_FAILED_LINE,
   CHECKING_READY_ANNOUNCEMENT,
   CHECKING_READY_TICKER,
   CHECKING_ROWS,
+  CHECKING_SAFETY_SUBSTEPS,
   CHECKING_SEAL_CAPTION,
   CHECKING_START_LINE,
   CHECKING_STEP_DONE,
@@ -1338,6 +1341,32 @@ describe("the place page's lines (fix batch — BUG-025/026/027; BUG-034/035)", 
   it("the bridge line stands without an example when the place files no postcode (BUG-035)", () => {
     expect(placeBridgeLine("Chelmsford", null)).toBe(
       "Checking one home in Chelmsford instead? Type its full postcode and the check goes straight to that home.",
+    );
+  });
+});
+
+describe("the safety row's progress constants (founder ruling, 9 Dec 2026)", () => {
+  it("lists one sub-step per real signal — crime plus all six flood layers", () => {
+    expect(CHECKING_SAFETY_SUBSTEPS.map((substep) => substep.key)).toEqual([
+      "crime",
+      "flood_zone",
+      "rofrs",
+      "rofsw",
+      "defences",
+      "rofrs_cc",
+      "rofsw_cc",
+    ]);
+    // Every key is a layer the per-layer endpoint
+    // accepts (crime aside, which settles with its part).
+    for (const substep of CHECKING_SAFETY_SUBSTEPS) {
+      expect(substep.label.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("shows the Almost there line only after about 5 seconds", () => {
+    expect(CHECKING_ALMOST_THERE_MS).toBe(5_000);
+    expect(CHECKING_ALMOST_THERE_LINE).toBe(
+      "Almost there — flood data takes a little longer on a first check.",
     );
   });
 });

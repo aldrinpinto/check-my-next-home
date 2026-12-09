@@ -675,10 +675,18 @@ describe("flood — the database source", () => {
 
   it("searches outward in bounded steps for the beyond edge when nothing is within the radius", async () => {
     let distinctOnCalls = 0;
+    let beyondCountCalls = 0;
     const db = {
       async query(text: string) {
         if (text.includes("LIMIT 1"))
           return { rows: [{ source_name: ROFRS_SOURCE, source_date: "2026-11-03" }] };
+        // BUG-450: the beyond walk counts its candidates
+        // before a step runs — a small count here, so the
+        // walk proceeds to the 10-mile hit below.
+        if (text.includes("count(*)") && text.includes("ST_DWithin")) {
+          beyondCountCalls += 1;
+          return { rows: [{ n: 12 }] };
+        }
         if (text.includes("count(*)")) return { rows: [{ n: 249019 }] };
         if (text.includes("ST_Covers")) return { rows: [] };
         if (text.includes("DISTINCT ON")) {
@@ -696,6 +704,9 @@ describe("flood — the database source", () => {
     expect(result.nearestWithin).toEqual([]);
     expect(result.nearestBeyond).toEqual({ riskLabel: "Low", detail: ">0 m", miles: 7.5 });
     expect(distinctOnCalls).toBe(3);
+    // The guard counted before each attempted step: the
+    // 5-mile miss and the 10-mile hit.
+    expect(beyondCountCalls).toBe(2);
   });
 
   it("short-circuits an unfiled layer: no geometry queries are issued", async () => {

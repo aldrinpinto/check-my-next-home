@@ -92,10 +92,34 @@ test.describe("calculators — regression (M7.10)", () => {
       await expect(stampDutyCard(page).locator(".calculator-card__result")).toHaveText(
         "£19,450 on top of the price.",
       );
+      // The answer is a distinct panel directly under the
+      // button, with the duty figure as its headline
+      // (founder ruling, 9 Dec 2026).
+      const sdPanel = stampDutyCard(page).locator(".calculator-card__result-panel");
+      await expect(sdPanel).toBeVisible();
+      await expect(sdPanel.locator(".calculator-card__result-figure")).toHaveText("£19,450");
+      // The relief line and the source link sit in the
+      // small-print footnote block: smaller type, muted.
+      const sdSmall = stampDutyCard(page).locator(".calculator-card__small");
+      await expect(sdSmall.first()).toHaveCSS("font-size", "11.52px");
+      await expect(sdSmall.first()).toHaveCSS("color", "rgb(91, 107, 102)");
+      await expect(stampDutyCard(page).getByRole("link", { name: /GOV\.UK/ })).toHaveCSS(
+        "color",
+        "rgb(91, 107, 102)",
+      );
 
       await mortgageCard(page).getByRole("button", { name: "Calculate monthly payment" }).click();
       await expect(mortgageCard(page).locator(".calculator-card__result")).toContainText(
         "£2,455.37 a month, repayment.",
+      );
+      const mortgagePanel = mortgageCard(page).locator(".calculator-card__result-panel");
+      await expect(mortgagePanel).toBeVisible();
+      await expect(mortgagePanel.locator(".calculator-card__result-figure")).toHaveText(
+        "£2,455.37 a month",
+      );
+      await expect(mortgageCard(page).locator(".calculator-card__small").first()).toHaveCSS(
+        "color",
+        "rgb(91, 107, 102)",
       );
     },
   );

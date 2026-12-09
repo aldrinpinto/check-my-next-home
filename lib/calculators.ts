@@ -16,6 +16,11 @@ export const MORTGAGE_DEFAULT_TERM_YEARS = 25;
 export interface MortgageResult {
   loan: number;
   monthly: number;
+  // The monthly figure in its shown form ("2,455.37") —
+  // the sentence and the result panel's headline read the
+  // same string, so the figure can never drift between
+  // them (BUG-262's two-decimals rule lives here, once).
+  monthlyText: string;
   sentence: string;
 }
 
@@ -34,7 +39,7 @@ export function mortgageMonthly(
 ): MortgageResult {
   const loan = Math.max(0, Math.round(price - deposit));
   const months = Math.max(0, Math.round(years * 12));
-  if (loan === 0 || months === 0) return { loan, monthly: 0, sentence: "" };
+  if (loan === 0 || months === 0) return { loan, monthly: 0, monthlyText: "0.00", sentence: "" };
   const r = ratePct / 100 / 12;
   const raw = r === 0 ? loan / months : (loan * r) / (1 - Math.pow(1 + r, -months));
   const monthly = Math.round(raw * 100) / 100;
@@ -45,6 +50,7 @@ export function mortgageMonthly(
   return {
     loan,
     monthly,
+    monthlyText,
     sentence: `On a loan of £${loan.toLocaleString("en-GB")} (£${Math.round(price).toLocaleString("en-GB")} price less £${Math.round(deposit).toLocaleString("en-GB")} deposit) at ${ratePct}% over ${years} years: £${monthlyText} a month, repayment.`,
   };
 }

@@ -42,7 +42,7 @@
 import type { AddressResolution } from "./address";
 import type { AreaBundle } from "./area-bundle";
 import type { CrimeBundle } from "./crime";
-import type { FloodBundle, ServedFloodLayer } from "./flood";
+import type { FloodBundle, FloodProgressLayer, ServedFloodLayer } from "./flood";
 import {
   servingRadiusMiles,
   type CategoryAnswer,
@@ -375,6 +375,38 @@ export const CHECKING_ROWS = [
 export const CHECKING_ROW_MS = 720;
 export const CHECKING_ADVANCE_MS = 600;
 export const CHECKING_RESULTS_WAIT_MS = 15_000;
+
+// The last row's real progress (founder ruling, 9 Dec
+// 2026): while Safety & surroundings runs, it shows the
+// work landing — one sub-step per real signal, never a
+// timer. Crime completes when the crime part settles;
+// each flood sub-step completes when its layer's read
+// lands, through the flood part's per-layer endpoints.
+// The wording follows the draft sample the founder
+// approved; the flood layer names are the live layer
+// titles' short forms (lib/flood.ts's LAYER_SPECS and
+// CLIMATE_SPECS), the climate two carrying the scenario
+// word that tells them apart.
+export type CheckingSafetySubstepKey = "crime" | FloodProgressLayer;
+export interface CheckingSafetySubstep {
+  key: CheckingSafetySubstepKey;
+  label: string;
+}
+export const CHECKING_SAFETY_SUBSTEPS: readonly CheckingSafetySubstep[] = [
+  { key: "crime", label: "Crime: counting 12 months of Police.uk records" },
+  { key: "flood_zone", label: "Flood: reading flood zones" },
+  { key: "rofrs", label: "Flood: rivers & sea" },
+  { key: "rofsw", label: "Flood: surface water" },
+  { key: "defences", label: "Flood: defences" },
+  { key: "rofrs_cc", label: "Flood: rivers & sea — climate scenario" },
+  { key: "rofsw_cc", label: "Flood: surface water — climate scenario" },
+];
+// The reassurance line, shown only once the last row has
+// been running this long — so it never appears on a quick
+// repeat check, where the row is done before it could.
+export const CHECKING_ALMOST_THERE_LINE =
+  "Almost there — flood data takes a little longer on a first check.";
+export const CHECKING_ALMOST_THERE_MS = 5_000;
 
 export type CheckingRowKey = (typeof CHECKING_ROWS)[number]["key"];
 

@@ -4,6 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import {
   CHECKING_ADVANCE_MS,
+  CHECKING_ALMOST_THERE_LINE,
+  CHECKING_ALMOST_THERE_MS,
   CHECKING_FINAL_LINE,
   CHECKING_INTRO,
   CHECKING_READY_ANNOUNCEMENT,
@@ -11,6 +13,7 @@ import {
   CHECKING_RESULTS_WAIT_MS,
   CHECKING_ROWS,
   CHECKING_ROW_MS,
+  CHECKING_SAFETY_SUBSTEPS,
   CHECKING_SEAL_CAPTION,
   CHECKING_START_LINE,
   CHECKING_STEP_DONE,
@@ -23,6 +26,7 @@ import {
   type CheckingGroupResult,
   type CheckingNearbyPayload,
   type CheckingPart,
+  type CheckingSafetySubstepKey,
   type CheckingSegment,
 } from "../lib/journey";
 import { RESULTS_READY_EVENT, readResultsReadyFlag, resultsReadyKey } from "../lib/results-ready";
@@ -64,12 +68,29 @@ import { fireJourneyEvent } from "./JourneyBeacon";
 // the D29 cache the server-rendered results behind this
 // screen read.
 //
+// The last group's own progress (founder ruling, 9 Dec
+// 2026): while Safety & surroundings runs, the row shows
+// the work landing — one sub-step per real signal. The
+// crime sub-step completes when the crime part settles;
+// each flood sub-step completes when its layer's read
+// lands, through one /api/check/flood-layer call per
+// layer, fired with the parts and joining the same staged
+// flood build the flood part and the streamed results
+// share. The bar is done sub-steps out of seven — never
+// time-based — and the elapsed seconds are the row's
+// measured running time. A layer call that fails leaves
+// its sub-step pending; the row still completes on the
+// flood part's settlement, so a failed progress call can
+// never stall the screen (BUG-003).
+//
 // Accessibility: the role="status" region renders from the
 // first paint and announces milestones only — each group's
 // completion and the final CHECKED beat — never progress
 // percentages. The seal is decorative (aria-hidden): its
 // information is the feed's, and the final beat is the
-// announcement.
+// announcement. The safety row's progress bar is visual
+// only: it carries its value for inspection, but the live
+// region still announces milestones only.
 //
 // M7.14 counting: the mount is the check's start
 // (check_started, rung from the journey), and a part call
@@ -146,6 +167,21 @@ export default function CheckingScreen({
   // have resolved (the beacon fired) — the reveal's
   // third gate, beside the seal and the settlements.
   const [resultsReady, setResultsReady] = useState(false);
+  // The safety row's flood sub-steps, each landed by its
+  // own layer call (the crime sub-step needs no state —
+  // it completes when the crime part settles, derived
+  // below from parts.crime).
+  const [safetyLayersDone, setSafetyLayersDone] = useState<
+    Partial<Record<CheckingSafetySubstepKey, boolean>>
+  >({});
+  // The active row's elapsed clock: the mount starts the
+  // first row's clock, and the pacing timer restarts it
+  // as each row completes; the ticker below re-renders
+  // every 100ms so the seconds shown are live. The clock
+  // is display only — no pacing or settlement reads it,
+  // so it can never move the check.
+  const [activeSinceMs, setActiveSinceMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // BUG-320: a forward navigation back to this screen
   // must not re-run the check — the bundles are cached
@@ -239,6 +275,33 @@ export default function CheckingScreen({
     void settle("area", (body) => parseCheckingPartValue("area", body)).then((part) => {
       if (!cancelled) setParts((prev) => ({ ...prev, area: part }));
     });
+    // The safety row's flood sub-steps: one call per
+    // layer, fired with the parts, each settling when its
+    // layer's read lands on the staged build. A call that
+    // fails — an error status, an unreadable body, a
+    // network failure — leaves its sub-step pending: the
+    // row still completes on the flood part's settlement,
+    // and no page_error fires — the part call is the check
+    // request; the layer calls are its progress, not its
+    // substance.
+    for (const substep of CHECKING_SAFETY_SUBSTEPS) {
+      if (substep.key === "crime") continue;
+      void (async () => {
+        try {
+          const response = await fetch(
+            `/api/check/flood-layer?${params.toString()}&layer=${substep.key}`,
+          );
+          if (!response.ok) return;
+          const body: unknown = await response.json().catch(() => null);
+          if (!body || typeof body !== "object") return;
+          const state = (body as { state?: unknown }).state;
+          if (state !== "done" && state !== "not-applicable") return;
+          if (!cancelled) setSafetyLayersDone((prev) => ({ ...prev, [substep.key]: true }));
+        } catch {
+          return;
+        }
+      })();
+    }
     return () => {
       cancelled = true;
     };
@@ -271,6 +334,38 @@ export default function CheckingScreen({
     parts.area !== undefined;
   const sealed = doneCount >= CHECKING_ROWS.length;
 
+  // The active row's elapsed ticker: re-renders every
+  // 100ms while the screen stands, so the seconds shown
+  // are live. Display only — nothing reads it.
+  useEffect(() => {
+    if (complete || sealed) return;
+    const id = setInterval(() => setNowMs(Date.now()), 100);
+    return () => clearInterval(id);
+  }, [complete, sealed]);
+
+  // The safety row's progress, derived from the real
+  // settlements: the crime sub-step completes when the
+  // crime part settles, each flood sub-step when its
+  // layer call answers done (or not-applicable, where
+  // the build serves a named state with no layer reads).
+  const isSafetySubstepDone = (key: CheckingSafetySubstepKey): boolean =>
+    key === "crime" ? parts.crime !== undefined : safetyLayersDone[key] === true;
+  const safetyDoneCount = CHECKING_SAFETY_SUBSTEPS.filter((substep) =>
+    isSafetySubstepDone(substep.key),
+  ).length;
+  const currentSafetySubstep = CHECKING_SAFETY_SUBSTEPS.find(
+    (substep) => !isSafetySubstepDone(substep.key),
+  );
+  // The tail line: every layer has landed and the bundle
+  // is composing its maps and live warnings — the row
+  // completes the moment the flood part settles.
+  const currentSafetyLabel = currentSafetySubstep
+    ? currentSafetySubstep.label
+    : "Finishing the flood answer…";
+  const safetyActive = !sealed && CHECKING_ROWS[doneCount]?.key === "safety";
+  const safetyElapsedMs = safetyActive ? Math.max(0, nowMs - activeSinceMs) : 0;
+  const safetyElapsedText = `${(safetyElapsedMs / 1000).toFixed(1)}s`;
+
   // The pacing: the next group completes CHECKING_ROW_MS
   // after the previous one, and only once its own outcome
   // exists (its parts have settled). The timer is the
@@ -279,7 +374,11 @@ export default function CheckingScreen({
     if (sealed) return;
     const key = CHECKING_ROWS[doneCount].key;
     if (!outcomes[key]) return;
-    const timer = setTimeout(() => setDoneCount((count) => count + 1), CHECKING_ROW_MS);
+    const timer = setTimeout(() => {
+      setDoneCount((count) => count + 1);
+      // The next row's clock starts as it becomes active.
+      setActiveSinceMs(Date.now());
+    }, CHECKING_ROW_MS);
     return () => clearTimeout(timer);
   }, [doneCount, outcomes, sealed]);
 
@@ -447,6 +546,32 @@ export default function CheckingScreen({
                   <span className="checking__row-main">
                     <span className="checking__row-label">{row.label}</span>
                     <span className="checking__row-state">{stateText}</span>
+                    {row.key === "safety" && active && (
+                      <span className="checking__row-progress-block">
+                        <span
+                          className="checking__row-progress"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={CHECKING_SAFETY_SUBSTEPS.length}
+                          aria-valuenow={safetyDoneCount}
+                          aria-label="Safety check progress"
+                        >
+                          <span
+                            className="checking__row-progress-fill"
+                            style={{
+                              width: `${(safetyDoneCount / CHECKING_SAFETY_SUBSTEPS.length) * 100}%`,
+                            }}
+                          />
+                        </span>
+                        <span className="checking__row-sub">
+                          <span>{currentSafetyLabel}</span>
+                          <b>{safetyElapsedText}</b>
+                        </span>
+                        {safetyElapsedMs >= CHECKING_ALMOST_THERE_MS && (
+                          <span className="checking__row-almost">{CHECKING_ALMOST_THERE_LINE}</span>
+                        )}
+                      </span>
+                    )}
                     <span className="checking__row-source">{row.source}</span>
                   </span>
                 </li>

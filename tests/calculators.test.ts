@@ -27,8 +27,22 @@ describe("calculators — mortgage (T-WEB-12)", () => {
     const result = mortgageMonthly(588995, 147249, 4.5, 25);
     expect(result.loan).toBe(441746);
     expect(result.monthly).toBe(2455.37);
+    // The headline figure reads the same string as the
+    // sentence, never a second formatting (BUG-262).
+    expect(result.monthlyText).toBe("2,455.37");
     expect(result.sentence).toBe(
       "On a loan of £441,746 (£588,995 price less £147,249 deposit) at 4.5% over 25 years: £2,455.37 a month, repayment.",
+    );
+  });
+
+  it("the founder's screenshot figures: £67,200 price, 25% deposit, £280.14 a month on a £50,400 loan", () => {
+    expect(defaultDeposit(67200)).toBe(16800);
+    const result = mortgageMonthly(67200, 16800, 4.5, 25);
+    expect(result.loan).toBe(50400);
+    expect(result.monthly).toBe(280.14);
+    expect(result.monthlyText).toBe("280.14");
+    expect(result.sentence).toBe(
+      "On a loan of £50,400 (£67,200 price less £16,800 deposit) at 4.5% over 25 years: £280.14 a month, repayment.",
     );
   });
 

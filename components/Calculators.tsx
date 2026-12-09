@@ -23,6 +23,7 @@ import {
   stampDuty,
   stampDutyFraming,
   type BuyerKind,
+  type MortgageResult,
 } from "../lib/calculators";
 import type { Nation } from "../lib/journey";
 import { Button, TextField } from "./kit";
@@ -48,10 +49,46 @@ import { Button, TextField } from "./kit";
 // step's prompt line as the result. G5 — the deposit shows
 // its share of the current price beside the £ box (the
 // TextField hint), display only.
+//
+// The result panel (founder ruling, 9 Dec 2026): the
+// calculated answer is a distinct panel directly under
+// its button, with the figure as the headline — so it
+// reads as the button's answer, never as body text. The
+// wording is identical: the panel carries the figure
+// (the mortgage's monthly figure, the stamp duty
+// figure) as its headline and the full sentence verbatim
+// underneath it; the maths and the copy are untouched.
+// The surround is the Master's own (Sample 3, v113:
+// the pale green-grey panel, aria-live polite); the
+// disclaimers wear the site's fine print (0.72rem,
+// muted). With no valid price there is no figure, so
+// the panel carries the prompt line alone (G4,
+// unchanged).
 
 function num(value: string): number {
   const parsed = Number(value.replace(/[^0-9.]/g, ""));
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+// A card's calculated answer: the headline figure and
+// the full sentence, verbatim. The headline is null
+// where there is no figure — the empty-price prompt.
+interface CalcResult {
+  headline: string | null;
+  sentence: string;
+}
+
+function mortgageResult(price: number, deposit: number, rate: number, term: number): CalcResult {
+  if (!(price > 0)) return { headline: null, sentence: EMPTY_PRICE_PROMPT };
+  const result: MortgageResult = mortgageMonthly(price, deposit, rate, term);
+  return { headline: `£${result.monthlyText} a month`, sentence: result.sentence };
+}
+
+function stampDutyResult(price: number, buyer: BuyerKind): CalcResult {
+  if (!(price > 0)) return { headline: null, sentence: EMPTY_PRICE_PROMPT };
+  const duty = stampDuty(price, buyer);
+  const figure = `£${duty.toLocaleString("en-GB")}`;
+  return { headline: figure, sentence: `${figure} on top of the price.` };
 }
 
 export default function Calculators({
@@ -67,11 +104,11 @@ export default function Calculators({
   );
   const [rate, setRate] = useState(String(MORTGAGE_DEFAULT_RATE_PCT));
   const [term, setTerm] = useState(String(MORTGAGE_DEFAULT_TERM_YEARS));
-  const [mortgageSentence, setMortgageSentence] = useState<string | null>(null);
+  const [mortgageResultState, setMortgageResult] = useState<CalcResult | null>(null);
 
   const [sdPrice, setSdPrice] = useState(lastSalePrice ? String(lastSalePrice) : "");
   const [buyer, setBuyer] = useState<BuyerKind>("moving");
-  const [sdSentence, setSdSentence] = useState<string | null>(null);
+  const [sdResult, setSdResult] = useState<CalcResult | null>(null);
 
   const framingDuty = stampDuty(lastSalePrice ?? 0, "moving");
   const depositShare = depositShareLine(num(price), num(deposit));
@@ -104,7 +141,7 @@ export default function Calculators({
             value={price}
             onChange={(e) => {
               setPrice(e.target.value);
-              setMortgageSentence(null);
+              setMortgageResult(null);
             }}
           />
           <TextField
@@ -115,7 +152,7 @@ export default function Calculators({
             value={deposit}
             onChange={(e) => {
               setDeposit(e.target.value);
-              setMortgageSentence(null);
+              setMortgageResult(null);
             }}
           />
           <TextField
@@ -125,7 +162,7 @@ export default function Calculators({
             value={rate}
             onChange={(e) => {
               setRate(e.target.value);
-              setMortgageSentence(null);
+              setMortgageResult(null);
             }}
           />
           <TextField
@@ -135,22 +172,25 @@ export default function Calculators({
             value={term}
             onChange={(e) => {
               setTerm(e.target.value);
-              setMortgageSentence(null);
+              setMortgageResult(null);
             }}
           />
           <Button
             type="button"
             onClick={() =>
-              setMortgageSentence(
-                num(price) > 0
-                  ? mortgageMonthly(num(price), num(deposit), num(rate), num(term)).sentence
-                  : EMPTY_PRICE_PROMPT,
-              )
+              setMortgageResult(mortgageResult(num(price), num(deposit), num(rate), num(term)))
             }
           >
             Calculate monthly payment
           </Button>
-          {mortgageSentence && <p className="calculator-card__result">{mortgageSentence}</p>}
+          {mortgageResultState && (
+            <div className="calculator-card__result-panel" aria-live="polite">
+              {mortgageResultState.headline && (
+                <p className="calculator-card__result-figure">{mortgageResultState.headline}</p>
+              )}
+              <p className="calculator-card__result">{mortgageResultState.sentence}</p>
+            </div>
+          )}
           <p className="calculator-card__small">{MORTGAGE_SMALL_PRINT}</p>
         </div>
         <div className="calculator-card">
@@ -174,7 +214,7 @@ export default function Calculators({
                 value={sdPrice}
                 onChange={(e) => {
                   setSdPrice(e.target.value);
-                  setSdSentence(null);
+                  setSdResult(null);
                 }}
               />
               <fieldset>
@@ -188,7 +228,7 @@ export default function Calculators({
                       checked={buyer === choice.key}
                       onChange={() => {
                         setBuyer(choice.key);
-                        setSdSentence(null);
+                        setSdResult(null);
                       }}
                     />{" "}
                     {choice.label}
@@ -197,17 +237,18 @@ export default function Calculators({
               </fieldset>
               <Button
                 type="button"
-                onClick={() =>
-                  setSdSentence(
-                    num(sdPrice) > 0
-                      ? `£${stampDuty(num(sdPrice), buyer).toLocaleString("en-GB")} on top of the price.`
-                      : EMPTY_PRICE_PROMPT,
-                  )
-                }
+                onClick={() => setSdResult(stampDutyResult(num(sdPrice), buyer))}
               >
                 Calculate stamp duty
               </Button>
-              {sdSentence && <p className="calculator-card__result">{sdSentence}</p>}
+              {sdResult && (
+                <div className="calculator-card__result-panel" aria-live="polite">
+                  {sdResult.headline && (
+                    <p className="calculator-card__result-figure">{sdResult.headline}</p>
+                  )}
+                  <p className="calculator-card__result">{sdResult.sentence}</p>
+                </div>
+              )}
               <p className="calculator-card__small">{STAMP_DUTY_SMALL_PRINT}</p>
               <p className="calculator-card__small">
                 <a href={STAMP_DUTY_RATES_URL} target="_blank" rel="noopener">

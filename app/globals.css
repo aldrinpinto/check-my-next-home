@@ -2765,6 +2765,58 @@ button.postio-row:hover {
   margin-top: 2px;
 }
 
+/* The last row's real progress (founder ruling, 9 Dec
+   2026): the bar copies the screen's own loadbar — the
+   sample's #E9E4D4 track, Forest fill — and the sub-line
+   mirrors the step line (muted words, Forest figure), so
+   the block reads as the screen's own, never a new
+   component. No dark mode exists in V1 (D44): these are
+   the checking screen's light tokens, and no new colour
+   is invented here. */
+.checking__row-progress-block {
+  display: block;
+  margin-top: 8px;
+}
+
+.checking__row-progress {
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: #e9e4d4;
+  overflow: hidden;
+}
+
+.checking__row-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--cmnh-forest);
+  transition: width 300ms ease;
+}
+
+.checking__row-sub {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 0.88rem;
+  color: var(--colour-muted);
+  margin-top: 4px;
+}
+
+.checking__row-sub b {
+  color: var(--cmnh-forest);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.checking__row-almost {
+  display: block;
+  font-size: 0.94rem;
+  color: var(--cmnh-forest);
+  font-weight: 600;
+  margin-top: 4px;
+}
+
 /* The closing line: held invisible until the seal stamps,
    so the layout never shifts at the reveal. */
 .checking__final {
@@ -2967,7 +3019,8 @@ button.postio-row:hover {
   }
   .checking__seal-seg,
   .checking__seal-badge,
-  .checking__progress-bar {
+  .checking__progress-bar,
+  .checking__row-progress-fill {
     transition: none;
   }
   /* The wider-area sweep's calm form: no shading
@@ -3098,14 +3151,21 @@ button.postio-row:hover {
   font-weight: 600;
 }
 
-/* The D9 short form beside the results (D66): a quiet
-   line under the summary strip, above the tabs. Retired
-   by the parity batch's item 16 and restored at CI #222
-   — the decisions (D9, D38, M7.4) govern over the
-   sample's HTML, whose stylesheet carries this class. */
+/* The D9 short form at the foot (D66; founder ruling,
+   9 Dec 2026): small print directly above the closing
+   block it introduces — the calculator disclaimers'
+   measure in this build (0.72rem, muted; BUG-150's
+   fine-print precedent), which is also the closing
+   block's own measure, so the footnote area reads as
+   one. It stood under the summary strip until this
+   ruling; the parity batch's item 16 and CI #222 history
+   stands — where the Final Design and a decision differ,
+   the decision governs. */
 .results-disclaimer-short {
-  font-size: var(--font-size-small);
-  margin-bottom: var(--space-5);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--colour-muted);
+  margin: var(--space-4) 0 var(--space-2);
 }
 
 /* The 'About these checks' strip (M7.12; a pull-down
@@ -5628,11 +5688,53 @@ a.picker__row {
   align-items: center;
 }
 .calculator-card__small {
-  font-size: var(--font-size-small);
+  /* The site's fine print (BUG-150's precedent: the
+     results surfaces' small print, 0.72rem, muted — it
+     read at body size before, as though it were a
+     finding; the Master's .calc-fineprint wears the same
+     measure). The calculator's old 0.875rem unmuted
+     read as body text — the founder's screenshot. */
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--colour-muted);
   margin: 0;
+}
+
+/* The footnote block reads as one small-print area: the
+   source links sit in the same muted measure as the
+   disclaimer beside them. */
+.calculator-card__small a {
+  color: var(--colour-muted);
 }
 .calculator-card__result {
   font-weight: 600;
+  margin: 0;
+}
+
+/* The result panel (founder ruling, 9 Dec 2026): the
+   calculated answer sits in its own panel directly under
+   its button. The surround is the Master's own (Sample 3,
+   v113): the pale green-grey selected ground, the
+   #CFE0D8 border (no token carries it), the 10px tile
+   radius — the panel itself was never the defect. The
+   figure is the headline (Forest, h3 measure, 800); the
+   sentence underneath stays the 600-weight result line,
+   verbatim. */
+.calculator-card__result-panel {
+  background: var(--colour-selected-bg);
+  border: 1px solid #cfe0d8;
+  border-radius: var(--radius-tile);
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.calculator-card__result-figure {
+  font-size: var(--font-size-h3);
+  font-weight: 800;
+  color: var(--cmnh-forest);
+  margin: 0;
 }
 
 /* =====================================================================
