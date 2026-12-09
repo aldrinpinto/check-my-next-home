@@ -32,6 +32,10 @@
 //   report_clicked     a "Get the full report" button was
 //                      clicked (results head, buy bar,
 //                      truncation rows, shortlist columns).
+//   pill_clicked       a results summary pill was tapped —
+//                      the fact only (factor, tab, section),
+//                      never the home (founder direction,
+//                      9 Dec 2026, clickable pills).
 //   checkout_started   checkout began — wired at M9.6 on
 //                      the payment page (the moment a
 //                      payment stands started for the
@@ -96,6 +100,7 @@ export type JourneyEventName =
   | "shortlist_remove"
   | "comparison_opened"
   | "report_clicked"
+  | "pill_clicked"
   | "checkout_started"
   | "checkout_paid"
   | "report_delivered"
@@ -128,6 +133,11 @@ export const JOURNEY_EVENT_CATALOGUE: JourneyEventSpec[] = [
   { name: "shortlist_remove", origin: "client", moment: "a home was removed from the shortlist" },
   { name: "comparison_opened", origin: "client", moment: "the shortlist comparison was shown" },
   { name: "report_clicked", origin: "client", moment: "a report button was clicked" },
+  {
+    name: "pill_clicked",
+    origin: "client",
+    moment: "a results summary pill was tapped (factor, tab, section)",
+  },
   { name: "checkout_started", origin: "client", moment: "checkout began (wired at M9.6)" },
   {
     name: "checkout_paid",

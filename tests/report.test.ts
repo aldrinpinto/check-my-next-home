@@ -1128,15 +1128,24 @@ describe("report — Section 10 and the closing notes", () => {
     // BUG-114 (superseding BUG-052 for this point): each
     // section closes with its own small-print How-we-check
     // line naming its page(s); Section 10's list stays.
-    // Section 6 is the exception since the follow-up
+    // Section 6 was the exception since the follow-up
     // stack: its two explained blocks moved out (clean
     // air zones to Section 4, BUG-118; planning
-    // applications to Section 7, BUG-125), so it maps no
-    // page and gains no line, like Sections 9 and 10.
+    // applications to Section 7, BUG-125), so it mapped no
+    // page and gained no line, like Sections 9 and 10.
+    // 9 Dec 2026: the exception ends — the Census block
+    // still explained in Section 6 now has its own check
+    // page (/check/neighbours), so Section 6 gains its
+    // line naming that page alone; Sections 9 and 10
+    // still map no page.
     for (const section of view.sections.slice(0, 8)) {
       const text = JSON.stringify(section);
-      if (section.number === 6) expect(text).not.toContain("/check/");
-      else expect(text).toContain("/check/");
+      if (section.number === 6) {
+        // Section 6's line names the neighbours page alone.
+        expect([...text.matchAll(/\/check\/[a-z-]+/g)].map((m) => m[0])).toEqual([
+          "/check/neighbours",
+        ]);
+      } else expect(text).toContain("/check/");
     }
     // Section 7's line names the building-safety page
     // (BUG-128's new page) among its pages.

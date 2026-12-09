@@ -6,6 +6,7 @@ import CheckingScreen from "../../../components/CheckingScreen";
 import HomeList, { type PickerAddress } from "../../../components/HomeList";
 import { CheckCompletedBeacon } from "../../../components/JourneyBeacon";
 import ReportLink from "../../../components/ReportLink";
+import ResultsReadyBeacon from "../../../components/ResultsReadyBeacon";
 import ResultsPage from "../../../components/ResultsPage";
 import ShortlistButton from "../../../components/ShortlistButton";
 import WholeCheckFailure from "../../../components/WholeCheckFailure";
@@ -190,7 +191,15 @@ async function Results({
     results = await checkResults(resolution);
     view = buildResultsView({ resolution, ...results, homeKey, placeName });
   } catch {
-    return <WholeCheckFailure initialValue={postcode} />;
+    // BUG-442: the beacon fires here too, so the
+    // checking screen's reveal is not left waiting on
+    // results that will never resolve.
+    return (
+      <>
+        <ResultsReadyBeacon postcode={postcode} homeKey={homeKey} />
+        <WholeCheckFailure initialValue={postcode} />
+      </>
+    );
   }
   noteServedCheck(resolution, postcode);
   // BUG-223/224: the visit's claimed gift — read from
@@ -279,6 +288,11 @@ async function Results({
       )}
       <ResultsPage view={view} shortlistCard={card} giftHeld={giftHeld} />
       {completionBeacon(resolution, results.short)}
+      {/* BUG-442: the results-ready beacon — the last
+          thing Results renders, so its mount means the
+          streamed results have resolved and the checking
+          screen may reveal them. */}
+      <ResultsReadyBeacon postcode={postcode} homeKey={homeKey} />
     </>
   );
 }

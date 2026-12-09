@@ -224,8 +224,8 @@ export const REPORT_SECTION_CHECK_LINKS: Record<number, string[]> = {
   2: ["/check/sold-prices"],
   3: ["/check/schools"],
   4: ["/check/family-essentials", "/check/air-quality", "/check/noise", "/check/crime"],
-  5: ["/check/family-essentials", "/check/public-transport"],
-  6: [],
+  5: ["/check/everyday-life", "/check/family-essentials", "/check/public-transport"],
+  6: ["/check/neighbours"],
   7: [
     "/check/council-tax-band",
     "/check/epc",

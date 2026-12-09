@@ -6,6 +6,7 @@
 // failure, including the email failing.
 //
 //   npm run load:all                        live run (due datasets)
+//   npm run load:all -- --flood-only        the quarterly flood job ONLY (see below)
 //   npm run load:all -- --canary-only       probes only
 //   npm run load:all -- --timers            print the schedule registry and exit
 //   npm run load:all -- --file tests/fixtures --kind practice-break --env ci
@@ -62,23 +63,52 @@ export const STATIC_THRESHOLD_DAYS = 36500;
 //             the Jan/Apr/Jul/Oct rhythm (the postcode directory
 //             rides this class: its 70-day threshold is unchanged)
 //   static    the ~100-year threshold above — loads exactly once
+//   gated     NO threshold and NO due-ness judgement: the timed
+//             runner runs these only when their refresh gate
+//             (see REFRESH_GATES) reports a new edition — never
+//             on a clock. The gate is the freshness check the
+//             canary already ran, compared against the edition
+//             the live tables hold; a gate that cannot be read
+//             is never a reason to run. (Dec 2026 refresh
+//             audit: priority habitats, flood defences and
+//             streets — each files through staging with an
+//             atomic swap, and each was an operator job until
+//             the audit wired it behind its gate.)
 //   operator  NO threshold and NO timeout: the timed runner
 //             never runs these. Noise (an hours-long national
-//             pass), priority habitats (an 818k-patch mirror
-//             with no resume — a mid-pass kill restarts at page
-//             0) and streets (an hours-long national cut)
-//             cannot be shown to fit a timed window, so they
-//             are named operator jobs: an operator runs them by
-//             hand, and every timed run's record and email lists
-//             them as SKIPPED with the date they last filed. The
-//             canary freshness probes are the stale-data guard.
+//             pass) cannot be shown to fit a timed window, so
+//             it is named an operator job: an operator runs it
+//             by hand, and every timed run's record and email
+//             lists it as SKIPPED with the date it last filed.
+//             The canary freshness probes are the stale-data
+//             guard.
+//   floodJob  a flag on a quarterly entry, not a cadence: the
+//             five flood layers keep the quarterly threshold,
+//             but NEVER run inside the monthly timed run — a
+//             ~5-hour national read cannot fit the 30-minute
+//             window, and the timer killing it mid-read fails
+//             the whole run for a job progressing exactly as
+//             designed. They run in the separate quarterly
+//             flood job (run-loaders --flood-only), which
+//             judges due-ness by the same 70-day threshold and
+//             resumes from checkpoints. A floodJob entry
+//             carries no timed timeout. (Dec 2026 refresh
+//             audit.)
 //
 // Timeouts: a per-loader map, 30 minutes for every timed loader
 // today — no loader has a measured duration yet, so none gets
 // headroom (D19: headroom only where measured). When a loader
 // is killed by its timeout the item is recorded and emailed as
 // "TIMED OUT after N minutes" (see formatTimeout), the run
-// continues with the next loader, and the run fails.
+// continues with the next loader, and the run fails. Gated
+// loaders carry measured or estimated ceilings for one national
+// pass (priority habitats 240 minutes — measured 2h on 8 Dec
+// 2026; flood defences 240 minutes, estimated, resume-backed;
+// streets 480 minutes, estimated ceiling, resume-backed);
+// floodJob entries carry no timed timeout at all — the
+// quarterly flood job gives each layer 720 minutes, a
+// hung-process guard, not a window, because the loaders
+// resume from checkpoints.
 export const DEFAULT_TIMEOUT_MINUTES = 30;
 
 export const LOADER_SCHEDULE = [
@@ -98,16 +128,30 @@ export const LOADER_SCHEDULE = [
   { item: "load-aqma", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-charging-zones", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-nature-designations", cadence: "quarterly", timeoutMinutes: 30 },
-  { item: "load-priority-habitats", cadence: "operator" },
-  { item: "load-flood-zones", cadence: "quarterly", timeoutMinutes: 30 },
-  { item: "load-flood-rivers-sea", cadence: "quarterly", timeoutMinutes: 30 },
-  { item: "load-flood-surface-water", cadence: "quarterly", timeoutMinutes: 30 },
-  { item: "load-flood-defences", cadence: "operator" },
-  { item: "load-flood-rivers-sea-climate", cadence: "quarterly", timeoutMinutes: 30 },
-  { item: "load-flood-surface-water-climate", cadence: "quarterly", timeoutMinutes: 30 },
+  // Priority habitats (Dec 2026 refresh audit): the timer runs
+  // it only when the freshness check reports a new inventory
+  // version — never on a clock. See REFRESH_GATES below.
+  { item: "load-priority-habitats", cadence: "gated", timeoutMinutes: 240 },
+  // The five flood layers (Dec 2026 refresh audit): quarterly
+  // by edition, but NEVER inside the monthly timed run — see
+  // the floodJob note above. floodJob entries carry no timed
+  // timeout; the quarterly flood job times each layer at 720
+  // minutes.
+  { item: "load-flood-zones", cadence: "quarterly", floodJob: true },
+  { item: "load-flood-rivers-sea", cadence: "quarterly", floodJob: true },
+  { item: "load-flood-surface-water", cadence: "quarterly", floodJob: true },
+  // Flood defences (Dec 2026 refresh audit): the timer runs
+  // it only when the freshness check reports a content change
+  // beyond the loader's ±10% count band — never on a clock.
+  { item: "load-flood-defences", cadence: "gated", timeoutMinutes: 240 },
+  { item: "load-flood-rivers-sea-climate", cadence: "quarterly", floodJob: true },
+  { item: "load-flood-surface-water-climate", cadence: "quarterly", floodJob: true },
   { item: "load-transport", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-osm-places", cadence: "quarterly", timeoutMinutes: 30 },
-  { item: "load-streets", cadence: "operator" },
+  // Streets (Dec 2026 refresh audit): the timer runs it only
+  // when the Geofabrik extract date has moved past the filed
+  // edition — never on a clock. See REFRESH_GATES below.
+  { item: "load-streets", cadence: "gated", timeoutMinutes: 480 },
   { item: "load-os-greenspace", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-ev-chargers", cadence: "monthly", timeoutMinutes: 30 },
   { item: "load-tribunal-building-safety", cadence: "quarterly", timeoutMinutes: 30 },
@@ -158,6 +202,7 @@ const CLASS_THRESHOLDS_DAYS = {
   monthly: 25,
   quarterly: 70,
   static: STATIC_THRESHOLD_DAYS,
+  gated: null,
   operator: null,
 };
 
@@ -171,17 +216,38 @@ export function isOperatorJob(item) {
   return scheduleFor(item).cadence === "operator";
 }
 
+// The Dec 2026 refresh audit's gated class: the timer runs
+// these only when their refresh gate reports a new edition
+// (see REFRESH_GATES) — never on a clock. Their due-ness
+// threshold is therefore null, like an operator job's; the
+// gate decides.
+export function isGatedJob(item) {
+  return scheduleFor(item).cadence === "gated";
+}
+
+// The Dec 2026 refresh audit's flood-job flag: the five flood
+// layers keep the quarterly threshold (the separate quarterly
+// flood job judges due-ness by it) but never run inside the
+// monthly timed run.
+export function isFloodJob(item) {
+  return scheduleFor(item).floodJob === true;
+}
+
 // The due-ness threshold the timed runner judges this loader by,
-// or null for an operator job (never judged, never run).
+// or null for an operator or gated job (never judged, never run
+// on a clock).
 export function thresholdDaysFor(item) {
   return CLASS_THRESHOLDS_DAYS[scheduleFor(item).cadence];
 }
 
 // The loader's timeout in minutes, or null for an operator job
-// (the timer never runs it, so nothing times it out).
+// (the timer never runs it, so nothing times it out) and for a
+// floodJob entry (no timed timeout — the quarterly flood job
+// times each layer at 720 minutes).
 export function timeoutMinutesFor(item) {
   const entry = scheduleFor(item);
-  return entry.cadence === "operator" ? null : entry.timeoutMinutes;
+  if (entry.cadence === "operator" || entry.floodJob === true) return null;
+  return entry.timeoutMinutes;
 }
 
 export function timeoutMsFor(item) {
@@ -229,12 +295,26 @@ export function operatorSkipLine(item, lastSuccess) {
   return `skipped — operator job, run by hand; last filed ${when}`;
 }
 
+// The run-record and email line for a flood layer in a timed
+// run: SKIPPED, what it is, and the date it last filed — the
+// prompt that the separate quarterly flood job is due.
+export function floodJobSkipLine(item, lastSuccess) {
+  void item;
+  if (!lastSuccess) return "skipped — quarterly flood job, runs separately; never filed yet";
+  const d = new Date(lastSuccess);
+  const when = `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  return `skipped — quarterly flood job, runs separately; last filed ${when}`;
+}
+
 // The --timers print: every registered loader, grouped by class,
 // in the plan's own terms. Printed from LOADER_SCHEDULE — the
 // same table the live plan reads — so the two cannot drift.
 export function formatTimers() {
   const byClass = (cadence) => LOADER_SCHEDULE.filter((e) => e.cadence === cadence);
-  const timed = (e) => `  ${e.item} — timeout ${e.timeoutMinutes} minutes`;
+  const timed = (e) =>
+    e.floodJob
+      ? `  ${e.item} — quarterly flood job, runs separately (no timed timeout)`
+      : `  ${e.item} — timeout ${e.timeoutMinutes} minutes`;
   const lines = [
     "Loader timers — Check My Next Home",
     "One run a month, on the 5th. In each run a loader files only when its class says it is due;",
@@ -249,10 +329,154 @@ export function formatTimers() {
     "STATIC — loads once, when it has never loaded; after that a re-file is a manual operator re-run when its canary reports a republication:",
     ...byClass("static").map(timed),
     "",
+    "GATED — run by the timer only when their freshness check reports a new edition (see REFRESH_GATES); otherwise skipped, with the reason in the record. Timeouts are the measured or estimated ceilings for one national pass:",
+    ...byClass("gated").map(timed),
+    "",
     "OPERATOR JOBS — never run by the timer and never timed out; an operator runs them by hand, and every run's record and email lists them as SKIPPED with the date they last filed:",
     ...byClass("operator").map((e) => `  ${e.item} — operator job, no timeout`),
   ];
   return lines.join("\n");
+}
+
+// --- refresh gates (Dec 2026 refresh audit) -----------------------
+//
+// The three gated loaders run only when their freshness check
+// reports a new edition. The check reuses the canary probe
+// that already ran at the top of this run — no second network
+// call — and compares the probe's published edition against
+// the edition the live tables hold. A gate that cannot be
+// read (probe failed, skipped, or silent) is never a reason
+// to run: the loader is skipped and the reason is recorded,
+// so a blind re-file can never happen.
+//
+//   load-priority-habitats: the probe reports the inventory
+//     version as a date (Sept_26 → 2026-09-01); the filed
+//     edition is max(source_date) over planning_layers
+//     priority_habitat rows. Due when the published date is
+//     NEWER than the filed one; an older published date
+//     means the publisher republished backwards, and the
+//     filed edition is left alone.
+//   load-streets: the probe reports the newest Geofabrik
+//     extract date; the filed edition is max(source_date)
+//     over street_lines. Due when the newest extract is
+//     NEWER than the filed one. Geofabrik republishes daily,
+//     so this gate fires at most monthly runs — the national
+//     pass is hours-long and resume-backed, and a kill
+//     resumes next run rather than restarting.
+//   load-flood-defences: the service publishes no edition
+//     (BUG-418 ruling 1), so the gate is the loader's own
+//     content guard — the OGC items count the probe already
+//     fetched, against the filed flood_defences count, in
+//     the ±10% band. Due only outside the band.
+
+// The five flood layers, in the order the quarterly flood job
+// runs them (plan order: zones, rivers and sea, surface water,
+// then the two climate layers).
+export const FLOOD_JOB_ITEMS = [
+  "load-flood-zones",
+  "load-flood-rivers-sea",
+  "load-flood-surface-water",
+  "load-flood-rivers-sea-climate",
+  "load-flood-surface-water-climate",
+];
+
+// The quarterly flood job's per-layer timeout: 720 minutes is
+// a hung-process guard, not a window — the flood loaders
+// resume from checkpoints, so a kill resumes next run rather
+// than restarting (the 29 Nov auto-resume rule).
+export const FLOOD_JOB_TIMEOUT_MINUTES = 720;
+
+export const REFRESH_GATES = {
+  "load-priority-habitats": { probe: "priority-habitats", kind: "edition" },
+  "load-streets": { probe: "geofabrik", kind: "edition" },
+  "load-flood-defences": { probe: "flood-defences", kind: "count-band" },
+};
+
+// The pure gate decision: published (what the freshness check
+// reported) against filed (what the live tables hold). Dates
+// are ISO strings, so plain string comparison is the date
+// comparison; counts are numbers. A gate that cannot be read
+// never says due.
+export function gateDecision(kind, published, filed) {
+  if (kind === "edition") {
+    if (published == null || published === "")
+      return { due: false, reason: "gate unreadable — the freshness check reported no edition" };
+    if (filed == null || filed === "")
+      return { due: true, reason: `never filed yet; published edition ${published}` };
+    if (published > filed)
+      return {
+        due: true,
+        reason: `published edition ${published} is newer than the filed ${filed}`,
+      };
+    if (published < filed)
+      return {
+        due: false,
+        reason: `published edition ${published} is older than the filed ${filed} — left alone`,
+      };
+    return {
+      due: false,
+      reason: `no new edition — published ${published} matches the filed edition`,
+    };
+  }
+  // count-band
+  if (!Number.isFinite(published) || !Number.isFinite(filed) || filed <= 0)
+    return { due: false, reason: "gate unreadable — the freshness check reported no count" };
+  const lo = Math.floor(filed * 0.9);
+  const hi = Math.ceil(filed * 1.1);
+  if (published < lo || published > hi)
+    return {
+      due: true,
+      reason: `published count ${formatCount(published)} is outside the ±10% band ${formatCount(lo)}–${formatCount(hi)} around the filed ${formatCount(filed)}`,
+    };
+  return {
+    due: false,
+    reason: `no content change — published count ${formatCount(published)} sits inside the ±10% band around the filed ${formatCount(filed)}`,
+  };
+}
+
+// The live gate: the canary probe's published edition or count
+// against the filed edition or count from the live tables.
+// `probes` is a Map of probe item name → canary result; `client`
+// is the run-record database connection. A probe that failed,
+// was skipped, or never ran makes the gate unreadable — the
+// loader is skipped, never run.
+export async function refreshGate(item, { probes, client }) {
+  const gate = REFRESH_GATES[item];
+  if (!gate) throw new Error(`no refresh gate for ${item}`);
+  const probe = probes.get(gate.probe);
+  if (!probe || probe.status === "failed" || probe.status === "skipped")
+    return {
+      due: false,
+      reason: `gate unreadable — canary ${gate.probe} ${probe?.status ?? "did not run"}; left alone`,
+    };
+  if (gate.kind === "edition") {
+    const filed = await filedEdition(item, client);
+    return gateDecision("edition", probe.edition ?? null, filed);
+  }
+  const filedCount = await filedCount(item, client);
+  return gateDecision("count-band", probe.count ?? null, filedCount);
+}
+
+async function filedEdition(item, client) {
+  if (item === "load-priority-habitats") {
+    const res = await client.query(
+      "SELECT max(source_date)::text AS filed FROM planning_layers WHERE constraint_type = 'priority_habitat'",
+    );
+    return res.rows[0].filed;
+  }
+  if (item === "load-streets") {
+    const res = await client.query("SELECT max(source_date)::text AS filed FROM street_lines");
+    return res.rows[0].filed;
+  }
+  throw new Error(`no filed-edition query for ${item}`);
+}
+
+async function filedCount(item, client) {
+  if (item === "load-flood-defences") {
+    const res = await client.query("SELECT count(*)::int AS filed FROM flood_defences");
+    return res.rows[0].filed;
+  }
+  throw new Error(`no filed-count query for ${item}`);
 }
 
 // --- pure core (unit-tested) --------------------------------------
@@ -392,6 +616,7 @@ export const FRIENDLY_NAMES = {
   "conservation-area": "Conservation areas source (canary)",
   "article-4-direction-area": "Article 4 areas source (canary)",
   "green-belt": "Green belt source (canary)",
+  "built-up-areas": "Built-up areas source (canary)",
   "listed-building": "Listed buildings source (canary)",
   "scheduled-monument": "Scheduled monuments source (canary)",
   sssi: "SSSI source (canary)",
@@ -845,6 +1070,7 @@ async function closeRecord(client, run, items, alert) {
 async function main() {
   const args = process.argv.slice(2);
   const canaryOnly = args.includes("--canary-only");
+  const floodOnly = args.includes("--flood-only");
   const noEmail = args.includes("--no-email");
   const noCanary = args.includes("--no-canary");
   const fileAt = args.indexOf("--file");
@@ -852,7 +1078,7 @@ async function main() {
   const kindAt = args.indexOf("--kind");
   const run = {
     id: randomUUID(),
-    kind: canaryOnly ? "canary" : kindAt !== -1 ? args[kindAt + 1] : "load",
+    kind: canaryOnly ? "canary" : kindAt !== -1 ? args[kindAt + 1] : floodOnly ? "flood" : "load",
     environment: process.env.RUNNER_ENV ?? (fixtureRoot ? "local" : "local"),
     trigger: process.env.RUNNER_TRIGGER ?? "manual",
     startedAt: new Date(),
@@ -879,6 +1105,18 @@ async function main() {
   } catch (error) {
     recordNote = `run record fell back to file (${error.message})`;
   }
+
+  // The run record's last-success reader, shared by the live
+  // plan and the quarterly flood job: the last time this loader
+  // completed a run that the record says succeeded.
+  const lastSuccess = async (item) => {
+    if (!client) throw new Error("a live run needs the run-record database (DATABASE_URL)");
+    const res = await client.query(
+      `SELECT max(finished_at) AS last FROM loader_run_items WHERE item = $1 AND status = 'succeeded'`,
+      [item],
+    );
+    return res.rows[0].last;
+  };
 
   if (!canaryOnly) {
     if (fixtureRoot) {
@@ -955,15 +1193,36 @@ async function main() {
       await runAndLog("load-company-ownership", ["--file", fx("company-ownership")]);
       await runAndLog("load-picking-index", ["--file", fx("picking-index")]);
       await runAndLog("load-epc-index", ["--file", fx("epc-index")]);
+    } else if (floodOnly) {
+      // The quarterly flood job (Dec 2026 refresh audit): the
+      // five flood layers, each judged due by the quarterly
+      // 70-day threshold from its own last success, run in
+      // plan order with a 720-minute timeout each — the
+      // loaders resume from checkpoints, so the timeout is a
+      // hung-process guard, not a window. A layer that is
+      // not due is recorded SKIPPED. Nothing else runs.
+      // Run it from the quarterly schedule (~8 Feb / May /
+      // Aug / Nov, 03:00): npm run load:all -- --flood-only
+      for (const item of FLOOD_JOB_ITEMS) {
+        const due = dueDecision(await lastSuccess(item), thresholdDaysFor(item));
+        if (!due.due) {
+          items.push({
+            item,
+            mode: "live",
+            status: "skipped",
+            logLine: `skipped — ${due.reason}`,
+            durationMs: 0,
+          });
+          continue;
+        }
+        const outcome = await runLoader(item, [], FLOOD_JOB_TIMEOUT_MINUTES * 60 * 1000);
+        console.log(
+          outcome.logLine ?? `${outcome.item} FAILED — ${errorHeadline(outcome.errorMessage)}`,
+        );
+        items.push(outcome);
+      }
     } else {
       if (!client) throw new Error("a live run needs the run-record database (DATABASE_URL)");
-      const lastSuccess = async (item) => {
-        const res = await client.query(
-          `SELECT max(finished_at) AS last FROM loader_run_items WHERE item = $1 AND status = 'succeeded'`,
-          [item],
-        );
-        return res.rows[0].last;
-      };
       const directoryCount = await client.query("SELECT count(*)::int AS n FROM postcode_cache");
       const hasDirectory = directoryCount.rows[0].n > 0;
 
@@ -1039,36 +1298,30 @@ async function main() {
         due: dueDecision(await lastSuccess("load-nurseries"), thresholdDaysFor("load-nurseries")),
         args: [],
       });
-      // The M5.1 flood datasets, the M5.2 planning and heritage
-      // datasets, the M5.3 nature designations, the M5.5
-      // transport stops and the M5.6 nearby places are
-      // quarterly, on the postcode directory's 70-day rhythm —
-      // they file shapes and points from their own files and
-      // never join onto the directory, so the empty-directory
-      // skip below does not apply to them. The M5.14 tribunal
-      // building-safety decisions join them: a small corpus
-      // re-read whole each pass from GOV.UK, filing by case
-      // reference. Four former members of this loop left it:
-      // the EV chargers moved to the monthly class below at
-      // M5.15 (Open Charge Map changes daily), and priority
-      // habitats left the timed runs entirely at M5.15
-      // (decision D19) — it is an operator job now, planned
-      // as one just after this loop — and streets left at
-      // BUG-418 for the same reason, planned as one just
-      // after this loop too, and flood defences left at
-      // BUG-418 as well (the OGC read is operator-run by
-      // the founder's ruling), planned as one just after
-      // this loop too.
+      // The M5.2 planning and heritage datasets, the M5.3
+      // nature designations, the M5.5 transport stops and
+      // the M5.6 nearby places are quarterly, on the
+      // postcode directory's 70-day rhythm — they file
+      // shapes and points from their own files and never
+      // join onto the directory, so the empty-directory
+      // skip below does not apply to them. The M5.14
+      // tribunal building-safety decisions join them: a
+      // small corpus re-read whole each pass from GOV.UK,
+      // filing by case reference. Four former members of
+      // this loop left it: the EV chargers moved to the
+      // monthly class below at M5.15 (Open Charge Map
+      // changes daily), and the five flood layers left at
+      // the Dec 2026 refresh audit for the separate
+      // quarterly flood job (planned as floodJob entries
+      // just after this loop) — and priority habitats,
+      // flood defences and streets left at the same audit
+      // for the gated class (planned as gated entries just
+      // after this loop too).
       for (const item of [
         "load-planning-areas",
         "load-green-belt",
         "load-heritage",
         "load-nature-designations",
-        "load-flood-zones",
-        "load-flood-rivers-sea",
-        "load-flood-surface-water",
-        "load-flood-rivers-sea-climate",
-        "load-flood-surface-water-climate",
         "load-transport",
         "load-osm-places",
         "load-os-greenspace",
@@ -1080,31 +1333,32 @@ async function main() {
           args: [],
         });
       }
-      // Streets (M8.3) is an operator job (M5.15 / D19):
-      // the national pass is hours-long and no duration
-      // measurement shows it fitting the 30-minute window,
-      // so a timed kill would fail the whole run for a job
-      // progressing exactly as designed — the 5 Dec refresh
-      // died 28 minutes in, inside the cut, not at the
-      // timeout. The timed runner never runs it; the plan
+      // The five flood layers (Dec 2026 refresh audit) are
+      // floodJob entries in the monthly timed run: they are
+      // recorded and emailed as SKIPPED, with the date they
+      // last filed — the prompt that the separate quarterly
+      // flood job is due. They never run here.
+      for (const item of FLOOD_JOB_ITEMS) {
+        plan.push({ item, floodJob: true, args: [] });
+      }
+      // Streets (M8.3) is a gated job at the Dec 2026
+      // refresh audit: the timer runs it only when the
+      // freshness check reports a Geofabrik extract newer
+      // than the filed edition — never on a clock. The plan
       // entry exists so every run's record and email lists
-      // it as SKIPPED with the date it last filed.
-      plan.push({ item: "load-streets", operator: true, args: [] });
-      // Flood defences (M6.27) is an operator job at BUG-418:
-      // the OGC read is run by hand on the founder's ruling
-      // (the first live filing needs his go), so the timed
-      // runner never runs it; the plan entry exists so every
-      // run's record and email lists it as SKIPPED with the
-      // date it last filed.
-      plan.push({ item: "load-flood-defences", operator: true, args: [] });
-      // Priority habitats (M5.3) is an operator job (M5.15 /
-      // D19): the mirror pages 818,225 patches with no resume,
-      // so a timed kill would restart it at page 0 and no
-      // duration measurement shows it fitting the window. The
-      // timed runner never runs it; the plan entry exists so
-      // every run's record and email lists it as SKIPPED with
-      // the date it last filed.
-      plan.push({ item: "load-priority-habitats", operator: true, args: [] });
+      // it, as SKIPPED with the gate's reason when it does
+      // not run.
+      plan.push({ item: "load-streets", gated: true, args: [] });
+      // Flood defences (M6.27) is a gated job at the Dec
+      // 2026 refresh audit: the timer runs it only when the
+      // freshness check reports a count outside the ±10%
+      // band around the filed count — never on a clock.
+      plan.push({ item: "load-flood-defences", gated: true, args: [] });
+      // Priority habitats (M5.3) is a gated job at the Dec
+      // 2026 refresh audit: the timer runs it only when the
+      // freshness check reports an inventory version newer
+      // than the filed edition — never on a clock.
+      plan.push({ item: "load-priority-habitats", gated: true, args: [] });
       // EV chargers (M5.7) are monthly since M5.15 (D19): Open
       // Charge Map changes daily, so the quarterly rhythm was
       // the one cadence that did not match its publisher.
@@ -1308,6 +1562,11 @@ async function main() {
         "load-picking-index",
       ]);
 
+      // The canary probes this run already ran, by probe item
+      // name — the gated loaders' refresh gates read their
+      // published edition from these, never a second call.
+      const probeByItem = new Map(items.filter((i) => i.mode === "probe").map((i) => [i.item, i]));
+
       for (const step of plan) {
         // Operator jobs (M5.15 / D19) are never run by the
         // timer: the item is recorded and emailed as SKIPPED,
@@ -1323,7 +1582,40 @@ async function main() {
           });
           continue;
         }
-        if (!step.due.due) {
+        // Flood layers (Dec 2026 refresh audit) never run
+        // inside the monthly timed run: the item is recorded
+        // and emailed as SKIPPED, with the date the loader
+        // last filed — the prompt that the separate quarterly
+        // flood job is due.
+        if (step.floodJob) {
+          items.push({
+            item: step.item,
+            mode: "live",
+            status: "skipped",
+            logLine: floodJobSkipLine(step.item, await lastSuccess(step.item)),
+            durationMs: 0,
+          });
+          continue;
+        }
+        // Gated loaders (Dec 2026 refresh audit) run only
+        // when their refresh gate reports a new edition —
+        // never on a clock. A gate that cannot be read is
+        // never a reason to run: the item is recorded and
+        // emailed as SKIPPED with the reason, and nothing
+        // else about the run depends on it.
+        if (step.gated) {
+          const gate = await refreshGate(step.item, { probes: probeByItem, client });
+          if (!gate.due) {
+            items.push({
+              item: step.item,
+              mode: "live",
+              status: "skipped",
+              logLine: `skipped — ${gate.reason}`,
+              durationMs: 0,
+            });
+            continue;
+          }
+        } else if (!step.due.due) {
           items.push({
             item: step.item,
             mode: "live",

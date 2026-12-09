@@ -8,6 +8,7 @@ import {
   CHECKING_INTRO,
   CHECKING_READY_ANNOUNCEMENT,
   CHECKING_READY_TICKER,
+  CHECKING_RESULTS_WAIT_MS,
   CHECKING_ROWS,
   CHECKING_ROW_MS,
   CHECKING_SEAL_CAPTION,
@@ -24,6 +25,7 @@ import {
   type CheckingPart,
   type CheckingSegment,
 } from "../lib/journey";
+import { RESULTS_READY_EVENT, readResultsReadyFlag, resultsReadyKey } from "../lib/results-ready";
 import { fireJourneyEvent } from "./JourneyBeacon";
 
 // The checking screen — the founder-chosen design (ruling
@@ -50,12 +52,17 @@ import { fireJourneyEvent } from "./JourneyBeacon";
 // (smoothing over the real settlements, never a timer
 // chain that can outrun or lag the data); the advance
 // happens once all five groups have completed AND every
-// part has settled, plus CHECKING_ADVANCE_MS. The parts
-// answer with the groups' derived completion lines
-// (lib/journey.ts derives them server-side from the
-// bundles — the bundles themselves never ship here), and
-// they warm the D29 cache the server-rendered results
-// behind this screen read.
+// part has settled, plus CHECKING_ADVANCE_MS — AND once
+// the streamed results behind the screen have resolved
+// (BUG-442: the results-ready beacon — the short-bundle
+// derivation behind Results takes longer than the
+// 600ms advance, so the old advance could flip into
+// the Suspense fallback). The parts answer with the
+// groups' derived completion lines (lib/journey.ts
+// derives them server-side from the bundles — the
+// bundles themselves never ship here), and they warm
+// the D29 cache the server-rendered results behind this
+// screen read.
 //
 // Accessibility: the role="status" region renders from the
 // first paint and announces milestones only — each group's
@@ -135,6 +142,10 @@ export default function CheckingScreen({
   const [parts, setParts] = useState<PartSettlements>({});
   const [doneCount, setDoneCount] = useState(0);
   const [complete, setComplete] = useState(false);
+  // BUG-442: the streamed results behind this screen
+  // have resolved (the beacon fired) — the reveal's
+  // third gate, beside the seal and the settlements.
+  const [resultsReady, setResultsReady] = useState(false);
 
   // BUG-320: a forward navigation back to this screen
   // must not re-run the check — the bundles are cached
@@ -233,6 +244,25 @@ export default function CheckingScreen({
     };
   }, [postcode, homeKey]);
 
+  // BUG-442: listen for the results-ready beacon — the
+  // streamed results behind this screen announcing they
+  // have resolved. The window flag covers the ordering
+  // hazard: the beacon fires on the results' mount, and
+  // a child effect runs before a parent effect, so the
+  // results can resolve before this listener is attached.
+  // The key is postcode + home, so a beacon from one
+  // check can never release the screen for another.
+  useEffect(() => {
+    const key = resultsReadyKey(postcode, homeKey);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- post-mount flag read (BUG-442); the beacon may already have fired before this listener attached, and the setState is the read itself, not a render cascade.
+    if (readResultsReadyFlag(key)) setResultsReady(true);
+    const onReady = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === key) setResultsReady(true);
+    };
+    window.addEventListener(RESULTS_READY_EVENT, onReady);
+    return () => window.removeEventListener(RESULTS_READY_EVENT, onReady);
+  }, [postcode, homeKey]);
+
   const outcomes = assembleCheckingOutcomes(parts);
   const allSettled =
     parts.nearby !== undefined &&
@@ -255,18 +285,31 @@ export default function CheckingScreen({
 
   // The advance: all five groups complete AND every part
   // settled (the completion gate already implies it), then
-  // CHECKING_ADVANCE_MS — the seal's stamp gets its beat.
+  // CHECKING_ADVANCE_MS — the seal's stamp gets its beat —
+  // AND the streamed results have resolved (BUG-442: the
+  // results-ready beacon — the short-bundle derivation
+  // behind Results takes ~1.5–2.2s after the last part
+  // settles, longer than the 600ms advance, so the old
+  // advance could flip into the Suspense fallback). The
+  // stick guard (BUG-003: the screen never sticks) is the
+  // other branch of the same timer: if the beacon never
+  // fires, the reveal happens anyway after
+  // CHECKING_RESULTS_WAIT_MS, showing the fallback as
+  // the honest degradation for a broken results render.
   // BUG-320: the completion is recorded in the session
   // flag as the results open, so a forward navigation
   // back here restores instead of replaying.
   useEffect(() => {
     if (!sealed || !allSettled || complete) return;
-    const timer = setTimeout(() => {
-      writeCheckedFlag(postcode, homeKey);
-      setComplete(true);
-    }, CHECKING_ADVANCE_MS);
+    const timer = setTimeout(
+      () => {
+        writeCheckedFlag(postcode, homeKey);
+        setComplete(true);
+      },
+      resultsReady ? CHECKING_ADVANCE_MS : CHECKING_RESULTS_WAIT_MS,
+    );
     return () => clearTimeout(timer);
-  }, [sealed, allSettled, complete, postcode, homeKey]);
+  }, [sealed, allSettled, resultsReady, complete, postcode, homeKey]);
 
   if (complete) return <>{children}</>;
 
@@ -289,20 +332,21 @@ export default function CheckingScreen({
       : "";
 
   return (
-    <section className="checking" aria-label={heading}>
-      <p className="addr-line">
-        {eyebrow.lead !== postcode && (
-          <>
-            <b>{eyebrow.lead}</b>
-            {eyebrow.town ? ` · ${eyebrow.town}` : ""} ·{" "}
-          </>
-        )}
-        <b>{postcode}</b>
-      </p>
-      <h1 className="page-title">{heading}</h1>
-      <p className="checking__intro">{CHECKING_INTRO}</p>
+    <>
+      <section className="checking" aria-label={heading}>
+        <p className="addr-line">
+          {eyebrow.lead !== postcode && (
+            <>
+              <b>{eyebrow.lead}</b>
+              {eyebrow.town ? ` · ${eyebrow.town}` : ""} ·{" "}
+            </>
+          )}
+          <b>{postcode}</b>
+        </p>
+        <h1 className="page-title">{heading}</h1>
+        <p className="checking__intro">{CHECKING_INTRO}</p>
 
-      {/* BUG-261 (24 Nov 2026): the dot used to stand
+        {/* BUG-261 (24 Nov 2026): the dot used to stand
           beside the text span as its own inline-block,
           so when the headline wrapped to two lines the
           whole text box dropped to line two and the dot
@@ -310,113 +354,129 @@ export default function CheckingScreen({
           the text span, at the head of its first line —
           it can never wrap alone, at any width. The fade
           still covers dot and text together. */}
-      <p className="checking__ticker">
-        <span key={ticker} className="checking__ticker-text">
-          <span className="checking__ticker-dot" aria-hidden="true" />
-          {ticker}
-        </span>
-      </p>
+        <p className="checking__ticker">
+          <span key={ticker} className="checking__ticker-text">
+            <span className="checking__ticker-dot" aria-hidden="true" />
+            {ticker}
+          </span>
+        </p>
 
-      <div className="checking__seal-wrap">
-        <svg className="checking__seal" viewBox="0 0 160 160" aria-hidden="true">
-          {SEAL_ROTATIONS.map((rotation, index) => (
-            <circle
-              key={rotation}
-              className="checking__seal-seg"
-              data-on={index < doneCount ? "true" : undefined}
-              cx="80"
-              cy="80"
-              r="66"
-              strokeDasharray="77.94 336.75"
-              transform={`rotate(${rotation} 80 80)`}
+        <div className="checking__seal-wrap">
+          <svg className="checking__seal" viewBox="0 0 160 160" aria-hidden="true">
+            {SEAL_ROTATIONS.map((rotation, index) => (
+              <circle
+                key={rotation}
+                className="checking__seal-seg"
+                data-on={index < doneCount ? "true" : undefined}
+                cx="80"
+                cy="80"
+                r="66"
+                strokeDasharray="77.94 336.75"
+                transform={`rotate(${rotation} 80 80)`}
+              />
+            ))}
+            <path
+              className="checking__seal-house"
+              d="M52 84 L80 58 L108 84 M60 78 V106 H100 V78 M73 106 V92 H87 V106"
             />
-          ))}
-          <path
-            className="checking__seal-house"
-            d="M52 84 L80 58 L108 84 M60 78 V106 H100 V78 M73 106 V92 H87 V106"
-          />
-          <g className="checking__seal-badge" data-on={sealed ? "true" : undefined}>
-            <rect x="52" y="118" width="56" height="17" rx="8.5" />
-            <text x="80" y="130" textAnchor="middle">
-              CHECKED
-            </text>
-          </g>
-        </svg>
-        <p className="checking__seal-caption">{CHECKING_SEAL_CAPTION}</p>
-      </div>
+            <g className="checking__seal-badge" data-on={sealed ? "true" : undefined}>
+              <rect x="52" y="118" width="56" height="17" rx="8.5" />
+              <text x="80" y="130" textAnchor="middle">
+                CHECKED
+              </text>
+            </g>
+          </svg>
+          <p className="checking__seal-caption">{CHECKING_SEAL_CAPTION}</p>
+        </div>
 
-      <div
-        className="checking__progress"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={CHECKING_ROWS.length}
-        aria-valuenow={doneCount}
-        aria-label="Checks complete"
-      >
         <div
-          className="checking__progress-bar"
-          style={{ width: `${(doneCount / CHECKING_ROWS.length) * 100}%` }}
-        />
-      </div>
-      <p className="checking__stepline">
-        <span>{stepLabel}</span>
-        <b>{doneCount > 0 ? `${doneCount} of ${CHECKING_ROWS.length}` : ""}</b>
-      </p>
+          className="checking__progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={CHECKING_ROWS.length}
+          aria-valuenow={doneCount}
+          aria-label="Checks complete"
+        >
+          <div
+            className="checking__progress-bar"
+            style={{ width: `${(doneCount / CHECKING_ROWS.length) * 100}%` }}
+          />
+        </div>
+        <p className="checking__stepline">
+          <span>{stepLabel}</span>
+          <b>{doneCount > 0 ? `${doneCount} of ${CHECKING_ROWS.length}` : ""}</b>
+        </p>
 
-      <ul className="checking__rows">
-        {CHECKING_ROWS.map((row, index) => {
-          const outcome: CheckingGroupResult | null = outcomes[row.key];
-          const done = index < doneCount && outcome !== null;
-          const active = !done && index === doneCount;
-          const state = done ? outcome!.state : active ? "active" : "waiting";
-          const stateText = done ? outcome!.line : active ? row.doing : CHECKING_WAITING_LINE;
-          return (
-            <li key={row.key} className="checking__row" data-row={row.key} data-state={state}>
-              <span className="checking__row-icon" data-state={state} aria-hidden="true">
-                {done && outcome!.state === "done" ? (
-                  <svg viewBox="0 0 24 24" width="12" height="12">
-                    <path
-                      d="M4 12.5 L9.5 18 L20 6.5"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="3"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                ) : done ? (
-                  <svg viewBox="0 0 24 24" width="12" height="12">
-                    <path
-                      d="M12 5.5 V13.5 M12 17.5 h.01"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="3"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                ) : active ? (
-                  <span className="checking__row-spinner" />
-                ) : (
-                  <span className="checking__pendot" />
-                )}
-              </span>
-              <span className="checking__row-main">
-                <span className="checking__row-label">{row.label}</span>
-                <span className="checking__row-state">{stateText}</span>
-                <span className="checking__row-source">{row.source}</span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+        <ul className="checking__rows">
+          {CHECKING_ROWS.map((row, index) => {
+            const outcome: CheckingGroupResult | null = outcomes[row.key];
+            const done = index < doneCount && outcome !== null;
+            const active = !done && index === doneCount;
+            const state = done ? outcome!.state : active ? "active" : "waiting";
+            const stateText = done ? outcome!.line : active ? row.doing : CHECKING_WAITING_LINE;
+            return (
+              <li key={row.key} className="checking__row" data-row={row.key} data-state={state}>
+                <span className="checking__row-icon" data-state={state} aria-hidden="true">
+                  {done && outcome!.state === "done" ? (
+                    <svg viewBox="0 0 24 24" width="12" height="12">
+                      <path
+                        d="M4 12.5 L9.5 18 L20 6.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  ) : done ? (
+                    <svg viewBox="0 0 24 24" width="12" height="12">
+                      <path
+                        d="M12 5.5 V13.5 M12 17.5 h.01"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="3"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  ) : active ? (
+                    <span className="checking__row-spinner" />
+                  ) : (
+                    <span className="checking__pendot" />
+                  )}
+                </span>
+                <span className="checking__row-main">
+                  <span className="checking__row-label">{row.label}</span>
+                  <span className="checking__row-state">{stateText}</span>
+                  <span className="checking__row-source">{row.source}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
 
-      <p className="checking__final" data-visible={sealed ? "true" : undefined}>
-        {CHECKING_FINAL_LINE}
-      </p>
-      <div className="visually-hidden" role="status" aria-live="polite">
-        {announcement}
-      </div>
-    </section>
+        <p className="checking__final" data-visible={sealed ? "true" : undefined}>
+          {CHECKING_FINAL_LINE}
+        </p>
+        <div className="visually-hidden" role="status" aria-live="polite">
+          {announcement}
+        </div>
+      </section>
+      {/* BUG-442: the held reveal — the district
+          screen's pattern. The results mount hidden
+          behind this screen from the start, so their
+          streaming can resolve while the check runs and
+          the beacon inside them can fire before the
+          reveal; without this the reveal would still
+          race the results' resolution, because a
+          Suspense child only starts resolving once it
+          mounts. The hidden holder is invisible and
+          inert to sighted visitors and screen readers
+          alike (the hidden attribute), and it costs
+          nothing while the results are still suspended
+          — the fallback is not rendered until the
+          boundary itself resolves. */}
+      <div hidden>{children}</div>
+    </>
   );
 }

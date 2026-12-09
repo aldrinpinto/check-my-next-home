@@ -19,11 +19,11 @@ import {
 import Link from "next/link";
 
 import Calculators from "./Calculators";
-import { Notice, SummaryPill } from "./kit";
+import { Notice } from "./kit";
 import PostcodeBox from "./PostcodeBox";
 import ReportLink from "./ReportLink";
+import ResultsNavigator from "./ResultsNavigator";
 import ShortlistButton from "./ShortlistButton";
-import Tabs from "./Tabs";
 
 // The free results page (plan step M7.4): a mechanical
 // renderer of lib/results.ts's view model — every decision
@@ -595,6 +595,11 @@ function Section({
   return (
     <section
       className="results-section"
+      id={`section-${section.key}`}
+      // Clickable pills (9 Dec 2026): the jump lands here —
+      // tabindex -1 lets the jump move focus to the section
+      // without adding it to the tab order.
+      tabIndex={-1}
       data-section={section.key}
       data-warnings-state={section.key === "flood" ? (warningsState ?? undefined) : undefined}
     >
@@ -678,48 +683,46 @@ export default function ResultsPage({
           {GIFT_STRIP_LINE}
         </p>
       )}
-      {view.pills && (
-        <div className="results-strip" aria-label="The short version">
-          {view.pills.map((pill) => (
-            <SummaryPill
-              key={pill.label}
-              label={pill.label}
-              figure={pill.figure}
-              band={pill.band}
-              mark={pill.mark}
-            />
-          ))}
-        </div>
-      )}
-      {view.warningsStrip.kind === "warnings" && (
-        <p className="results-warnings-strip" data-state="warnings">
-          {view.warningsStrip.items.map((item) => (
-            <span key={`${item.severity}-${item.areaDescription}`}>
-              {item.severity} — {item.areaDescription}{" "}
-            </span>
-          ))}
-          <a href={view.warningsStrip.link.url} target="_blank" rel="noopener">
-            {view.warningsStrip.link.label}
-          </a>
-        </p>
-      )}
-      {view.warningsStrip.kind === "unavailable" && (
-        <p className="results-warnings-strip" data-state="unavailable">
-          {view.warningsStrip.line}
-        </p>
-      )}
-      {/* The D9 short form verbatim beside the results
-          (D66; M7.4's Disclaimer (D9) line) — under the
-          strip, above the tabs. The parity batch's item
-          16 removed it against the Master's HTML; CI #222
-          restored it: where the Final Design and a
-          decision differ, the decision governs (M7.4's
-          check line), and the Master's stylesheet still
-          carries this class's dress. The closing block
-          at the foot is a separate instance, untouched. */}
-      {!district && <p className="results-disclaimer-short">{DISCLAIMER_SHORT_FORM}</p>}
-      <Tabs
-        ariaLabel="Your check, in four parts"
+      {/* Clickable pills (founder direction, 9 Dec 2026):
+          the strip and the tabs share one client owner
+          (components/ResultsNavigator.tsx) so a pill tap
+          can switch the tab and land on the section. The
+          warnings strips and the D9 short form ride
+          between them, in their settled order — strip,
+          warnings, disclaimer, tabs — unchanged. */}
+      <ResultsNavigator
+        pills={view.pills}
+        between={
+          <>
+            {view.warningsStrip.kind === "warnings" && (
+              <p className="results-warnings-strip" data-state="warnings">
+                {view.warningsStrip.items.map((item) => (
+                  <span key={`${item.severity}-${item.areaDescription}`}>
+                    {item.severity} — {item.areaDescription}{" "}
+                  </span>
+                ))}
+                <a href={view.warningsStrip.link.url} target="_blank" rel="noopener">
+                  {view.warningsStrip.link.label}
+                </a>
+              </p>
+            )}
+            {view.warningsStrip.kind === "unavailable" && (
+              <p className="results-warnings-strip" data-state="unavailable">
+                {view.warningsStrip.line}
+              </p>
+            )}
+            {/* The D9 short form verbatim beside the results
+                (D66; M7.4's Disclaimer (D9) line) — under the
+                strip, above the tabs. The parity batch's item
+                16 removed it against the Master's HTML; CI #222
+                restored it: where the Final Design and a
+                decision differ, the decision governs (M7.4's
+                check line), and the Master's stylesheet still
+                carries this class's dress. The closing block
+                at the foot is a separate instance, untouched. */}
+            {!district && <p className="results-disclaimer-short">{DISCLAIMER_SHORT_FORM}</p>}
+          </>
+        }
         tabs={view.tabs.map((tab) => ({
           id: tab.id,
           label: tab.label,

@@ -6,12 +6,19 @@ import {
   decideExitCode,
   dueDecision,
   errorHeadline,
+  FLOOD_JOB_ITEMS,
+  FLOOD_JOB_TIMEOUT_MINUTES,
+  floodJobSkipLine,
   formatTimeout,
   formatTimers,
+  gateDecision,
   humanLine,
+  isFloodJob,
+  isGatedJob,
   isOperatorJob,
   LOADER_SCHEDULE,
   operatorSkipLine,
+  REFRESH_GATES,
   runLoader,
   scheduleFor,
   STATIC_THRESHOLD_DAYS,
@@ -292,50 +299,92 @@ describe("the schedule registry (M5.15 / D19)", () => {
     expect(LOADER_SCHEDULE.map((e) => e.item).sort()).toEqual(friendlyLoaders);
   });
 
-  it("noise and priority habitats are operator jobs — the timer never runs them", () => {
+  it("noise stays an operator job — the timer never runs it", () => {
     expect(isOperatorJob("load-noise")).toBe(true);
-    expect(isOperatorJob("load-priority-habitats")).toBe(true);
     expect(isOperatorJob("load-crime")).toBe(false);
-    // No due-ness threshold and no timeout: they are not the
+    // No due-ness threshold and no timeout: it is not the
     // timer's business at all.
     expect(thresholdDaysFor("load-noise")).toBeNull();
-    expect(thresholdDaysFor("load-priority-habitats")).toBeNull();
     expect(timeoutMinutesFor("load-noise")).toBeNull();
-    expect(timeoutMinutesFor("load-priority-habitats")).toBeNull();
     expect(scheduleFor("load-noise").timeoutMinutes).toBeUndefined();
-    // Streets joined them at BUG-418: the national pass is
-    // hours-long and no duration measurement shows it fitting
-    // the 30-minute window (D19: headroom only where
-    // measured), so it is an operator job too.
-    expect(isOperatorJob("load-streets")).toBe(true);
-    expect(thresholdDaysFor("load-streets")).toBeNull();
-    expect(timeoutMinutesFor("load-streets")).toBeNull();
-    expect(scheduleFor("load-streets").timeoutMinutes).toBeUndefined();
-    // Flood defences joined them in the BUG-418 rework: the
-    // OGC read is operator-run, and the monthly refresh
-    // lists it SKIPPED with its last-filed date.
-    expect(isOperatorJob("load-flood-defences")).toBe(true);
-    expect(thresholdDaysFor("load-flood-defences")).toBeNull();
-    expect(timeoutMinutesFor("load-flood-defences")).toBeNull();
-    expect(scheduleFor("load-flood-defences").timeoutMinutes).toBeUndefined();
   });
 
-  it("the timed plan lists flood defences as an operator job, not in the quarterly loop", () => {
+  it("priority habitats, flood defences and streets are gated jobs — the timer runs them only on a new edition", () => {
+    // Dec 2026 refresh audit: each left the operator class
+    // for the gated class — run only when its refresh gate
+    // reports a new edition, never on a clock. No due-ness
+    // threshold (the gate decides), but a timeout: the
+    // measured or estimated ceiling for one national pass.
+    for (const item of ["load-priority-habitats", "load-flood-defences", "load-streets"]) {
+      expect(isGatedJob(item)).toBe(true);
+      expect(isOperatorJob(item)).toBe(false);
+      expect(thresholdDaysFor(item)).toBeNull();
+    }
+    expect(timeoutMinutesFor("load-priority-habitats")).toBe(240);
+    expect(timeoutMinutesFor("load-flood-defences")).toBe(240);
+    expect(timeoutMinutesFor("load-streets")).toBe(480);
+    // The gates are named: an edition comparison for
+    // habitats and streets, the loader's own ±10% count
+    // band for defences (the service publishes no edition).
+    expect(REFRESH_GATES["load-priority-habitats"]).toEqual({
+      probe: "priority-habitats",
+      kind: "edition",
+    });
+    expect(REFRESH_GATES["load-streets"]).toEqual({ probe: "geofabrik", kind: "edition" });
+    expect(REFRESH_GATES["load-flood-defences"]).toEqual({
+      probe: "flood-defences",
+      kind: "count-band",
+    });
+  });
+
+  it("the five flood layers are floodJob entries — quarterly by edition, never in the monthly run", () => {
+    expect(FLOOD_JOB_ITEMS).toEqual([
+      "load-flood-zones",
+      "load-flood-rivers-sea",
+      "load-flood-surface-water",
+      "load-flood-rivers-sea-climate",
+      "load-flood-surface-water-climate",
+    ]);
+    for (const item of FLOOD_JOB_ITEMS) {
+      expect(isFloodJob(item)).toBe(true);
+      expect(scheduleFor(item).cadence).toBe("quarterly");
+      expect(thresholdDaysFor(item)).toBe(70);
+      // No timed timeout: the quarterly flood job times
+      // each layer at 720 minutes, a hung-process guard.
+      expect(timeoutMinutesFor(item)).toBeNull();
+      expect(scheduleFor(item).timeoutMinutes).toBeUndefined();
+    }
+    expect(FLOOD_JOB_TIMEOUT_MINUTES).toBe(720);
+  });
+
+  it("the timed plan lists flood defences as a gated job, not in the quarterly loop", () => {
     const runner = readFileSync(join(process.cwd(), "loaders/run-loaders.mjs"), "utf8");
     // The schedule entry alone does not stop the timer:
     // the executor only skips entries built with
-    // operator: true, and a loop entry with a null threshold
-    // reads as due (age >= null is age >= 0) — so leaving
-    // defences in the quarterly loop would have the monthly
-    // refresh run it. The loop list and the operator entry
-    // are both pinned here.
+    // operator: true / floodJob: true / gated: true, and a
+    // loop entry with a null threshold reads as due (age
+    // >= null is age >= 0) — so leaving defences in the
+    // quarterly loop would have the monthly refresh run it.
+    // The loop list and the gated entry are both pinned here.
+    expect(runner).toContain('plan.push({ item: "load-flood-defences", gated: true, args: [] })');
+    expect(runner).toContain('plan.push({ item: "load-streets", gated: true, args: [] })');
     expect(runner).toContain(
-      'plan.push({ item: "load-flood-defences", operator: true, args: [] })',
+      'plan.push({ item: "load-priority-habitats", gated: true, args: [] })',
     );
     const loopStart = runner.indexOf('for (const item of [\n        "load-planning-areas",');
     const loopEnd = runner.indexOf("])", loopStart);
     const loopList = runner.slice(loopStart, loopEnd);
     expect(loopList).not.toContain("load-flood-defences");
+    expect(loopList).not.toContain("load-flood-zones");
+    expect(loopList).not.toContain("load-flood-rivers-sea");
+    expect(loopList).not.toContain("load-flood-surface-water");
+    // The flood layers ride the floodJob entries instead.
+    expect(runner).toContain("for (const item of FLOOD_JOB_ITEMS) {");
+    expect(runner).toContain("plan.push({ item, floodJob: true, args: [] })");
+    // And the runner has a flood-only mode for the
+    // separate quarterly job.
+    expect(runner).toContain('args.includes("--flood-only")');
+    expect(runner).toContain("FLOOD_JOB_TIMEOUT_MINUTES * 60 * 1000");
   });
 
   it("EV chargers moved from quarterly to monthly (D19)", () => {
@@ -352,12 +401,24 @@ describe("the schedule registry (M5.15 / D19)", () => {
     // alone streams ~35 minutes at the measured
     // ~2.6MB/s — so they carry a measured 180 minutes,
     // pinned here so the exception cannot drift.
+    // The gated exceptions (Dec 2026 refresh audit):
+    // priority habitats 240 minutes (measured 2h on
+    // 8 Dec 2026), flood defences 240 minutes
+    // (estimated, resume-backed), streets 480 minutes
+    // (estimated ceiling, resume-backed).
     const MEASURED_TIMEOUT_EXCEPTIONS = new Map([
       ["load-picking-index", 180],
       ["load-epc-index", 180],
+      ["load-priority-habitats", 240],
+      ["load-flood-defences", 240],
+      ["load-streets", 480],
     ]);
     for (const entry of LOADER_SCHEDULE) {
       if (entry.cadence === "operator") continue;
+      // Flood layers carry no timed timeout at all — the
+      // quarterly flood job times each layer at 720
+      // minutes — so the loop skips them too.
+      if (entry.floodJob) continue;
       const expected = MEASURED_TIMEOUT_EXCEPTIONS.get(entry.item) ?? DEFAULT_TIMEOUT_MINUTES;
       expect(entry.timeoutMinutes, entry.item).toBe(expected);
       expect(timeoutMinutesFor(entry.item)).toBe(expected);
@@ -449,10 +510,14 @@ describe("the --timers print (M5.15 / D19)", () => {
     for (const entry of LOADER_SCHEDULE) expect(print).toContain(entry.item);
     const monthlyAt = print.indexOf("MONTHLY");
     const quarterlyAt = print.indexOf("QUARTERLY");
+    const staticAt = print.indexOf("STATIC");
+    const gatedAt = print.indexOf("GATED");
     const operatorAt = print.indexOf("OPERATOR JOBS");
     expect(monthlyAt).toBeGreaterThan(-1);
     expect(quarterlyAt).toBeGreaterThan(monthlyAt);
-    expect(operatorAt).toBeGreaterThan(quarterlyAt);
+    expect(staticAt).toBeGreaterThan(quarterlyAt);
+    expect(gatedAt).toBeGreaterThan(staticAt);
+    expect(operatorAt).toBeGreaterThan(gatedAt);
     // EV chargers print in the monthly group (D19), not quarterly.
     expect(print.indexOf("load-ev-chargers")).toBeGreaterThan(monthlyAt);
     expect(print.indexOf("load-ev-chargers")).toBeLessThan(quarterlyAt);
@@ -460,12 +525,74 @@ describe("the --timers print (M5.15 / D19)", () => {
     expect(print).toContain("Jan/Apr/Jul/Oct");
     // Operator jobs print as operator jobs, after every timed group.
     expect(print.indexOf("load-noise")).toBeGreaterThan(operatorAt);
-    expect(print.indexOf("load-priority-habitats")).toBeGreaterThan(operatorAt);
-    // Streets prints as an operator job too (BUG-418).
-    expect(print.indexOf("load-streets")).toBeGreaterThan(operatorAt);
+    // The gated loaders print in the GATED group, between
+    // STATIC and OPERATOR JOBS (Dec 2026 refresh audit).
+    expect(print.indexOf("load-priority-habitats")).toBeGreaterThan(gatedAt);
+    expect(print.indexOf("load-priority-habitats")).toBeLessThan(operatorAt);
+    expect(print.indexOf("load-streets")).toBeGreaterThan(gatedAt);
+    expect(print.indexOf("load-streets")).toBeLessThan(operatorAt);
+    expect(print.indexOf("load-flood-defences")).toBeGreaterThan(gatedAt);
+    expect(print.indexOf("load-flood-defences")).toBeLessThan(operatorAt);
+    // The flood layers print in the quarterly group, marked
+    // as running separately with no timed timeout.
+    expect(print.indexOf("load-flood-zones")).toBeGreaterThan(quarterlyAt);
+    expect(print.indexOf("load-flood-zones")).toBeLessThan(staticAt);
+    expect(print).toContain("quarterly flood job, runs separately (no timed timeout)");
     // Timed loaders print their timeout; the monthly group runs on the 5th.
     expect(print).toContain("timeout 30 minutes");
     expect(print).toContain("on the 5th");
+  });
+});
+
+describe("flood-job skip lines", () => {
+  it("name the job and the date it last filed, or that it never has", () => {
+    expect(floodJobSkipLine("load-flood-zones", "2026-11-27T16:02:00.000Z")).toBe(
+      "skipped — quarterly flood job, runs separately; last filed 27 November 2026",
+    );
+    expect(floodJobSkipLine("load-flood-surface-water-climate", null)).toBe(
+      "skipped — quarterly flood job, runs separately; never filed yet",
+    );
+  });
+});
+
+describe("refresh gate decisions", () => {
+  it("an edition gate fires only on a newer published edition", () => {
+    expect(gateDecision("edition", "2026-09-01", "2026-03-01")).toEqual({
+      due: true,
+      reason: "published edition 2026-09-01 is newer than the filed 2026-03-01",
+    });
+    expect(gateDecision("edition", "2026-09-01", "2026-09-01")).toEqual({
+      due: false,
+      reason: "no new edition — published 2026-09-01 matches the filed edition",
+    });
+    // A publisher republishing backwards never re-files.
+    expect(gateDecision("edition", "2026-03-01", "2026-09-01")).toEqual({
+      due: false,
+      reason: "published edition 2026-03-01 is older than the filed 2026-09-01 — left alone",
+    });
+    // Never filed yet: the first filing runs.
+    expect(gateDecision("edition", "2026-09-01", null).due).toBe(true);
+    // A gate that cannot be read never says due.
+    expect(gateDecision("edition", null, "2026-09-01").due).toBe(false);
+    expect(gateDecision("edition", "", "2026-09-01").due).toBe(false);
+  });
+
+  it("a count-band gate fires only outside the ±10% band", () => {
+    // Filed 141,448 (flood defences, 6 Dec 2026): the band
+    // is 127,303–155,593.
+    expect(gateDecision("count-band", 141448, 141448).due).toBe(false);
+    expect(gateDecision("count-band", 150000, 141448).due).toBe(false);
+    expect(gateDecision("count-band", 127303, 141448).due).toBe(false);
+    expect(gateDecision("count-band", 155593, 141448).due).toBe(false);
+    expect(gateDecision("count-band", 127302, 141448)).toEqual({
+      due: true,
+      reason:
+        "published count 127,302 is outside the ±10% band 127,303–155,593 around the filed 141,448",
+    });
+    expect(gateDecision("count-band", 155594, 141448).due).toBe(true);
+    // A gate that cannot be read never says due.
+    expect(gateDecision("count-band", null, 141448).due).toBe(false);
+    expect(gateDecision("count-band", 141448, 0).due).toBe(false);
   });
 });
 

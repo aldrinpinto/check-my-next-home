@@ -30,6 +30,7 @@ describe("the pinned catalogue", () => {
         "shortlist_remove",
         "comparison_opened",
         "report_clicked",
+        "pill_clicked",
         "checkout_started",
         "checkout_paid",
         "report_delivered",

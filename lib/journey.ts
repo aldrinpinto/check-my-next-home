@@ -360,9 +360,21 @@ export const CHECKING_ROWS = [
 // the real settlements, never a timer chain that can
 // outrun or lag the data; the advance happens ~600ms
 // after the fifth group AND once the real check data is
-// ready, whichever is later.
+// ready, whichever is later. BUG-442 completes the
+// second half of that sentence: the advance also waits
+// for the streamed results behind the screen (the
+// results-ready beacon), because the short-bundle
+// derivation behind Results takes ~1.5–2.2s after the
+// last part settles — longer than the 600ms advance —
+// so the old advance could flip into the Suspense
+// fallback. CHECKING_RESULTS_WAIT_MS is the stick
+// guard for that wait (BUG-003: the screen never
+// sticks): if the beacon never fires, the reveal
+// happens anyway after 15s, showing the fallback as
+// the honest degradation for a broken results render.
 export const CHECKING_ROW_MS = 720;
 export const CHECKING_ADVANCE_MS = 600;
+export const CHECKING_RESULTS_WAIT_MS = 15_000;
 
 export type CheckingRowKey = (typeof CHECKING_ROWS)[number]["key"];
 

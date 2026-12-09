@@ -93,14 +93,25 @@ export function SummaryPill({
   figure,
   band,
   mark,
+  onSelect,
+  actionLabel,
 }: {
   label: string;
   figure?: string | null;
   band?: "green" | "orange" | "red" | null;
   mark?: string;
+  // Clickable pills (founder direction, 9 Dec 2026): when
+  // onSelect is given the pill is a real button that jumps
+  // to the factor's section; without it the pill stays the
+  // plain span the kitchen sink and the district surfaces
+  // render. The button keeps the family's one-pill dress —
+  // the clickable class only resets the button's own
+  // defaults and adds the hover lift (app/globals.css).
+  onSelect?: () => void;
+  actionLabel?: string;
 }) {
-  return (
-    <span className="pill pill--summary">
+  const inner = (
+    <>
       <span className="pill__label">{label}</span>
       {figure && (
         <>
@@ -111,8 +122,21 @@ export function SummaryPill({
         </>
       )}
       {mark && <span className="pill__mark">{mark}</span>}
-    </span>
+    </>
   );
+  if (onSelect) {
+    return (
+      <button
+        type="button"
+        className="pill pill--summary pill--summary--clickable"
+        onClick={onSelect}
+        aria-label={actionLabel ?? `See the ${label} section`}
+      >
+        {inner}
+      </button>
+    );
+  }
+  return <span className="pill pill--summary">{inner}</span>;
 }
 
 // The autocomplete dropdown (D70 built the visual shell;

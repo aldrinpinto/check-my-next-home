@@ -30,6 +30,8 @@ import {
   distanceBand,
   floodWarningsBlock,
   formatMiles,
+  pillTarget,
+  PILL_TARGETS,
   pillText,
   placeGroupView,
   reportRoute,
@@ -42,7 +44,7 @@ import {
 } from "../lib/results";
 import type { ShortBundle, ShortFloodLayer, ShortSections } from "../lib/short-bundle";
 import type { ShortlistCard } from "../lib/shortlist";
-import { DISCLAIMER_CLOSING_BLOCK, DISCLAIMER_SHORT_FORM, HOW_WE_CHECK_PATH } from "../lib/site";
+import { DISCLAIMER_CLOSING_BLOCK, DISCLAIMER_SHORT_FORM } from "../lib/site";
 import { HOW_WE_CHECK_CARDS } from "../lib/site-pages";
 import type { SoldPricesBundle } from "../lib/sold-prices";
 
@@ -2244,6 +2246,61 @@ describe("results — pill logic D75 (fold-in)", () => {
   });
 });
 
+describe("results — clickable pills (founder direction, 9 Dec 2026)", () => {
+  const D75_LABELS = [
+    "Flood",
+    "Crime",
+    "Air quality",
+    "Noise",
+    "Schools",
+    "A&E",
+    "Deprivation",
+    "EPC",
+    "Vet",
+    "Broadband",
+    "Train station",
+    "Nurseries",
+  ];
+
+  it("every D75 factor lands on a real tab and a real section in that tab", () => {
+    expect(Object.keys(PILL_TARGETS).sort()).toEqual([...D75_LABELS].sort());
+    for (const label of D75_LABELS) {
+      const target = pillTarget(label);
+      expect(target).not.toBeNull();
+      const tab = RESULTS_TABS.find((t) => t.id === target!.tab);
+      expect(tab).toBeDefined();
+      expect(tab!.sections).toContain(target!.section);
+    }
+    expect(pillTarget("No such factor")).toBeNull();
+  });
+
+  it("every pill the built view serves resolves to a landing", () => {
+    const view = buildResultsView(input());
+    expect(view.pills).not.toBeNull();
+    expect(view.pills!.length).toBeGreaterThan(0);
+    for (const pill of view.pills!) {
+      expect(pillTarget(pill.label)).not.toBeNull();
+    }
+  });
+
+  it("the served strip renders pills as buttons naming their section, and every served section carries its anchor", () => {
+    const view = buildResultsView(input());
+    const html = renderToStaticMarkup(createElement(ResultsPage, { view }));
+    expect(view.pills).not.toBeNull();
+    const buttons = html.match(/pill--summary--clickable/g) ?? [];
+    expect(buttons.length).toBe(view.pills!.length);
+    for (const pill of view.pills!) {
+      const escaped = pill.label.replace(/&/g, "&amp;");
+      expect(html).toContain(`aria-label="See the ${escaped} section"`);
+    }
+    for (const tab of view.tabs) {
+      for (const section of tab.sections) {
+        expect(html).toContain(`id="section-${section.key}"`);
+      }
+    }
+  });
+});
+
 describe("results — warnings forms", () => {
   it("the strip is the short form when active, the failure line when unavailable, nothing when none", () => {
     expect(warningsStrip(floodBundle(activeWarnings))).toEqual({
@@ -4114,11 +4171,9 @@ describe("results — About these checks (M7.12)", () => {
     const view = buildResultsView(input());
     expect(view.checkLinks.length).toBeGreaterThan(0);
     for (const link of view.checkLinks) {
-      // The one exception is the census section's hub
-      // link (NB-09): it names the How-we-check page,
-      // not a check page. The dedicated case below pins
-      // its label and position.
-      if (link.href === HOW_WE_CHECK_PATH) continue;
+      // NB-09 retired 9 Dec 2026: no section links at
+      // the hub any more — every link names a check page
+      // of its own, so every one resolves here.
       expect(CHECK_PAGE_PATHS).toContain(link.href);
       expect(link.label).toBe(CHECK_PAGES[link.href].name);
     }
@@ -4126,7 +4181,7 @@ describe("results — About these checks (M7.12)", () => {
     expect(new Set(view.checkLinks.map((link) => link.href)).size).toBe(view.checkLinks.length);
   });
 
-  it("the census section contributes its hub link, in section order (NB-09, settled in BUG-143)", () => {
+  it("the census section contributes its neighbours check-page link, in section order (NB-09 retired 9 Dec 2026)", () => {
     const section = (key: string) =>
       ({ key, heading: key, blocks: [], sourceLine: null }) as ResultsTabView["sections"][number];
     const tabs = [
@@ -4137,7 +4192,7 @@ describe("results — About these checks (M7.12)", () => {
       },
     ] as ResultsTabView[];
     expect(checkLinksForTabs(tabs)).toEqual([
-      { label: "The neighbourhood in numbers", href: HOW_WE_CHECK_PATH },
+      { label: CHECK_PAGES["/check/neighbours"].name, href: "/check/neighbours" },
       { label: CHECK_PAGES["/check/crime"].name, href: "/check/crime" },
     ]);
   });
@@ -4147,8 +4202,9 @@ describe("results — About these checks (M7.12)", () => {
     expect(view.checkLinks.map((link) => link.href)).toEqual([
       "/check/schools",
       "/check/family-essentials",
-      // The census section's hub link (NB-09).
-      "/how-we-check",
+      // The census section's neighbours page (NB-09
+      // retired 9 Dec 2026).
+      "/check/neighbours",
       "/check/crime",
       "/check/air-quality",
       "/check/noise",

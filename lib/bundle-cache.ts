@@ -750,6 +750,44 @@ interface ServeOptions<TBundle> {
   // to a recompute, never to a serve (the area bundle's
   // company-key presence rule, M6.13).
   shapeOk?: (bundle: unknown) => boolean;
+  // BUG-442: share the miss-path compute between
+  // concurrent callers for the same key and version (the
+  // in-flight registry below). Opt-in per brain: the
+  // short bundle's inputs differ per caller (report-depth
+  // vs results-depth nearby) and only Results builds it,
+  // so it carries nothing to share.
+  shareFlight?: boolean;
+}
+
+// BUG-442: the in-flight registry for the miss-path
+// compute — the district cache's pattern
+// (lib/district-cache.ts), brought to the home bundles.
+// The checking screen's part calls and the streamed
+// results behind it arrive together, and on a cold
+// postcode each would otherwise run the same build for
+// the same bundle (two flood polygon builds contending
+// on the small VPS while the visitor waits). The
+// registry is anchored to globalThis (the sold-prices
+// loads' pattern) because the serving runtime does not
+// share one module instance between routes. A caller
+// joins the in-flight compute and receives the very
+// bundle the first caller computes. The entry evicts
+// itself when the compute settles, success or failure
+// alike: the next serve takes the ordinary cache path,
+// and a failed compute is retried by the next serve
+// exactly as before.
+// One softening, stated plainly: two serves that join
+// one build share the first caller's live-warnings
+// composition (flood) and stale-line moment (crime) —
+// the cache-hit path still refreshes both on every
+// serve, and a shared build is by definition one
+// serve moment.
+const bundleBuildsGlobal = globalThis as typeof globalThis & {
+  __cmnhBundleBuilds?: Map<string, Promise<unknown>>;
+};
+function bundleBuildsInFlight(): Map<string, Promise<unknown>> {
+  bundleBuildsGlobal.__cmnhBundleBuilds ??= new Map();
+  return bundleBuildsGlobal.__cmnhBundleBuilds;
 }
 
 async function serveCached<TBundle>(
@@ -780,18 +818,43 @@ async function serveCached<TBundle>(
     }
   }
 
-  const bundle = await opts.compute();
-  if (version !== null && opts.cacheable(bundle)) {
-    await cache.writeEntry(
-      postcode,
-      opts.brain,
-      rung,
-      opts.homeKey,
-      version,
-      opts.storable ? opts.storable(bundle) : bundle,
-    );
+  // A miss computes, then writes when the bundle is
+  // cacheable and the version resolved. BUG-442: with
+  // shareFlight, concurrent serves for the same key and
+  // version share one compute (see the registry above);
+  // a serve whose version never resolved joins nothing,
+  // and serves with different versions (a filing landed
+  // between their version reads) never share.
+  const flightKey =
+    opts.shareFlight && version !== null
+      ? canonical({ postcode, brain: opts.brain, rung, homeKey: opts.homeKey, version })
+      : null;
+  if (flightKey !== null) {
+    const existing = bundleBuildsInFlight().get(flightKey);
+    if (existing) return existing as Promise<TBundle>;
   }
-  return bundle;
+  const run = (async (): Promise<TBundle> => {
+    const bundle = await opts.compute();
+    if (version !== null && opts.cacheable(bundle)) {
+      await cache.writeEntry(
+        postcode,
+        opts.brain,
+        rung,
+        opts.homeKey,
+        version,
+        opts.storable ? opts.storable(bundle) : bundle,
+      );
+    }
+    return bundle;
+  })();
+  if (flightKey !== null) {
+    bundleBuildsInFlight().set(flightKey, run);
+    const evict = () => {
+      if (bundleBuildsInFlight().get(flightKey) === run) bundleBuildsInFlight().delete(flightKey);
+    };
+    void run.then(evict, evict);
+  }
+  return run;
 }
 
 // ------------------------------------------------------------------
@@ -812,6 +875,7 @@ export async function buildCrimeBundleCached(
     resolution,
     homeKey: "",
     kinds: ["crime", "not-covered"],
+    shareFlight: true,
     compute: () => buildCrimeBundle(resolution, source, options),
     // The not-filed state is a retry in disguise (M6.9's
     // handover): never written, so a later filing is always
@@ -889,6 +953,7 @@ export async function buildFloodBundleCached(
     resolution,
     homeKey: "",
     kinds: ["flood", "not-covered"],
+    shareFlight: true,
     compute: () =>
       buildFloodBundle(resolution, source, {
         ...options,
@@ -997,6 +1062,7 @@ export async function buildNearbyBundleCached(
     resolution,
     homeKey,
     kinds: ["distances"],
+    shareFlight: true,
     compute: () => buildNearbyBundle(resolution, source, options),
     cacheable: () => true,
     // The M6.18 shape contract: the secondary category's
@@ -1137,6 +1203,7 @@ export async function buildAreaBundleCached(
     resolution,
     homeKey: homeKeyOf(resolution),
     kinds: ["area-bundle"],
+    shareFlight: true,
     compute: () => buildAreaBundle(resolution, source, options),
     // An EPC section in its not-filed state means the cold
     // load was attempted and failed (or is not possible):

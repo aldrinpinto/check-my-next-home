@@ -221,6 +221,10 @@ describe("locked SEO wording set (M6.10, D38)", () => {
     // pair joins the set with the building-safety check
     // page, created to carry the report block's full
     // explanation.
+    // 9 Dec 2026: the /check/everyday-life and
+    // /check/neighbours pairs join the set with the two new
+    // check pages, built so the last two homepage tiles
+    // each own a page.
     // M10.4 (25 Nov 2026): the /refunds and /about-the-data
     // pairs join the set with the step's two new pages.
     expect(Object.keys(PAGE_SEO).sort()).toEqual(
@@ -235,9 +239,11 @@ describe("locked SEO wording set (M6.10, D38)", () => {
         "/check/crime",
         "/check/epc",
         "/check/ev-charging",
+        "/check/everyday-life",
         "/check/family-essentials",
         "/check/flood-risk",
         "/check/mobile-coverage",
+        "/check/neighbours",
         "/check/noise",
         "/check/planning-constraints",
         "/check/public-transport",

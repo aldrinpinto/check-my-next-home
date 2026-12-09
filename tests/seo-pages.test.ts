@@ -44,6 +44,11 @@ const INDEXABLE_ROUTES: Record<string, () => Promise<MetadataModule>> = {
   // check page joins the indexable set with its own
   // locked pair.
   "/check/building-safety": () => import("../app/check/building-safety/page"),
+  // 9 Dec 2026 — the everyday-life and neighbours check
+  // pages join the indexable set with their own locked
+  // pairs, so the last two homepage tiles each own a page.
+  "/check/everyday-life": () => import("../app/check/everyday-life/page"),
+  "/check/neighbours": () => import("../app/check/neighbours/page"),
   "/guides": () => import("../app/guides/page"),
   "/guides/checks-before-buying-a-house": () =>
     import("../app/guides/checks-before-buying-a-house/page"),
@@ -360,23 +365,24 @@ describe("the rendered content pages (M7.8)", () => {
 });
 
 describe("the homepage tile wiring (M7.8, discharging M7.11's premise)", () => {
-  it("wires the seven tiles that own a check page, and no others", () => {
+  it("wires all nine tiles to their check pages", () => {
     const wired = HOME_CHECK_TILES.filter((tile) => "href" in tile);
     expect(wired.map((tile) => tile.title)).toEqual([
       "Schools & nurseries",
       "Doctors, dentists & vets",
+      "Food, leisure & everyday life",
       "Safety around the home",
+      "Your neighbours & the area",
       "Plans that could change the street",
       "Flood risk",
       "The cost of living",
       "What homes here actually sold for",
     ]);
     for (const tile of wired) if ("href" in tile) expect(CHECK_PAGE_PATHS).toContain(tile.href);
+    // 9 Dec 2026: the last two tiles gained their own
+    // check pages, so no tile stays unlinked.
     const unwired = HOME_CHECK_TILES.filter((tile) => !("href" in tile));
-    expect(unwired.map((tile) => tile.title)).toEqual([
-      "Food, leisure & everyday life",
-      "Your neighbours & the area",
-    ]);
+    expect(unwired).toEqual([]);
   });
 });
 

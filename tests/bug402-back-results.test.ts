@@ -270,7 +270,14 @@ describe("BUG-402 — the genuine fresh search still shows the checking screen",
     ]) {
       expect(html).toContain(label);
     }
-    expect(html).not.toContain("RESULTS MARKER");
+    // BUG-442: the results mount hidden behind the screen
+    // from the start (the held reveal, mirroring the
+    // district screen) so their streaming can resolve
+    // before the reveal — the marker IS in the markup,
+    // but inside the hidden holder, never visible: the
+    // first render still shows the checking frame, not
+    // the results behind it.
+    expect(html).toMatch(/<div hidden=""><p>RESULTS MARKER<\/p><\/div>/);
   });
 });
 

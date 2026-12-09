@@ -178,8 +178,12 @@ describe("flood surface water climate loader sources", () => {
   });
 
   it("is registered quarterly with a friendly name, a fixture invocation and an npm script", () => {
+    // Dec 2026 refresh audit: the flood layers are floodJob
+    // entries — quarterly by edition, but never inside the
+    // monthly timed run; they run in the separate quarterly
+    // flood job, so the entry carries no timed timeout.
     expect(runner).toContain(
-      '{ item: "load-flood-surface-water-climate", cadence: "quarterly", timeoutMinutes: 30 }',
+      '{ item: "load-flood-surface-water-climate", cadence: "quarterly", floodJob: true }',
     );
     expect(runner).toContain('"load-flood-surface-water-climate"');
     expect(runner).toContain("Flood climate outlook — surface water, one published scenario");

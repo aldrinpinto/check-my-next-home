@@ -209,6 +209,7 @@ export const HOME_CHECK_TILES = [
   {
     title: "Food, leisure & everyday life",
     line: "Shops, food and drink, gyms, libraries, places of worship and places to visit.",
+    href: "/check/everyday-life",
   },
   {
     title: "Safety around the home",
@@ -218,6 +219,7 @@ export const HOME_CHECK_TILES = [
   {
     title: "Your neighbours & the area",
     line: "The make-up of your new neighbourhood — ages, households and ethnicities.",
+    href: "/check/neighbours",
   },
   {
     title: "Plans that could change the street",

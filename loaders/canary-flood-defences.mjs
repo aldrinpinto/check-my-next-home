@@ -165,6 +165,9 @@ export function probeFloodDefences() {
         "canary flood-defences · the AIMS record still names AfA345 " +
         `(${formatCount(resources)} resources on the record) · the OGC service lists the defences collection with ${formatCount(numberMatched)} features`,
       sourceDate: null,
+      // The refresh gate (run-loaders.mjs REFRESH_GATES)
+      // compares this count against the filed count.
+      count: numberMatched,
     };
   })();
 }

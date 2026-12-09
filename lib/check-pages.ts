@@ -586,6 +586,97 @@ export const CHECK_PAGES: Record<string, CheckPageContent> = {
     guide: "/guides/is-this-area-good-for-families",
   },
 
+  "/check/everyday-life": {
+    path: "/check/everyday-life",
+    name: "Everyday life check",
+    eyebrow: "The everyday life check",
+    h1: "The shops, food and drink, gyms and libraries near a postcode",
+    lead: "The check lists the everyday places nearest to a postcode — supermarkets and food shops, food and drink, leisure places including gyms, places to visit, places of worship, libraries and parks — each named with its straight-line distance, each as mapped.",
+    sections: [
+      {
+        heading: "What the check shows",
+        paragraphs: [
+          "The nearest of each family, side by side — supermarkets and food shops, food and drink places, leisure places including gyms and swimming pools, places to visit, places of worship, libraries, and parks and greenspace — with vets, pet shops and pet boarding beside them, each with its straight-line distance from the postcode's point, nearest first.",
+          "A place of worship carries the religion the map records for it, in its proper form. The map records the religion, not the denomination, so no denomination is ever stated from the data held.",
+          "GP surgeries, dentists and pharmacies are not on this page: they sit with the schools and hospitals on the family essentials page, where the health listings they come from are named.",
+        ],
+      },
+      {
+        heading: "What the check cannot tell you",
+        paragraphs: [
+          "Near is only geography, and a listing is only a record that a place is mapped there. The map holds no opening hours and says nothing about whether a place is open, closed or still trading — the asking is yours, on the day.",
+          "Distances are straight-line, as the crow flies. The walk or drive there will usually be longer, and the check never turns a list of near places into a judgement about the area.",
+        ],
+      },
+      {
+        heading: "How the figure is produced",
+        paragraphs: [
+          "The publisher is OpenStreetMap, the community-mapped map of the world: its contributors record the places, and the check reads the filed copy of the map as published at filing. The method is the same distance sort as the other nearby checks: the recorded places are placed by straight-line distance from the postcode's point, nearest first, grouped by family and shown side by side without ever being merged into one judgement. The geography is the ground around the postcode — the families are the ground's own — and each family's snapshot is the map as published at filing.",
+        ],
+      },
+      {
+        heading: "Where the data comes from",
+        paragraphs: [
+          "The official source is OpenStreetMap, the community-mapped map — the places are recorded by its contributors and served as published, with each place's name as the map records it.",
+        ],
+      },
+      {
+        heading: "Known limits",
+        paragraphs: [
+          "The map is drawn by volunteers, so its coverage varies: a place can be missing, closed, or renamed since the map was last edited for that street, and a place mapped since the filing will not show until the next one. The map holds no opening hours, no statement about whether a business is trading, and no denomination for a place of worship — only the religion the map records. A name is the map's name, not a finding about a home, and a near place is never a promise about the walk there.",
+        ],
+      },
+    ],
+    sources: "OpenStreetMap places data, as published.",
+    related: ["/check/family-essentials", "/check/public-transport"],
+    guide: "/guides/is-this-area-good-for-families",
+  },
+
+  "/check/neighbours": {
+    path: "/check/neighbours",
+    name: "Neighbours check",
+    eyebrow: "The neighbours check",
+    h1: "The make-up of the area around a postcode, in Census numbers",
+    lead: "The check shows the make-up of the wider area a postcode sits in — ages, ethnic groups, religions, the kinds of homes and how households own or rent them — from the Census published by the Office for National Statistics, exactly as published.",
+    sections: [
+      {
+        heading: "What the check shows",
+        paragraphs: [
+          "The tables for the Middle layer Super Output Area — the MSOA — the postcode sits in: age by five-year bands, ethnic group, religion, accommodation type, occupancy and tenure, including the social rented share. The median age is calculated from the Census's single years of age and labelled calculated.",
+          "Counts and percentages are served exactly as published. Each table's percentages are of that table's own total — the tables' totals differ because the Census applies disclosure control, so a percentage from one table is not a share of another table's total.",
+        ],
+      },
+      {
+        heading: "What the check cannot tell you",
+        paragraphs: [
+          "The figures describe the whole Census area — thousands of residents — not the street, and not the people on it. They are a snapshot of Census Day, 21 March 2021, and the area will have changed since; they say nothing about any one household.",
+          "Census figures are published for England and Wales. A postcode outside that coverage serves the named not-covered state, never a borrowed figure.",
+        ],
+      },
+      {
+        heading: "How the figure is produced",
+        paragraphs: [
+          "The publisher is the Office for National Statistics, in Census 2021. The method is a lookup, not a judgement: the postcode's point sits in one MSOA, and the check serves that MSOA's published tables whole — counts and percentages exactly as published, each table's percentages of its own total, because the Census applies disclosure control and the tables' totals differ. The median age is the one calculated figure, worked from the Census's single years of age and labelled calculated. The geography is the MSOA — the wider area around the home — and the snapshot is Census Day, 21 March 2021.",
+        ],
+      },
+      {
+        heading: "Where the data comes from",
+        paragraphs: [
+          "The official source is the Office for National Statistics Census 2021 — the tables for the Middle layer Super Output Area the postcode sits in, as published.",
+        ],
+      },
+      {
+        heading: "Known limits",
+        paragraphs: [
+          "The area is thousands of residents, not one street: the tables describe the MSOA whole, and nothing in them is a statement about the people on one street or in one home. The tables are a 2021 snapshot — the area will have changed since Census Day — and disclosure control means the tables' totals differ, so a percentage from one table is not a share of another table's total. Census figures cover England and Wales only, and the median age is calculated from the Census's single years of age, never published as a figure of its own.",
+        ],
+      },
+    ],
+    sources: "Office for National Statistics — Census 2021 tables for the area.",
+    related: ["/check/family-essentials", "/check/schools"],
+    guide: "/guides/is-this-area-good-for-families",
+  },
+
   "/check/noise": {
     path: "/check/noise",
     name: "Noise check",
@@ -1035,6 +1126,8 @@ export const GUIDES: Record<string, GuideContent> = {
           { label: "Family essentials check", href: "/check/family-essentials" },
           { label: "Crime check", href: "/check/crime" },
           { label: "Public transport check", href: "/check/public-transport" },
+          { label: "Everyday life check", href: "/check/everyday-life" },
+          { label: "Neighbours check", href: "/check/neighbours" },
         ],
       },
       {
@@ -1056,6 +1149,8 @@ export const GUIDES: Record<string, GuideContent> = {
       "/check/family-essentials",
       "/check/crime",
       "/check/public-transport",
+      "/check/everyday-life",
+      "/check/neighbours",
     ],
   },
 };

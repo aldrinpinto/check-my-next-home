@@ -705,6 +705,51 @@ describe("kit blocks", () => {
     expect(html).toContain('tabindex="-1"');
     expect(html).toContain('role="tabpanel"');
   });
+
+  it("renders the tabs controlled: activeId selects that tab, uncontrolled still opens on the first", () => {
+    const controlled = renderToStaticMarkup(
+      createElement(Tabs, {
+        ariaLabel: "Example",
+        activeId: "b",
+        tabs: [
+          { id: "a", label: "A", panel: "Panel A" },
+          { id: "b", label: "B", panel: "Panel B" },
+        ],
+      }),
+    );
+    expect(controlled).toMatch(/aria-selected="true"[^>]*>B</);
+    expect(controlled).toMatch(/aria-selected="false"[^>]*>A</);
+    const uncontrolled = renderToStaticMarkup(
+      createElement(Tabs, {
+        ariaLabel: "Example",
+        tabs: [
+          { id: "a", label: "A", panel: "Panel A" },
+          { id: "b", label: "B", panel: "Panel B" },
+        ],
+      }),
+    );
+    expect(uncontrolled).toMatch(/aria-selected="true"[^>]*>A</);
+  });
+
+  it("renders a summary pill as a button only when it has somewhere to go (clickable pills, 9 Dec 2026)", () => {
+    const clickable = renderToStaticMarkup(
+      createElement(SummaryPill, {
+        label: "Flood",
+        figure: "Very low",
+        band: "green",
+        onSelect: () => {},
+      }),
+    );
+    expect(clickable).toContain("<button");
+    expect(clickable).toContain("pill--summary--clickable");
+    expect(clickable).toContain('aria-label="See the Flood section"');
+    expect(clickable).toContain('<span class="pill__label">Flood</span>');
+    const plain = renderToStaticMarkup(
+      createElement(SummaryPill, { label: "Flood", figure: "Very low", band: "green" }),
+    );
+    expect(plain).not.toContain("<button");
+    expect(plain).toContain('<span class="pill pill--summary">');
+  });
 });
 
 describe("kitchen-sink page", () => {
@@ -754,10 +799,15 @@ describe("kitchen-sink page", () => {
     // with the Terms page; 27 since M10.4 (25 Nov 2026),
     // when the /refunds pair joined with the Refunds page;
     // 28 since M10.4, when the /about-the-data pair joined
-    // with the About the data page — the count is the
-    // pairs plus the home pair. The kitchen sink stays
-    // outside the set, declared non-indexable.
-    expect(Object.keys(PAGE_SEO)).toHaveLength(29);
+    // with the About the data page; 29 since the BUG-128
+    // follow-up, when the /check/building-safety pair
+    // joined with the building-safety page; 30 and 31
+    // since 9 Dec 2026, when the /check/everyday-life and
+    // /check/neighbours pairs joined with the two new
+    // check pages. The count is the pairs plus the home
+    // pair. The kitchen sink stays outside the set,
+    // declared non-indexable.
+    expect(Object.keys(PAGE_SEO)).toHaveLength(31);
     expect(PAGE_SEO["/"].title).toBe(`Check My Next Home — ${SITE_TAGLINE}`);
   });
 });

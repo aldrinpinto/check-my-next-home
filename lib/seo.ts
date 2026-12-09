@@ -194,6 +194,22 @@ export const PAGE_SEO = {
     description:
       "One combined view of the family essentials near a postcode — the nearest schools, nurseries, GP surgeries and hospitals, with straight-line distances, each from its official data as published.",
   },
+  // 9 Dec 2026 — the two tiles' own pairs, locked under the
+  // same D38 process with the two new check pages, so the
+  // "Food, leisure & everyday life" and "Your neighbours &
+  // the area" tiles each own a page. The sitemap derives
+  // from this record, so both pages join it by construction.
+  "/check/everyday-life": {
+    title:
+      "Everyday life check — shops, food and drink, gyms and libraries near a postcode | Check My Next Home",
+    description:
+      "The shops, food and drink places, gyms, libraries, places of worship and places to visit nearest to a postcode, with straight-line distances, from OpenStreetMap data as published.",
+  },
+  "/check/neighbours": {
+    title: "Neighbours check — the make-up of the area around a postcode | Check My Next Home",
+    description:
+      "The make-up of the wider area around a postcode — ages, households and ethnic groups — from the Office for National Statistics Census, as published.",
+  },
   "/guides/is-this-area-good-for-families": {
     // The searcher's question, verbatim — never our answer (D38).
     title: "Is this area good for families? | Check My Next Home",

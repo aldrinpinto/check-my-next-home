@@ -1009,6 +1009,25 @@ a:hover {
   color: var(--dist-red);
 }
 
+/* Clickable pills (founder direction, 9 Dec 2026): the
+   button form of the summary pill — the family's dress
+   stands, the button only resets its own defaults, and
+   the hover lift is the one affordance that says "tap
+   me". Focus rides the pinned :focus-visible outline. */
+button.pill--summary--clickable {
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.12s ease-out,
+    box-shadow 0.12s ease-out;
+}
+
+button.pill--summary--clickable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(30, 64, 44, 0.1);
+}
+
 /* The uncoloured figure chip (BUG-190, 23 Nov 2026):
    the pill form with no verdict colour — the wash
    ground and ink text. Its one wearer is the shortlist
@@ -3161,6 +3180,27 @@ button.postio-row:hover {
    their margins do the dividing. */
 .results-section {
   padding: 0;
+  /* Clickable pills (9 Dec 2026): the jump target keeps
+     a breath of room above it, so the heading never lands
+     under the viewport's top edge. */
+  scroll-margin-top: 1rem;
+}
+
+/* Clickable pills: the landing flash — the jumped-to
+   section holds a warm wash that fades, so the landing
+   reads. D44's reduced-motion rule collapses the
+   animation to nothing. */
+@keyframes results-section-flash {
+  from {
+    background-color: #fbf3d9;
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.results-section--flash {
+  animation: results-section-flash 1.6s ease-out;
 }
 
 .results-section__heading {

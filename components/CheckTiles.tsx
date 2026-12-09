@@ -13,28 +13,35 @@ import { HOME_CHECK_TILES } from "../lib/home";
 // wiring premise, as the step's adopted gap check ruled:
 // the fold-in build removed the landing section M7.11 was
 // written against, and the tiles are where the homepage's
-// check links live now. Two tiles name families of checks
-// no single landing page owns ("Food, leisure & everyday
-// life", "Your neighbours & the area") and stay unlinked
-// rather than pointing at a page that is not theirs.
+// check links live now. All nine tiles own a page now:
+// the last two ("Food, leisure & everyday life",
+// "Your neighbours & the area") gained theirs on
+// 9 Dec 2026 at the founder's direction, so no tile
+// stays unlinked.
 export default function CheckTiles() {
   return (
     <ul className="check-tiles">
-      {HOME_CHECK_TILES.map((tile) => (
-        <li className="check-tile" key={tile.title}>
-          {"href" in tile ? (
-            <Link className="check-tile__link" href={tile.href}>
-              <h3 className="check-tile__title">{tile.title}</h3>
-              <p className="check-tile__line">{tile.line}</p>
-            </Link>
-          ) : (
-            <>
-              <h3 className="check-tile__title">{tile.title}</h3>
-              <p className="check-tile__line">{tile.line}</p>
-            </>
-          )}
-        </li>
-      ))}
+      {HOME_CHECK_TILES.map((tile) => {
+        // Read before the href narrowing below: with every
+        // tile wired, the unlinked branch narrows to never
+        // and these reads would not typecheck inside it.
+        const { title, line } = tile;
+        return (
+          <li className="check-tile" key={title}>
+            {"href" in tile ? (
+              <Link className="check-tile__link" href={tile.href}>
+                <h3 className="check-tile__title">{title}</h3>
+                <p className="check-tile__line">{line}</p>
+              </Link>
+            ) : (
+              <>
+                <h3 className="check-tile__title">{title}</h3>
+                <p className="check-tile__line">{line}</p>
+              </>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -15,17 +15,44 @@ export type TabItem = {
   panel: ReactNode;
 };
 
-export default function Tabs({ tabs, ariaLabel }: { tabs: TabItem[]; ariaLabel: string }) {
+export default function Tabs({
+  tabs,
+  ariaLabel,
+  activeId,
+  onTabChange,
+}: {
+  tabs: TabItem[];
+  ariaLabel: string;
+  // Controlled mode (clickable pills, 9 Dec 2026): when
+  // activeId is given, the parent owns the selected tab and
+  // Tabs reports changes through onTabChange; without them
+  // the block keeps its own state exactly as before.
+  activeId?: string;
+  onTabChange?: (id: string) => void;
+}) {
   const baseId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const [selected, setSelected] = useState(0);
+  const [internal, setInternal] = useState(0);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const controlled = activeId !== undefined;
+  const selected = controlled
+    ? Math.max(
+        0,
+        tabs.findIndex((tab) => tab.id === activeId),
+      )
+    : internal;
+
+  function select(index: number) {
+    const next = (index + tabs.length) % tabs.length;
+    if (controlled) onTabChange?.(tabs[next].id);
+    else setInternal(next);
+  }
 
   const tabId = (index: number) => `${baseId}-tab-${tabs[index].id}`;
   const panelId = (index: number) => `${baseId}-panel-${tabs[index].id}`;
 
   function focusTab(index: number) {
     const next = (index + tabs.length) % tabs.length;
-    setSelected(next);
+    select(next);
     tabRefs.current[next]?.focus();
   }
 
@@ -65,7 +92,7 @@ export default function Tabs({ tabs, ariaLabel }: { tabs: TabItem[]; ariaLabel: 
             aria-selected={index === selected}
             aria-controls={panelId(index)}
             tabIndex={index === selected ? 0 : -1}
-            onClick={() => setSelected(index)}
+            onClick={() => select(index)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
             {tab.label}

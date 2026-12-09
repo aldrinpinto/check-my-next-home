@@ -865,6 +865,16 @@ const PHI_MONTHS = {
   Dec: 12,
 };
 
+// The PHI version ("Sept_26") as the edition date the refresh
+// gate compares against the filed edition (2026-09-01): the
+// first of the version month. Pure, so the gate's date mapping
+// is unit-testable without the service.
+export function phiVersionDate(version) {
+  const m = String(version ?? "").match(/^([A-Za-z]+)_(\d{2})$/);
+  if (!m || !PHI_MONTHS[m[1]]) throw new Error(`unparseable PHI version "${version}"`);
+  return `20${m[2]}-${String(PHI_MONTHS[m[1]]).padStart(2, "0")}-01`;
+}
+
 function probePriorityHabitats() {
   return (async () => {
     const n = await neCount("Priority_Habitats_Inventory_England");
@@ -885,6 +895,7 @@ function probePriorityHabitats() {
     const version = body.features?.[0]?.attributes?.Version;
     const m = String(version ?? "").match(/^([A-Za-z]+)_(\d{2})$/);
     if (!m || !PHI_MONTHS[m[1]]) throw new Error(`unparseable PHI version "${version}"`);
+    const versionDate = phiVersionDate(version);
     const ageMonths =
       new Date().getUTCFullYear() * 12 +
       (new Date().getUTCMonth() + 1) -
@@ -893,7 +904,11 @@ function probePriorityHabitats() {
       throw new Error(
         `PHI version ${version} is ${ageMonths} months old — the twice-yearly cycle has slipped`,
       );
-    return { logLine: `canary priority-habitats · ${formatCount(n)} patches · version ${version}` };
+    return {
+      logLine: `canary priority-habitats · ${formatCount(n)} patches · version ${version}`,
+      sourceDate: versionDate,
+      edition: versionDate,
+    };
   })();
 }
 
@@ -1275,6 +1290,7 @@ function probeGeofabrik() {
     return {
       logLine: `canary geofabrik · ${parts.join(" · ")} · published md5 files parse`,
       sourceDate: newest,
+      edition: newest,
     };
   })();
 }
@@ -1968,6 +1984,64 @@ export function probeAqma() {
   })();
 }
 
+// Built-up areas (Dec 2026 refresh audit): the ONS dataset is
+// two-yearly and the loader is STATIC — it files once, and a
+// re-file is a manual operator re-run when ONS publishes a new
+// edition. The edition IS the ArcGIS service itself
+// (main_ONS_BUA_2024_EW_V2); a newer service in the directory
+// is the republication signal. One GET on the services
+// directory, no download — the cheapest edition check in the
+// suite. A newer edition is WARNING, never failure: the filed
+// December 2024 edition keeps serving, its date named in
+// every answer, until the operator re-runs the loader.
+const BUA_SERVICE_PATTERN = /^main_ONS_BUA_(\d{4})_EW_V(\d+)$/;
+const BUA_PINNED = { year: 2024, version: 2 };
+
+// The pure parse of the ArcGIS services directory: the BUA
+// services it names, and which of them are newer than the
+// filed edition. Unit-testable without the service.
+export function parseBuaServices(body) {
+  const services = Array.isArray(body?.services) ? body.services : null;
+  if (!services) throw new Error("the ArcGIS services directory carries no services list");
+  const found = [];
+  for (const svc of services) {
+    const name = typeof svc?.name === "string" ? svc.name.split("/").pop() : "";
+    const m = name.match(BUA_SERVICE_PATTERN);
+    if (m) found.push({ year: Number(m[1]), version: Number(m[2]), name });
+  }
+  if (found.length === 0)
+    throw new Error("the ArcGIS services directory names no Built Up Areas service");
+  const newer = found.filter(
+    (s) =>
+      s.year > BUA_PINNED.year || (s.year === BUA_PINNED.year && s.version > BUA_PINNED.version),
+  );
+  return { pinned: BUA_PINNED, found, newer };
+}
+
+export function probeBuiltUpAreas() {
+  return (async () => {
+    const response = await fetchRetry(
+      "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services?f=json",
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status} for the ArcGIS services directory`);
+    const { newer } = parseBuaServices(await response.json());
+    const base =
+      "canary built-up-areas · the pinned service is main_ONS_BUA_2024_EW_V2 (December 2024 edition)";
+    if (newer.length > 0)
+      return {
+        warning: true,
+        logLine: `${base} · a newer edition has published: ${newer.map((s) => s.name).join(", ")} — re-run load-built-up-areas by hand (the static loader files the new edition; until then the December 2024 edition keeps serving)`,
+        sourceDate: "2024-12-01",
+        edition: "2024-12-01",
+      };
+    return {
+      logLine: `${base} · no newer edition`,
+      sourceDate: "2024-12-01",
+      edition: "2024-12-01",
+    };
+  })();
+}
+
 // Charging-zone registers (plan step M6.31, decisions
 // D61/D63): the two published lists the filed set must
 // keep matching — GOV.UK's Clean Air Zone table and
@@ -2196,12 +2270,33 @@ const NOISE_SERVICES = {
   },
 };
 
+// The Round 5 watch (Dec 2026 refresh audit): the services
+// publish a new round as new layers (Road_Noise_*_Round_5_*),
+// so the capabilities documents the probe already fetches
+// ARE the catalogue — no extra call, and the WCS tile loop
+// is untouched (retries halted on the founder's word while
+// Defra ticket DSP3-12305 is open). A round newer than 4 is
+// WARNING, never failure: the operator hears about it and
+// decides; no load ever starts from it. Pure, so the scan is
+// unit-testable without the service.
+export function newestNoiseRound(capabilitiesTexts) {
+  let newest = 0;
+  for (const text of capabilitiesTexts) {
+    for (const m of String(text).matchAll(/Round_(\d+)/g)) {
+      newest = Math.max(newest, Number(m[1]));
+    }
+  }
+  return newest;
+}
+
 export function probeDefraNoise() {
   return (async () => {
+    const capabilitiesTexts = [];
     for (const [kind, svc] of Object.entries(NOISE_SERVICES)) {
       const caps = await fetchRetry(`${svc.wms}?service=WMS&version=1.3.0&request=GetCapabilities`);
       if (!caps.ok) throw new Error(`HTTP ${caps.status} for the ${kind} WMS`);
       const text = await caps.text();
+      capabilitiesTexts.push(text);
       for (const layer of svc.layers) {
         if (!text.includes(`<Name>${layer}</Name>`))
           throw new Error(`the ${kind} WMS no longer offers ${layer}`);
@@ -2220,9 +2315,17 @@ export function probeDefraNoise() {
       throw new Error(
         `Birkdale road Lnight reads ${value} — the build measured 42.53 (Round 4 republished or the service changed)`,
       );
+    const base =
+      "canary defra-noise · road/rail/airport layers all offered · Birkdale road Lnight golden unchanged";
+    const newestRound = newestNoiseRound(capabilitiesTexts);
+    if (newestRound > 4)
+      return {
+        warning: true,
+        logLine: `${base} · a Round ${newestRound} layer has appeared — the next noise round has published; a re-file is an operator decision (no load starts automatically) and the filed Round 4 keeps serving until then`,
+        sourceDate: "2024-10-01",
+      };
     return {
-      logLine:
-        "canary defra-noise · road/rail/airport layers all offered · Birkdale road Lnight golden unchanged",
+      logLine: base,
       sourceDate: "2024-10-01",
     };
   })();
@@ -2281,6 +2384,12 @@ export async function runCanaryProbes() {
           status: "warning",
           logLine: outcome.logLine,
           sourceDate: outcome.sourceDate ?? null,
+          // The refresh gates (run-loaders.mjs REFRESH_GATES)
+          // read the published edition or count from here —
+          // the canary result is the gate's input, so a probe
+          // that reports one must carry it through.
+          edition: outcome.edition ?? null,
+          count: outcome.count ?? null,
           durationMs: Date.now() - started,
         });
       } else {
@@ -2290,6 +2399,8 @@ export async function runCanaryProbes() {
           status: "succeeded",
           logLine: outcome.logLine,
           sourceDate: outcome.sourceDate ?? null,
+          edition: outcome.edition ?? null,
+          count: outcome.count ?? null,
           durationMs: Date.now() - started,
         });
       }
@@ -2362,6 +2473,7 @@ export async function runCanaryProbes() {
   await run("govuk-iod", probeGovukIod);
   await run("defra-pcm", probeDefraPcm);
   await run("aqma", probeAqma);
+  await run("built-up-areas", probeBuiltUpAreas);
   await run("govuk-caz", probeCazRegister);
   await run("scotland-lez", probeScotlandLez);
   await run("ea-pollution-inventory", probePollutionInventory);

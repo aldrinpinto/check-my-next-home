@@ -1250,7 +1250,9 @@ describe("district view — the results layout system, no upsell", () => {
     ]);
     expect(view.checkLinks.map((link) => link.href)).toEqual([
       "/how-we-check",
-      "/how-we-check",
+      // NB-09 retired 9 Dec 2026: the neighbourhood
+      // entry now points at its own page.
+      "/check/neighbours",
       "/check/crime",
       "/check/sold-prices",
       "/how-we-check",

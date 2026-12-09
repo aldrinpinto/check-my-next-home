@@ -54,11 +54,14 @@ import { floodServed, input } from "./fixtures/report-inputs";
 // card, chart or flood picture split across pages.
 //
 // The render proof needs a Chromium (the Playwright
-// browsers). Where none is installed — the CI checks
-// job runs the unit suite without them — its tests skip
-// with the reason named, like the golden replay skips
-// without its database; everywhere a browser exists
-// they run in full.
+// browsers). A missing one is a FAILURE, never a skip
+// (BUG-443): on 9 Dec 2026 a paid RM7 0AA report failed
+// three times because the Playwright browsers were
+// entirely missing on the play server, and no test
+// caught it — these tests skipped whenever Chromium
+// failed to launch, so the breakage stayed green. A
+// browser this suite cannot launch is a broken
+// environment, and the render proof says so loudly.
 
 // ------------------------------------------------------------------
 // The golden views
@@ -638,14 +641,24 @@ function cardPairs(view: ReportView): { title: string; tail: string }[] {
 // The render proof
 // ------------------------------------------------------------------
 
-async function chromiumAvailable(): Promise<boolean> {
+// BUG-443: the render proof must FAIL when Chromium is
+// unavailable — never skip. The probe launches and
+// closes a browser; on failure it throws, naming the
+// missing browser (Playwright's own error carries the
+// absent executable's path and the install command), so
+// a server with no browsers installed goes red here
+// instead of silently green.
+async function requireChromium(): Promise<void> {
   try {
     const { chromium } = await import("@playwright/test");
     const browser = await chromium.launch();
     await browser.close();
-    return true;
-  } catch {
-    return false;
+  } catch (error) {
+    throw new Error(
+      `Chromium is unavailable — the render proof cannot run: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
 }
 
@@ -672,11 +685,8 @@ describe("report-pdf — the render proof (the two golden reports, printed)", ()
   ];
 
   for (const golden of cases) {
-    it(`${golden.name}: cover first, footer on every page, Sources URLs printed, nothing split`, async (ctx) => {
-      if (!(await chromiumAvailable())) {
-        ctx.skip("no Chromium available in this environment");
-        return;
-      }
+    it(`${golden.name}: cover first, footer on every page, Sources URLs printed, nothing split`, async () => {
+      await requireChromium();
       const { fileName, bytes } = await generateReportPdf(golden.view, golden.postcode);
       expect(fileName).toBe(golden.fileName);
       expect(Buffer.from(bytes.subarray(0, 5)).toString("latin1")).toBe("%PDF-");
@@ -723,11 +733,8 @@ describe("report-pdf — the render proof (the two golden reports, printed)", ()
     }, 180_000);
   }
 
-  it("every protected element fits within one printed page (the scale-to-fit bound)", async (ctx) => {
-    if (!(await chromiumAvailable())) {
-      ctx.skip("no Chromium available in this environment");
-      return;
-    }
+  it("every protected element fits within one printed page (the scale-to-fit bound)", async () => {
+    await requireChromium();
     const { chromium } = await import("@playwright/test");
     const css = await reportPrintCss();
     const html = reportPrintDocument(birkdaleView, css);
@@ -756,11 +763,8 @@ describe("report-pdf — the render proof (the two golden reports, printed)", ()
     }
   }, 180_000);
 
-  it("generate + store: the stored file reads back through the seam, byte for byte", async (ctx) => {
-    if (!(await chromiumAvailable())) {
-      ctx.skip("no Chromium available in this environment");
-      return;
-    }
+  it("generate + store: the stored file reads back through the seam, byte for byte", async () => {
+    await requireChromium();
     const root = await mkdtemp(join(tmpdir(), "cmnh-report-pdf-"));
     try {
       const store = createLocalReportPdfStore(root);
@@ -780,11 +784,8 @@ describe("report-pdf — the render proof (the two golden reports, printed)", ()
 // ------------------------------------------------------------------
 
 describe("report-pdf — the warm Chromium (BUG-181)", () => {
-  it("one browser prints two reports and stays connected — the pass shares it, never closes it", async (ctx) => {
-    if (!(await chromiumAvailable())) {
-      ctx.skip("no Chromium available in this environment");
-      return;
-    }
+  it("one browser prints two reports and stays connected — the pass shares it, never closes it", async () => {
+    await requireChromium();
     const { chromium } = await import("@playwright/test");
     const browser = await chromium.launch();
     try {
@@ -799,11 +800,8 @@ describe("report-pdf — the warm Chromium (BUG-181)", () => {
     }
   }, 180_000);
 
-  it("a handed-in browser that has died falls back to a fresh launch for that PDF alone", async (ctx) => {
-    if (!(await chromiumAvailable())) {
-      ctx.skip("no Chromium available in this environment");
-      return;
-    }
+  it("a handed-in browser that has died falls back to a fresh launch for that PDF alone", async () => {
+    await requireChromium();
     const { chromium } = await import("@playwright/test");
     const browser = await chromium.launch();
     await browser.close();
@@ -948,11 +946,8 @@ describe("the sample report's PDF (M8.8)", () => {
     );
   });
 
-  it("the generated PDF: SAMPLE cover first, the sample footer on every page", async (ctx) => {
-    if (!(await chromiumAvailable())) {
-      ctx.skip("no Chromium available in this environment");
-      return;
-    }
+  it("the generated PDF: SAMPLE cover first, the sample footer on every page", async () => {
+    await requireChromium();
     // The generator prints the app's print view over
     // HTTP; the test stands in for the app with a local
     // server holding the same composition, dressed in

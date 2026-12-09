@@ -1094,27 +1094,24 @@ export interface ResultsTabView {
 // (air quality and noise).
 //
 // NB-09, settled in BUG-143's pill rebuild (22 Nov
-// 2026): the census section has no check page of its
-// own, but the sample's list carries it — "The
-// neighbourhood in numbers", the section's own heading
-// — pointing at the How-we-check hub, where its card
-// stands. The district view's hard-coded list already
-// carries exactly this entry; the derived list now
-// does too (SECTION_HUB_LINKS below).
+// 2026) and RETIRED 9 Dec 2026: the census section
+// had no check page of its own, so the sample's list
+// carried it — "The neighbourhood in numbers", the
+// section's own heading — pointing at the How-we-check
+// hub, where its card stands. The neighbours check
+// page (/check/neighbours) now owns that content, so
+// the census section links at its own page instead
+// (SECTION_CHECK_LINKS below) and the hub link is
+// gone. The district view's hard-coded list carries
+// the same entry, now pointing at the new page too.
 // ------------------------------------------------------------------
-
-// Sections whose About link is the How-we-check hub
-// rather than a check page, labelled with the section's
-// own heading (NB-09).
-export const SECTION_HUB_LINKS: Record<string, string> = {
-  census: "The neighbourhood in numbers",
-};
 
 export const SECTION_CHECK_LINKS: Record<string, string[]> = {
   "schools-primary": ["/check/schools"],
   "schools-secondary": ["/check/schools"],
   nurseries: ["/check/family-essentials"],
   pets: ["/check/family-essentials"],
+  census: ["/check/neighbours"],
   crime: ["/check/crime"],
   "air-noise": ["/check/air-quality", "/check/noise"],
   // District-page sections (18 Nov 2026): the district page's
@@ -1126,7 +1123,7 @@ export const SECTION_CHECK_LINKS: Record<string, string[]> = {
   // these entries remain for completeness of the map.
   schools: ["/check/schools"],
   air: ["/check/air-quality"],
-  everyday: ["/check/family-essentials", "/check/public-transport"],
+  everyday: ["/check/everyday-life", "/check/family-essentials", "/check/public-transport"],
   "council-tax": ["/check/council-tax-band"],
   connectivity: ["/check/broadband", "/check/mobile-coverage"],
   "sold-prices": ["/check/sold-prices"],
@@ -1151,19 +1148,13 @@ export interface CheckLink {
 
 // Tab order, then section order, then the mapping's own
 // order; duplicates collapse to their first occurrence.
-// A section's hub link (NB-09) dedupes by href AND
-// label, the district list's own rule: the hub is one
-// page several sections may name differently.
+// (NB-09's hub branch is gone with the retirement:
+// every section now names a check page of its own.)
 export function checkLinksForTabs(tabs: ResultsTabView[]): CheckLink[] {
   const seen = new Set<string>();
   const links: CheckLink[] = [];
   for (const tab of tabs) {
     for (const section of tab.sections) {
-      const hubLabel = SECTION_HUB_LINKS[section.key];
-      if (hubLabel && !seen.has(`${HOW_WE_CHECK_PATH}|${hubLabel}`)) {
-        seen.add(`${HOW_WE_CHECK_PATH}|${hubLabel}`);
-        links.push({ label: hubLabel, href: HOW_WE_CHECK_PATH });
-      }
       for (const href of SECTION_CHECK_LINKS[section.key] ?? []) {
         if (seen.has(href)) continue;
         seen.add(href);
@@ -1218,6 +1209,46 @@ export const RESULTS_TABS: { id: string; label: string; sections: string[] }[] =
     ],
   },
 ];
+
+// ------------------------------------------------------------------
+// Where a summary pill lands (clickable pills, founder
+// direction 9 Dec 2026): every D75 factor's pill jumps to
+// the factor's own section inside its tab — the tab switches
+// client-side, the section scrolls into view and flashes
+// once. The mapping is pinned by tests/results.test.ts:
+// every D75 label resolves, and every target is a real
+// tab + section in RESULTS_TABS above. Every factor has a
+// free-page section, so no pill ever lands on a paywall or
+// a dead end. Where two factors share one section (Air
+// quality and Noise share "Air quality & noise"; EPC and
+// Broadband share "Costs") they land on the same section.
+// Schools is the merged primary + secondary pill, so it
+// lands on the first schools section, Primary schools.
+// ------------------------------------------------------------------
+
+export interface PillTarget {
+  tab: string;
+  section: string;
+}
+
+export const PILL_TARGETS: Record<string, PillTarget> = {
+  Flood: { tab: "home", section: "flood" },
+  Crime: { tab: "neighbourhood", section: "crime" },
+  "Air quality": { tab: "neighbourhood", section: "air-noise" },
+  Noise: { tab: "neighbourhood", section: "air-noise" },
+  Schools: { tab: "family", section: "schools-primary" },
+  "A&E": { tab: "nearby", section: "hospitals" },
+  Deprivation: { tab: "neighbourhood", section: "census" },
+  EPC: { tab: "home", section: "costs" },
+  Vet: { tab: "family", section: "pets" },
+  Broadband: { tab: "home", section: "costs" },
+  "Train station": { tab: "nearby", section: "transport" },
+  Nurseries: { tab: "family", section: "nurseries" },
+};
+
+export function pillTarget(label: string): PillTarget | null {
+  return PILL_TARGETS[label] ?? null;
+}
 
 // ------------------------------------------------------------------
 // The summary strip — pill logic E2 (Final Design)
@@ -4513,16 +4544,18 @@ export function buildDistrictResultsView(bundle: DistrictServed): ResultsView {
     // the page's own sections — the sample's eleven
     // (founder fix batch, 19 Nov 2026 — audit item 6),
     // not the generic check-page list the other views
-    // derive from their sections. Three of the eleven
+    // derive from their sections. Two of the eleven
     // have no check page of their own (the district
-    // itself, the neighbourhood in numbers, deprivation)
-    // and link to the How-we-check page, where their
-    // methods are documented; the rest link to their
-    // check pages. "Counts in …" names the district, as
+    // itself, deprivation) and link to the How-we-check
+    // page, where their methods are documented; the rest
+    // link to their check pages. The neighbourhood in
+    // numbers gained its own page (/check/neighbours) on
+    // 9 Dec 2026, retiring NB-09's hub link — it now
+    // points there. "Counts in …" names the district, as
     // the sample's own link does.
     checkLinks: [
       { label: "The district itself", href: HOW_WE_CHECK_PATH },
-      { label: "The neighbourhood in numbers", href: HOW_WE_CHECK_PATH },
+      { label: "The neighbourhood in numbers", href: "/check/neighbours" },
       { label: "Crime", href: "/check/crime" },
       { label: "Sold prices", href: "/check/sold-prices" },
       { label: "Deprivation", href: HOW_WE_CHECK_PATH },
