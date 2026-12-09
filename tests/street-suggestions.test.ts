@@ -244,7 +244,12 @@ describe("street suggestions — pick from a list, never a guess", () => {
     expect(streets!.items).toEqual([
       {
         label: "George Heard Crescent, Chelmsford",
-        href: "/search?postcode=CM1+6ER&street=GEORGE+HEARD+CRESCENT",
+        // BUG-449: straight to the narrowed home route,
+        // never via the /search hub — the hub's loading
+        // frame is the district sweep, so a hub hop
+        // flashes the wider-area graphic at the start
+        // of a home check.
+        href: "/search/home?postcode=CM1+6ER&street=GEORGE+HEARD+CRESCENT",
       },
     ]);
   });
@@ -339,7 +344,14 @@ describe("street suggestions — pick from a list, never a guess", () => {
         // Places item's href is null — M7.15D).
         expect(item.href).not.toBeNull();
         expect(item.href).not.toContain("home=");
-        expect(item.href!.startsWith("/search?")).toBe(true);
+        // BUG-449: a one-postcode street goes straight
+        // to the narrowed home route (/search/home?...),
+        // a multi-postcode street to the choice via the
+        // hub (/search?...) — either way a journey route,
+        // never a home.
+        expect(item.href!.startsWith("/search?") || item.href!.startsWith("/search/home?")).toBe(
+          true,
+        );
       }
     }
   });

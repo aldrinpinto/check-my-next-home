@@ -256,7 +256,13 @@ test.describe("checker journey — regression", () => {
 
       // Item 2: the screen is NOT inside the results shell
       // — no results H1, no manifesto, no results block.
-      await expect(page.locator(".results")).toHaveCount(0);
+      // BUG-448: the results sit in the DOM while hidden
+      // by design (the BUG-442 held reveal mounts them
+      // behind the screen), so the assertion is
+      // visibility, not absence — the visitor sees no
+      // results during the check, and the shell only
+      // becomes visible at the reveal.
+      await expect(page.locator(".results")).toBeHidden();
       await expect(page.locator(".results-head")).toHaveCount(0);
       // The only address reference is the slim eyebrow.
       await expect(page.locator(".checking .addr-line")).toContainText("19 Birkdale Rise");

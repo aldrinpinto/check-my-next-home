@@ -25,7 +25,6 @@ import {
   homeRoute,
   narrowedHomeRoute,
   postcodeNotFoundLine,
-  postcodeRoute,
   widerAreaRoute,
 } from "../../lib/journey";
 import { sectionsAndStatesOf } from "../../lib/journey-events";
@@ -169,7 +168,13 @@ export default async function SearchPage({
     }
     if (rows.length === 0) return await redirectOrRender(UNPLACED_NOTICE_URL);
     if (rows.length === 1) {
-      return await redirectOrRender(postcodeRoute(rows[0].postcode, { street: rows[0].street }));
+      // BUG-449: straight to the narrowed home route,
+      // never via the hub's postcode form — the hub's
+      // loading frame is the district sweep, so a hub
+      // hop flashes the wider-area graphic.
+      return await redirectOrRender(
+        narrowedHomeRoute(rows[0].postcode, { street: rows[0].street }),
+      );
     }
     return (
       <StreetChoice

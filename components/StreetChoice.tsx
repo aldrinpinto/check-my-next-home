@@ -1,5 +1,5 @@
 import { displayText } from "../lib/address";
-import { STREET_CHOICE_LINE, postcodeRoute, streetChoiceCountLine } from "../lib/journey";
+import { STREET_CHOICE_LINE, narrowedHomeRoute, streetChoiceCountLine } from "../lib/journey";
 import type { StreetPostcodeRow } from "../lib/server/streets";
 
 // The street choice (plan step M7.15C, 18 Nov 2026): a
@@ -41,7 +41,10 @@ export default function StreetChoice({
             <li key={row.postcode}>
               <a
                 className="district-place__row"
-                href={postcodeRoute(row.postcode, { street: row.street })}
+                // BUG-449: straight to the narrowed home
+                // route, never via the /search hub — the
+                // hub's loading frame is the district sweep.
+                href={narrowedHomeRoute(row.postcode, { street: row.street })}
               >
                 <span className="district-place__code">{row.postcode}</span>
                 <span className="district-place__main">

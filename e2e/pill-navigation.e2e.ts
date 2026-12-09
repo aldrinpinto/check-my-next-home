@@ -10,8 +10,8 @@ import { expect, test } from "./fixtures";
 // pill_clicked journey event (factor, tab, section).
 //
 // Birkdale (CM3 2JT, 19 Birkdale Rise) is the golden home:
-// its strip carries Flood, Crime and Schools among its
-// pills, spanning three of the four tabs. The mapping for
+// its strip carries Flood, Air quality and Schools among
+// its pills, spanning three of the four tabs. The mapping for
 // all twelve D75 factors is pinned in tests/results.test.ts;
 // this spec proves the live behaviour — switch, scroll,
 // flash, count — on the served page, at desktop and phone
@@ -70,13 +70,18 @@ test.describe("clickable summary pills — regression", () => {
         timeout: 5_000,
       });
 
-      // Crime lives on The Neighbourhood.
-      await page.getByRole("button", { name: "See the Crime section" }).click();
+      // Air quality lives on The Neighbourhood — and its
+      // section is "air-noise" (PILL_TARGETS): the
+      // Air quality & noise section carries both factors.
+      // Crime is not in Birkdale's strip (BUG-447: the
+      // test used to wait here for a Crime pill that
+      // can never appear).
+      await page.getByRole("button", { name: "See the Air quality section" }).click();
       await expect(page.getByRole("tab", { name: "The Neighbourhood" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
-      await expect(page.locator("#section-crime .results-section__heading")).toBeVisible();
+      await expect(page.locator("#section-air-noise .results-section__heading")).toBeVisible();
 
       // Schools lives on Family Checks — back to the first tab.
       await page.getByRole("button", { name: "See the Schools section" }).click();
@@ -108,6 +113,16 @@ test.describe("clickable summary pills — regression", () => {
           (post.details as { pill?: string } | undefined)?.pill === "Flood",
       );
       expect(floodPost?.details).toEqual({ pill: "Flood", tab: "home", section: "flood" });
+      const airQualityPost = posts.find(
+        (post) =>
+          post.event === "pill_clicked" &&
+          (post.details as { pill?: string } | undefined)?.pill === "Air quality",
+      );
+      expect(airQualityPost?.details).toEqual({
+        pill: "Air quality",
+        tab: "neighbourhood",
+        section: "air-noise",
+      });
       expect(posts.filter((post) => post.event === "pill_clicked").length).toBe(3);
     },
   );

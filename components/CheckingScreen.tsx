@@ -311,8 +311,6 @@ export default function CheckingScreen({
     return () => clearTimeout(timer);
   }, [sealed, allSettled, resultsReady, complete, postcode, homeKey]);
 
-  if (complete) return <>{children}</>;
-
   const currentRow = CHECKING_ROWS[doneCount] as (typeof CHECKING_ROWS)[number] | undefined;
   const ticker = sealed
     ? CHECKING_READY_TICKER
@@ -333,135 +331,138 @@ export default function CheckingScreen({
 
   return (
     <>
-      <section className="checking" aria-label={heading}>
-        <p className="addr-line">
-          {eyebrow.lead !== postcode && (
-            <>
-              <b>{eyebrow.lead}</b>
-              {eyebrow.town ? ` · ${eyebrow.town}` : ""} ·{" "}
-            </>
-          )}
-          <b>{postcode}</b>
-        </p>
-        <h1 className="page-title">{heading}</h1>
-        <p className="checking__intro">{CHECKING_INTRO}</p>
+      {!complete && (
+        <section className="checking" aria-label={heading}>
+          <p className="addr-line">
+            {eyebrow.lead !== postcode && (
+              <>
+                <b>{eyebrow.lead}</b>
+                {eyebrow.town ? ` · ${eyebrow.town}` : ""} ·{" "}
+              </>
+            )}
+            <b>{postcode}</b>
+          </p>
+          <h1 className="page-title">{heading}</h1>
+          <p className="checking__intro">{CHECKING_INTRO}</p>
 
-        {/* BUG-261 (24 Nov 2026): the dot used to stand
-          beside the text span as its own inline-block,
-          so when the headline wrapped to two lines the
-          whole text box dropped to line two and the dot
-          sat alone on line one. The dot now rides INSIDE
-          the text span, at the head of its first line —
-          it can never wrap alone, at any width. The fade
-          still covers dot and text together. */}
-        <p className="checking__ticker">
-          <span key={ticker} className="checking__ticker-text">
-            <span className="checking__ticker-dot" aria-hidden="true" />
-            {ticker}
-          </span>
-        </p>
+          {/* BUG-261 (24 Nov 2026): the dot used to stand
+            beside the text span as its own inline-block,
+            so when the headline wrapped to two lines the
+            whole text box dropped to line two and the dot
+            sat alone on line one. The dot now rides INSIDE
+            the text span, at the head of its first line —
+            it can never wrap alone, at any width. The fade
+            still covers dot and text together. */}
+          <p className="checking__ticker">
+            <span key={ticker} className="checking__ticker-text">
+              <span className="checking__ticker-dot" aria-hidden="true" />
+              {ticker}
+            </span>
+          </p>
 
-        <div className="checking__seal-wrap">
-          <svg className="checking__seal" viewBox="0 0 160 160" aria-hidden="true">
-            {SEAL_ROTATIONS.map((rotation, index) => (
-              <circle
-                key={rotation}
-                className="checking__seal-seg"
-                data-on={index < doneCount ? "true" : undefined}
-                cx="80"
-                cy="80"
-                r="66"
-                strokeDasharray="77.94 336.75"
-                transform={`rotate(${rotation} 80 80)`}
+          <div className="checking__seal-wrap">
+            <svg className="checking__seal" viewBox="0 0 160 160" aria-hidden="true">
+              {SEAL_ROTATIONS.map((rotation, index) => (
+                <circle
+                  key={rotation}
+                  className="checking__seal-seg"
+                  data-on={index < doneCount ? "true" : undefined}
+                  cx="80"
+                  cy="80"
+                  r="66"
+                  strokeDasharray="77.94 336.75"
+                  transform={`rotate(${rotation} 80 80)`}
+                />
+              ))}
+              <path
+                className="checking__seal-house"
+                d="M52 84 L80 58 L108 84 M60 78 V106 H100 V78 M73 106 V92 H87 V106"
               />
-            ))}
-            <path
-              className="checking__seal-house"
-              d="M52 84 L80 58 L108 84 M60 78 V106 H100 V78 M73 106 V92 H87 V106"
-            />
-            <g className="checking__seal-badge" data-on={sealed ? "true" : undefined}>
-              <rect x="52" y="118" width="56" height="17" rx="8.5" />
-              <text x="80" y="130" textAnchor="middle">
-                CHECKED
-              </text>
-            </g>
-          </svg>
-          <p className="checking__seal-caption">{CHECKING_SEAL_CAPTION}</p>
-        </div>
+              <g className="checking__seal-badge" data-on={sealed ? "true" : undefined}>
+                <rect x="52" y="118" width="56" height="17" rx="8.5" />
+                <text x="80" y="130" textAnchor="middle">
+                  CHECKED
+                </text>
+              </g>
+            </svg>
+            <p className="checking__seal-caption">{CHECKING_SEAL_CAPTION}</p>
+          </div>
 
-        <div
-          className="checking__progress"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={CHECKING_ROWS.length}
-          aria-valuenow={doneCount}
-          aria-label="Checks complete"
-        >
           <div
-            className="checking__progress-bar"
-            style={{ width: `${(doneCount / CHECKING_ROWS.length) * 100}%` }}
-          />
-        </div>
-        <p className="checking__stepline">
-          <span>{stepLabel}</span>
-          <b>{doneCount > 0 ? `${doneCount} of ${CHECKING_ROWS.length}` : ""}</b>
-        </p>
+            className="checking__progress"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={CHECKING_ROWS.length}
+            aria-valuenow={doneCount}
+            aria-label="Checks complete"
+          >
+            <div
+              className="checking__progress-bar"
+              style={{ width: `${(doneCount / CHECKING_ROWS.length) * 100}%` }}
+            />
+          </div>
+          <p className="checking__stepline">
+            <span>{stepLabel}</span>
+            <b>{doneCount > 0 ? `${doneCount} of ${CHECKING_ROWS.length}` : ""}</b>
+          </p>
 
-        <ul className="checking__rows">
-          {CHECKING_ROWS.map((row, index) => {
-            const outcome: CheckingGroupResult | null = outcomes[row.key];
-            const done = index < doneCount && outcome !== null;
-            const active = !done && index === doneCount;
-            const state = done ? outcome!.state : active ? "active" : "waiting";
-            const stateText = done ? outcome!.line : active ? row.doing : CHECKING_WAITING_LINE;
-            return (
-              <li key={row.key} className="checking__row" data-row={row.key} data-state={state}>
-                <span className="checking__row-icon" data-state={state} aria-hidden="true">
-                  {done && outcome!.state === "done" ? (
-                    <svg viewBox="0 0 24 24" width="12" height="12">
-                      <path
-                        d="M4 12.5 L9.5 18 L20 6.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  ) : done ? (
-                    <svg viewBox="0 0 24 24" width="12" height="12">
-                      <path
-                        d="M12 5.5 V13.5 M12 17.5 h.01"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  ) : active ? (
-                    <span className="checking__row-spinner" />
-                  ) : (
-                    <span className="checking__pendot" />
-                  )}
-                </span>
-                <span className="checking__row-main">
-                  <span className="checking__row-label">{row.label}</span>
-                  <span className="checking__row-state">{stateText}</span>
-                  <span className="checking__row-source">{row.source}</span>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+          <ul className="checking__rows">
+            {CHECKING_ROWS.map((row, index) => {
+              const outcome: CheckingGroupResult | null = outcomes[row.key];
+              const done = index < doneCount && outcome !== null;
+              const active = !done && index === doneCount;
+              const state = done ? outcome!.state : active ? "active" : "waiting";
+              const stateText = done ? outcome!.line : active ? row.doing : CHECKING_WAITING_LINE;
+              return (
+                <li key={row.key} className="checking__row" data-row={row.key} data-state={state}>
+                  <span className="checking__row-icon" data-state={state} aria-hidden="true">
+                    {done && outcome!.state === "done" ? (
+                      <svg viewBox="0 0 24 24" width="12" height="12">
+                        <path
+                          d="M4 12.5 L9.5 18 L20 6.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : done ? (
+                      <svg viewBox="0 0 24 24" width="12" height="12">
+                        <path
+                          d="M12 5.5 V13.5 M12 17.5 h.01"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : active ? (
+                      <span className="checking__row-spinner" />
+                    ) : (
+                      <span className="checking__pendot" />
+                    )}
+                  </span>
+                  <span className="checking__row-main">
+                    <span className="checking__row-label">{row.label}</span>
+                    <span className="checking__row-state">{stateText}</span>
+                    <span className="checking__row-source">{row.source}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
 
-        <p className="checking__final" data-visible={sealed ? "true" : undefined}>
-          {CHECKING_FINAL_LINE}
-        </p>
-        <div className="visually-hidden" role="status" aria-live="polite">
-          {announcement}
-        </div>
-      </section>
+          <p className="checking__final" data-visible={sealed ? "true" : undefined}>
+            {CHECKING_FINAL_LINE}
+          </p>
+          <div className="visually-hidden" role="status" aria-live="polite">
+            {announcement}
+          </div>
+        </section>
+      )}
+
       {/* BUG-442: the held reveal — the district
           screen's pattern. The results mount hidden
           behind this screen from the start, so their
@@ -475,8 +476,17 @@ export default function CheckingScreen({
           alike (the hidden attribute), and it costs
           nothing while the results are still suspended
           — the fallback is not rendered until the
-          boundary itself resolves. */}
-      <div hidden>{children}</div>
+          boundary itself resolves.
+          BUG-446: the holder is NEVER swapped away.
+          The old reveal returned <>{children}</> once
+          complete, so React unmounted the hidden
+          Results tree and mounted a fresh one —
+          everything that fires on mount inside
+          Results (CheckCompletedBeacon) fired twice.
+          The reveal now only un-hides this one
+          mounted tree (and unmounts the checking
+          section), so the tree mounts exactly once. */}
+      <div hidden={!complete}>{children}</div>
     </>
   );
 }

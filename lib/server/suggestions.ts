@@ -138,8 +138,8 @@ import {
 import { homeKeyOf } from "../bundle-cache";
 import {
   homeRoute,
+  narrowedHomeRoute,
   placeChoiceRoute,
-  postcodeRoute,
   streetChoiceRoute,
   widerAreaRoute,
 } from "../journey";
@@ -615,6 +615,10 @@ function streetUnitKey(unit: StreetSuggestion): string {
 // to that postcode's check (the ladder narrows its list
 // to the street from the route's own parameter);
 // several go to the short postcode choice. Never a home.
+// BUG-449: the one-postcode href is the narrowed home
+// route, never the /search hub — the hub's loading frame
+// is the district sweep, so a hub hop flashes the
+// wider-area graphic at the start of a home check.
 function streetItemOf(unit: StreetSuggestion): SuggestionItem {
   const street = displayText(unit.street);
   const town = unit.town ? displayText(unit.town) : null;
@@ -624,7 +628,7 @@ function streetItemOf(unit: StreetSuggestion): SuggestionItem {
       ? `${street}, ${unit.postcodes[0]}`
       : street;
   if (unit.postcodes.length === 1) {
-    return { label, href: postcodeRoute(unit.postcodes[0], { street: unit.street }) };
+    return { label, href: narrowedHomeRoute(unit.postcodes[0], { street: unit.street }) };
   }
   return { label, href: streetChoiceRoute(street, town) };
 }

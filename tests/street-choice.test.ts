@@ -29,8 +29,11 @@ describe("the street choice page", () => {
       "This street covers more than one postcode — pick yours to see its homes.",
     );
     expect(html).toContain("2 postcodes");
-    expect(html).toContain('href="/search?postcode=CM3+2JT&amp;street=BIRKDALE+RISE"');
-    expect(html).toContain('href="/search?postcode=CM3+2JU&amp;street=BIRKDALE+RISE"');
+    // BUG-449: each row opens the narrowed home route
+    // straight, never via the /search hub — the hub's
+    // loading frame is the district sweep.
+    expect(html).toContain('href="/search/home?postcode=CM3+2JT&amp;street=BIRKDALE+RISE"');
+    expect(html).toContain('href="/search/home?postcode=CM3+2JU&amp;street=BIRKDALE+RISE"');
     expect(html).toContain("Birkdale Rise, Chelmsford");
     // The Sample 29 row anatomy: the code tile carries
     // the postcode, the label the street.
