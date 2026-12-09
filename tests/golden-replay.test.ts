@@ -911,7 +911,7 @@ describe.skipIf(!RUN)("golden replay — every golden home through every brain (
       if (a.kind !== "area-bundle") throw new Error(`${tag}: expected an area bundle`);
       return a.sections;
     };
-    // The replay world files the fixture cut: the eleven
+    // The replay world files the fixture cut: the twelve
     // sourced schemes; Portsmouth files no row (decision
     // D63). Second pass (BUG-085): the uncheckable zone
     // is named only for homes within its broad reach —
@@ -924,7 +924,7 @@ describe.skipIf(!RUN)("golden replay — every golden home through every brain (
     expect(exeter.chargingZones.scheme?.dateLine).toBe(
       "Charges in this zone, at this boundary, began on 29 August 2023.",
     );
-    expect(exeter.chargingZones.filedCount).toBe(11);
+    expect(exeter.chargingZones.filedCount).toBe(12);
 
     const edinburgh = area("edinburgh2");
     expect(edinburgh.chargingZones.state).toBe("inside");
@@ -941,7 +941,7 @@ describe.skipIf(!RUN)("golden replay — every golden home through every brain (
         "This postcode point is not inside any charging zone whose boundary is published.",
       );
       expect(s.setDate).toBeNull();
-      expect(s.filedCount).toBe(11);
+      expect(s.filedCount).toBe(12);
     }
   });
 

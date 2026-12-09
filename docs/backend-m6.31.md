@@ -129,7 +129,7 @@ before any code was written (16 Nov 2026):
    gains `load-charging-zones` at quarterly cadence with
    the established 30-minute timeout, friendly names for
    the loader and the two canary keys, the fixture pass
-   wired after `load-aqma`, a shortDetail case ("11
+   wired after `load-aqma`, a shortDetail case ("12
    charging-zone schemes filed"), and an
    `npm run load:charging-zones` script. Two register
    canaries in the established pattern: `govuk-caz` reads
@@ -220,7 +220,7 @@ loader suite, proving each scheme's inside state
 individually. The golden replay's area cell gains the
 charging-zones states on the fixture filing (Exeter
 inside ULEZ, Edinburgh inside LEZ, Birkdale/Minerva/
-Cardiff outside in named-gap form, filedCount 11).
+Cardiff outside in named-gap form, filedCount 12).
 
 ## Contract pins and proofs
 
