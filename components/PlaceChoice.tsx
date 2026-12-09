@@ -7,7 +7,6 @@ import {
   placeDistrictDescription,
   widerAreaRoute,
 } from "../lib/journey";
-import DistrictSaveButton from "./DistrictSaveButton";
 import PostcodeBox from "./PostcodeBox";
 
 // The place page (founder ruling, 19 Nov 2026, reversing
@@ -89,12 +88,12 @@ export default function PlaceChoice({
           {districts.map((district) => {
             const description = placeDistrictDescription(district.settlements);
             return (
-              // BUG-318: the Save button sits BESIDE the
-              // row's link, as its sibling — never inside
-              // it, where a tap would navigate instead of
-              // saving. The list item is the flex parent
-              // (.district-place__item), so the button
-              // shows at every desktop width.
+              // The row's link takes the full width: the
+              // "Shortlist this area" button that sat
+              // beside it (BUG-318) was removed by
+              // founder decision, 9 Dec 2026 — shortlisting
+              // waits until the visitor has seen facts,
+              // on a results page.
               <li key={district.outward} className="district-place__item">
                 {/* BUG-402: client-side, so Back restores
                     the place page from the router cache
@@ -117,7 +116,6 @@ export default function PlaceChoice({
                     {description && <span className="district-place__detail">{description}</span>}
                   </span>
                 </Link>
-                <DistrictSaveButton outward={district.outward} />
               </li>
             );
           })}
