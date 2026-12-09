@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   resolveAddressInput,
   type AddressDataSource,
@@ -1016,38 +1016,6 @@ describe("sold prices — the cold load is bounded (the area-part hang fix, 19 N
     await Promise.all([first.loadPostcode("ZZ1 1AB"), second.loadPostcode("ZZ1 1AB")]);
     expect(readFileSync(countFile, "utf8")).toBe("x");
     expect(JSON.parse(readStamp() ?? "{}").edition).toBe(FIXTURE_EDITION);
-  }, 20_000);
-
-  it("logs a failed sold-prices cold load with its exit code and the child's buffered output (TEMPORARY BUG-437)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "m715-sold-diag-"));
-    const stub = join(dir, "load-sold-prices.mjs");
-    writeFileSync(
-      stub,
-      `console.log("fake loader stdout marker");\nconsole.error("load-sold-prices FAILED: fake boom");\nprocess.exit(1);\n`,
-    );
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const db = { query: async () => ({ rows: [] }) };
-      const source = createSoldPricesSource(db as never, {
-        loaderPath: stub,
-        databaseUrl: "postgresql://stub.invalid/db",
-        loadWaitMs: 5_000,
-      });
-      await expect(source.loadPostcode("ZZ9 9ZY")).rejects.toThrow();
-      const lines = errorSpy.mock.calls.map((args) => args.map(String).join(" "));
-      expect(
-        lines.some((line) => line.includes("[BUG-437 diag] sold-prices cold load spawn started")),
-      ).toBe(true);
-      const failed = lines.find((line) =>
-        line.includes("[BUG-437 diag] sold-prices cold load spawn failed"),
-      );
-      expect(failed).toBeDefined();
-      expect(failed).toContain("exit=1");
-      expect(failed).toContain("fake loader stdout marker");
-      expect(failed).toContain("load-sold-prices FAILED: fake boom");
-    } finally {
-      errorSpy.mockRestore();
-    }
   }, 20_000);
 });
 

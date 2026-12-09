@@ -5959,40 +5959,6 @@ export interface AreaSourceOptions {
 // and the next check serves the filed artefact.
 export const EPC_LOAD_WAIT_MS = 10_000;
 
-// TEMPORARY BUG-436 diagnostic logging — remove with
-// the spawn logging in loadEpc below. Bounds the child's
-// buffered output so one failure cannot flood the app log.
-const BUG_436_DIAG_SNIPPET_CHARS = 2048;
-
-function bug436DiagSnippet(value: unknown): string {
-  const text = typeof value === "string" ? value : value == null ? "" : String(value);
-  return text.length > BUG_436_DIAG_SNIPPET_CHARS
-    ? `${text.slice(0, BUG_436_DIAG_SNIPPET_CHARS)}… [truncated ${text.length - BUG_436_DIAG_SNIPPET_CHARS} chars]`
-    : text;
-}
-
-// TEMPORARY BUG-436 diagnostic logging — remove with the
-// spawn logging in loadEpc below. Renders an execFile
-// failure as one greppable line: exit code/signal, the
-// error's first line, and the child's buffered
-// stdout/stderr (bounded).
-function epcSpawnFailureDetail(error: unknown): string {
-  const exec = error as {
-    code?: unknown;
-    signal?: unknown;
-    stdout?: unknown;
-    stderr?: unknown;
-  };
-  const message = error instanceof Error ? error.message : String(error);
-  return [
-    `exit=${String(exec.code ?? "unknown")}`,
-    `signal=${String(exec.signal ?? "null")}`,
-    `error=${JSON.stringify(bug436DiagSnippet(message.split("\n")[0]))}`,
-    `stdout=${JSON.stringify(bug436DiagSnippet(exec.stdout))}`,
-    `stderr=${JSON.stringify(bug436DiagSnippet(exec.stderr))}`,
-  ].join(" ");
-}
-
 // The wait's test-rig override, on the sibling brains'
 // pattern: the server-config env EPC_LOAD_WAIT_MS, when
 // it carries a non-negative number, replaces the pinned
@@ -6490,34 +6456,16 @@ export function createAreaSource(
       let run = inFlight.get(postcode);
       if (!run) {
         run = (async () => {
-          // TEMPORARY BUG-436 diagnostic logging — remove
-          // once the served spawn/filing rejection is named.
-          // The served cold load stages then dies before the
-          // swap, and loadEpcArtefact swallows the rejection,
-          // so the failure is logged here, at the spawn,
-          // where the child's exit code/signal and buffered
-          // output still exist — even when every caller has
-          // already timed out on the 10 s bound.
-          console.error(
-            `[BUG-436 diag] EPC cold load spawn started postcode=${postcode} loader=${loaderPath}`,
-          );
-          try {
-            // The loader takes its postcodes after a "--" separator
-            // (its own usage line: load-epc -- "CM3 2JT"); its
-            // argument filter drops the slot the separator occupies,
-            // so without it the first — here the only — postcode is
-            // silently never loaded. Pinned by a test, as in the
-            // sold-prices brain.
-            await execFileAsync(process.execPath, [loaderPath, "--", postcode], {
-              env: { ...process.env, DATABASE_URL: databaseUrl },
-              maxBuffer: 16 * 1024 * 1024,
-            });
-          } catch (error) {
-            console.error(
-              `[BUG-436 diag] EPC cold load spawn failed postcode=${postcode} ${epcSpawnFailureDetail(error)}`,
-            );
-            throw error;
-          }
+          // The loader takes its postcodes after a "--" separator
+          // (its own usage line: load-epc -- "CM3 2JT"); its
+          // argument filter drops the slot the separator occupies,
+          // so without it the first — here the only — postcode is
+          // silently never loaded. Pinned by a test, as in the
+          // sold-prices brain.
+          await execFileAsync(process.execPath, [loaderPath, "--", postcode], {
+            env: { ...process.env, DATABASE_URL: databaseUrl },
+            maxBuffer: 16 * 1024 * 1024,
+          });
         })();
         inFlight.set(postcode, run);
         const evict = () => {

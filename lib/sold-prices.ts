@@ -656,40 +656,6 @@ function awaitSoldPricesLoad(run: Promise<void>, postcode: string, waitMs: numbe
   });
 }
 
-// TEMPORARY BUG-437 diagnostic logging — remove with
-// the spawn logging in loadPostcode below. Bounds the child's
-// buffered output so one failure cannot flood the app log.
-const BUG_437_DIAG_SNIPPET_CHARS = 2048;
-
-function bug437DiagSnippet(value: unknown): string {
-  const text = typeof value === "string" ? value : value == null ? "" : String(value);
-  return text.length > BUG_437_DIAG_SNIPPET_CHARS
-    ? `${text.slice(0, BUG_437_DIAG_SNIPPET_CHARS)}… [truncated ${text.length - BUG_437_DIAG_SNIPPET_CHARS} chars]`
-    : text;
-}
-
-// TEMPORARY BUG-437 diagnostic logging — remove with the
-// spawn logging in loadPostcode below. Renders an execFile
-// failure as one greppable line: exit code/signal, the
-// error's first line, and the child's buffered
-// stdout/stderr (bounded).
-function soldSpawnFailureDetail(error: unknown): string {
-  const exec = error as {
-    code?: unknown;
-    signal?: unknown;
-    stdout?: unknown;
-    stderr?: unknown;
-  };
-  const message = error instanceof Error ? error.message : String(error);
-  return [
-    `exit=${String(exec.code ?? "unknown")}`,
-    `signal=${String(exec.signal ?? "null")}`,
-    `error=${JSON.stringify(bug437DiagSnippet(message.split("\n")[0]))}`,
-    `stdout=${JSON.stringify(bug437DiagSnippet(exec.stdout))}`,
-    `stderr=${JSON.stringify(bug437DiagSnippet(exec.stderr))}`,
-  ].join(" ");
-}
-
 export function createSoldPricesSource(
   db: AddressQueryable,
   options: SoldPricesSourceOptions = {},
@@ -777,30 +743,10 @@ export function createSoldPricesSource(
           const loaderArgs = fileDir
             ? [loaderPath, "--file", fileDir, "--", postcode]
             : [loaderPath, "--", postcode];
-          // TEMPORARY BUG-437 diagnostic logging — remove
-          // once the served spawn/filing rejection is named.
-          // The served cold load is gone minutes after the
-          // trigger with no stamp, no rows and no checkpoint,
-          // and buildSoldPricesBundle swallows the rejection,
-          // so the failure is logged here, at the spawn,
-          // where the child's exit code/signal and buffered
-          // output still exist — even when every caller has
-          // already timed out on the 10 s bound.
-          console.error(
-            `[BUG-437 diag] sold-prices cold load spawn started postcode=${postcode} loader=${loaderPath} fileDir=${fileDir ?? "live-download"}`,
-          );
-          let stdout: string;
-          try {
-            ({ stdout } = await execFileAsync(process.execPath, loaderArgs, {
-              env: { ...process.env, DATABASE_URL: databaseUrl },
-              maxBuffer: 16 * 1024 * 1024,
-            }));
-          } catch (error) {
-            console.error(
-              `[BUG-437 diag] sold-prices cold load spawn failed postcode=${postcode} ${soldSpawnFailureDetail(error)}`,
-            );
-            throw error;
-          }
+          const { stdout } = await execFileAsync(process.execPath, loaderArgs, {
+            env: { ...process.env, DATABASE_URL: databaseUrl },
+            maxBuffer: 16 * 1024 * 1024,
+          });
           const edition = /edition (\d{4}-\d{2}-\d{2})/.exec(stdout)?.[1] ?? null;
           if (!edition)
             throw new Error(`the sold-prices load for ${postcode} did not report its file edition`);

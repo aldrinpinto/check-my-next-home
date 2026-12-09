@@ -629,14 +629,6 @@ export async function beginFiling(
     // staging + checkpoint on success, and its failure line
     // carries the resume note.
     async finishFiling(postcodes, answers) {
-      // TEMPORARY BUG-436 diagnostic logging — remove once
-      // the served spawn/filing rejection is named. Marks
-      // entry into the filing step so the served child's
-      // stdout shows whether the run reached filing at all
-      // (the disk gate runs next and refuses with staging +
-      // checkpoint standing, so without this line a gate
-      // refusal and a pre-filing death look identical).
-      progress?.stage("filing · finishFiling entered");
       try {
         // BUG-412: the pre-filing disk gate — measure what
         // this filing will cost against the disk before the

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { AddressResolution, DirectoryPostcode, ResolvedAddress } from "../lib/address";
 import {
   AIR_YARDSTICKS,
@@ -4829,39 +4829,6 @@ describe("the database source", () => {
     expect(epcLoadWaitMsFromEnv({})).toBe(10_000);
     expect(epcLoadWaitMsFromEnv({ EPC_LOAD_WAIT_MS: "250" })).toBe(250);
     expect(epcLoadWaitMsFromEnv({ EPC_LOAD_WAIT_MS: "-5" })).toBe(10_000);
-  });
-
-  it("logs a failed EPC cold load with its exit code and the child's buffered output (TEMPORARY BUG-436)", async () => {
-    const { writeFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const stamp = Date.now();
-    const script = join(tmpdir(), `fake-epc-loader-fails-${stamp}.mjs`);
-    writeFileSync(
-      script,
-      `console.log("fake loader stdout marker");\nconsole.error("load-epc FAILED: fake boom");\nprocess.exit(1);\n`,
-    );
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const db = { query: async () => ({ rows: [] }) };
-      const dbSource = createAreaSource(db as never, {
-        databaseUrl: "postgres://unused",
-        epcLoaderPath: script,
-      });
-      await expect(dbSource.loadEpc("ZZ9 9ZY")).rejects.toThrow();
-      const lines = errorSpy.mock.calls.map((args) => args.map(String).join(" "));
-      expect(
-        lines.some((line) => line.includes("[BUG-436 diag] EPC cold load spawn started")),
-      ).toBe(true);
-      const failed = lines.find((line) =>
-        line.includes("[BUG-436 diag] EPC cold load spawn failed"),
-      );
-      expect(failed).toBeDefined();
-      expect(failed).toContain("exit=1");
-      expect(failed).toContain("fake loader stdout marker");
-      expect(failed).toContain("load-epc FAILED: fake boom");
-    } finally {
-      errorSpy.mockRestore();
-    }
   });
 });
 
