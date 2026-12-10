@@ -811,7 +811,14 @@ export default function ResultsPage({
             <span className="buy-bar__mystery-eyebrow">{BUY_BAR_MYSTERY_EYEBROW}</span>{" "}
             {view.buyBar.mysteryLine}
           </p>
-          <p className="buy-bar__actions">
+          {/* BUG-459 (10 Dec 2026): this was a <p>
+              wrapping the ShortlistButton's <div> — the
+              parser auto-closes a <p> at a <div>, so the
+              browser DOM differed from React's render
+              and every check with a shortlist button
+              threw hydration error #418 at reveal. A
+              <div> carries the same class and layout. */}
+          <div className="buy-bar__actions">
             {/* BUG-336 (25 Nov 2026): the buy-bar button
                 carries the price — the view's priced
                 label, in the header button's form — with
@@ -828,7 +835,7 @@ export default function ResultsPage({
               {giftHeld ? GIFT_REPORT_BUTTON_LABEL : view.buyBar.buttonLabel}
             </ReportLink>
             {shortlistCard && <ShortlistButton card={shortlistCard} />}
-          </p>
+          </div>
           {!giftHeld && <p className="buy-bar__one-payment">{view.buyBar.onePaymentLine}</p>}
         </div>
       )}

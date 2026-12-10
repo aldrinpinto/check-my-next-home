@@ -110,6 +110,41 @@ test.describe("checker journey — smoke", () => {
   );
 
   test(
+    "BUG-459: a full check fires no page error and no console error",
+    { tag: "@smoke" },
+    async ({ page }) => {
+      // The buy-bar wrapped the ShortlistButton's <div>
+      // in a <p>, which the parser auto-closes — so the
+      // browser DOM differed from React's render and
+      // every check with a shortlist button threw
+      // hydration error #418 at reveal, ~80% of checks.
+      // The gate is the error stream itself: listeners
+      // on from the start, so a mismatch at any point
+      // of the journey — landing, checking, reveal —
+      // fails the spec, and the buy-bar assertion below
+      // proves the page actually exercised the nesting
+      // the fix removed.
+      const pageErrors: Error[] = [];
+      const consoleErrors: string[] = [];
+      page.on("pageerror", (error) => pageErrors.push(error));
+      page.on("console", (message) => {
+        if (message.type() === "error") consoleErrors.push(message.text());
+      });
+      await searchFromHome(page, "CM3 2JT");
+      await pickAndReachResults(page, "CM3 2JT", "19 Birkdale Rise");
+      await expect(page.locator(".results-head h1")).toHaveText("19 Birkdale Rise, CM3 2JT");
+      // The BUG-459 condition: the buy-bar renders WITH
+      // the shortlist button — without this the error
+      // gate could pass on a page that never exercised
+      // the fixed nesting.
+      await expect(page.locator(".buy-bar__actions")).toBeVisible();
+      await expect(page.locator(".buy-bar__actions .shortlist-control")).toHaveCount(1);
+      expect(pageErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+    },
+  );
+
+  test(
     "Exeter E16 1GN: postcode → home list → checking → results",
     { tag: "@smoke" },
     async ({ page }) => {
