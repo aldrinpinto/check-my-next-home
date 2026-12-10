@@ -213,4 +213,14 @@ describe("district source — places() and the register-wide county set (BUG-034
     expect(places.counties).toEqual(["Essex", "Luton"]);
     expect(places.settlementCounties).toEqual(["Essex", "Luton"]);
   });
+
+  it("BUG-456: the settlement's example postcode is one the directory holds — a sales-only postcode never stands", async () => {
+    const db = cm11Db();
+    const source = createDistrictSource(db);
+    await source.places("MK1");
+    const example = db.queries.find((query) => query.text.includes("min(postcode)"));
+    expect(example?.text).toContain(
+      "EXISTS (SELECT 1 FROM postcode_cache pc WHERE pc.postcode = price_paid.postcode)",
+    );
+  });
 });

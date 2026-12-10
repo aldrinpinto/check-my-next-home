@@ -91,6 +91,15 @@ describe("refreshDistrictSummaries (BUG-177)", () => {
     expect(normalise(migration)).toContain(normalise(CREATE_DISTRICT_SUMMARIES_SQL));
   });
 
+  it("BUG-456: the filed example postcode is one the directory holds — a sales-only postcode never files", async () => {
+    const db = new RecordingDb();
+    await refreshDistrictSummaries(db, { log: () => {} });
+    const refresh = db.queries[1];
+    expect(refresh).toContain(
+      "EXISTS (SELECT 1 FROM postcode_cache pc WHERE pc.postcode = price_paid.postcode)",
+    );
+  });
+
   it("the refresh statement is one statement — the delete sees the upsert's rows", () => {
     // A multi-statement refresh could delete districts
     // the upsert just filed if the two ran apart; the

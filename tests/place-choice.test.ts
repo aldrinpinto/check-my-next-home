@@ -184,6 +184,16 @@ describe("districtAreas — the place page's per-district area facts (BUG-026/BU
     ]);
   });
 
+  it("BUG-456: the live example query only offers postcodes the directory holds", async () => {
+    const db = new FakeAreasDb();
+    db.exampleRows = [{ outward: "MK1", postcode: "MK1 1AB" }];
+    await createPlaceSource(db as unknown as PlaceQueryable).districtAreas(["MK1"]);
+    const example = db.queries.find((query) => query.text.includes("min(postcode)"));
+    expect(example?.text).toContain(
+      "EXISTS (SELECT 1 FROM postcode_cache pc WHERE pc.postcode = price_paid.postcode)",
+    );
+  });
+
   it("cleans the register's spelling variants and county forms (BUG-034)", async () => {
     // The parity re-check's CM1 witness through this
     // read: the county and its fragment drop, the

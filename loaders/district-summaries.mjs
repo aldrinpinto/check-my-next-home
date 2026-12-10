@@ -90,9 +90,15 @@ counties AS (
    GROUP BY 1, 2
 ),
 examples AS (
+  -- BUG-456: the example postcode must be placeable —
+  -- the sales table alone can name a postcode the
+  -- directory no longer holds (MK1 1AH: 3 sales, no
+  -- directory row). Only postcodes the directory holds
+  -- can file as the district's example.
   SELECT split_part(postcode, ' ', 1) AS outward, min(postcode) AS postcode
     FROM price_paid
    WHERE locality IS NOT NULL
+     AND EXISTS (SELECT 1 FROM postcode_cache pc WHERE pc.postcode = price_paid.postcode)
    GROUP BY 1
 ),
 outwards AS (

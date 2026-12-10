@@ -383,10 +383,17 @@ async function districtAreasLive(
       GROUP BY split_part(postcode, ' ', 1), town`,
     [outwards],
   );
+  // BUG-456: the example postcode must be placeable —
+  // the sales table alone can name a postcode the
+  // directory no longer holds (MK1 1AH: 3 sales, no
+  // directory row), and the bridge line would name a
+  // postcode the check cannot place. Only postcodes
+  // the directory holds can be the district's example.
   const { rows: exampleRows } = await db.query(
     `SELECT split_part(postcode, ' ', 1) AS outward, min(postcode) AS postcode
        FROM price_paid
       WHERE split_part(postcode, ' ', 1) = ANY($1) AND locality IS NOT NULL
+        AND EXISTS (SELECT 1 FROM postcode_cache pc WHERE pc.postcode = price_paid.postcode)
       GROUP BY split_part(postcode, ' ', 1)`,
     [outwards],
   );

@@ -1313,7 +1313,9 @@ export function startDistrictBuild(
       const settlements = cleanSettlements(settlementsRaw, places.settlementCounties);
       // The bridge's named links ride the same cleaned set:
       // one filed postcode per settlement, from the sales
-      // rows that filed the locality.
+      // rows that filed the locality — and held by the
+      // postcode directory, so the chip always lands on
+      // a checkable postcode (BUG-456).
       const settlementPostcodes = settlements
         .map((name) => {
           const filed = places.settlementPostcodes.find(
@@ -2379,9 +2381,17 @@ export function createDistrictSource(db: AddressQueryable): DistrictDataSource {
           [prefix],
         ),
         everyFiledCounty(db),
+        // BUG-456: the bridge's postcode must be
+        // placeable — the sales table alone can name a
+        // postcode the directory no longer holds
+        // (MK1 1AH: 3 sales, no directory row), and the
+        // chip would dead-end on the unplaced notice.
+        // Only postcodes the directory holds can be the
+        // settlement's example.
         db.query(
           `SELECT locality, min(postcode) AS postcode FROM price_paid
          WHERE starts_with(postcode, $1) AND locality IS NOT NULL
+           AND EXISTS (SELECT 1 FROM postcode_cache pc WHERE pc.postcode = price_paid.postcode)
          GROUP BY locality`,
           [prefix],
         ),
