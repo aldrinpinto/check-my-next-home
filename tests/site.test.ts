@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as site from "../lib/site";
 import {
@@ -91,14 +91,62 @@ describe("TEST label (M2.8, form changed 17 Nov 2026)", () => {
   });
 });
 
-describe("company ownership flag (M5.13 / D18)", () => {
-  it("defaults to OFF — the filed data must not surface anywhere user-facing", () => {
-    // The flag opens only when HM Land Registry Data
-    // Services' written clause-3.2 answer is yes AND the
-    // founder gives the go. Flipping it is a deliberate,
-    // reviewed code change — if this test fails because
-    // the constant was changed, that change IS the
-    // decision, and it must be the founder's.
+describe("company ownership flag (M5.13 / D18, kill switch 10 Dec 2026)", () => {
+  // Re-import lib/site with a stubbed environment: the flag is
+  // resolved once at module load, so the stubs must be in place
+  // before the import, and the registry must be reset first
+  // (the same shape as the report-price tests).
+  async function loadSiteWith(companyOwnership?: string) {
+    vi.resetModules();
+    vi.unstubAllEnvs();
+    if (companyOwnership !== undefined) vi.stubEnv("COMPANY_OWNERSHIP_ENABLED", companyOwnership);
+    return import("../lib/site");
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    vi.restoreAllMocks();
+  });
+
+  it("defaults to OFF when unset — the filed data must not surface anywhere user-facing", () => {
+    // This pin change IS the decision record (founder, 10 Dec
+    // 2026): the flag is now an env setting, not a checked-in
+    // constant, and D18's AND condition (written clause-3.2
+    // answer + go) is superseded — the feature goes ahead
+    // without HM Land Registry's answer, with this flag as
+    // the kill switch if they reject it in future. The
+    // default stays off: a server with no env line serves
+    // nothing company-owned, and the flag turns on only on
+    // the founder's word, after the national load files.
     expect(COMPANY_OWNERSHIP_ENABLED).toBe(false);
+  });
+
+  it('honours the env value — "true" turns it on', async () => {
+    const site = await loadSiteWith("true");
+    expect(site.COMPANY_OWNERSHIP_ENABLED).toBe(true);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('honours the env value — "false" keeps it off', async () => {
+    const site = await loadSiteWith("false");
+    expect(site.COMPANY_OWNERSHIP_ENABLED).toBe(false);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("treats a blank value as unset — off, no warning", async () => {
+    const site = await loadSiteWith("");
+    expect(site.COMPANY_OWNERSHIP_ENABLED).toBe(false);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("falls back to off with a warning for an unrecognised value", async () => {
+    const site = await loadSiteWith("yes");
+    expect(site.COMPANY_OWNERSHIP_ENABLED).toBe(false);
+    expect(console.warn).toHaveBeenCalled();
   });
 });

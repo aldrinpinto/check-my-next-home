@@ -139,6 +139,19 @@ describe("the safety row's real progress", () => {
     return container.querySelector(".checking__row-progress");
   }
 
+  // The segmented rendering (founder pick, 10 Dec 2026):
+  // eight segments, one per real step — a filled segment
+  // is a landed step, an unfilled one the track.
+  function segments(): Element[] {
+    return Array.from(container.querySelectorAll(".checking__row-progress-segment"));
+  }
+
+  function doneSegments(): number {
+    return segments().filter((segment) =>
+      segment.classList.contains("checking__row-progress-segment--done"),
+    ).length;
+  }
+
   function substepLine(): string {
     return container.querySelector(".checking__row-sub")?.textContent ?? "";
   }
@@ -163,16 +176,21 @@ describe("the safety row's real progress", () => {
     expect(bar).not.toBeNull();
     expect(bar?.getAttribute("aria-valuenow")).toBe("1");
     expect(bar?.getAttribute("aria-valuemax")).toBe(String(CHECKING_SAFETY_SUBSTEPS.length + 1));
+    // Eight segments, one per step — one filled here.
+    expect(segments()).toHaveLength(8);
+    expect(doneSegments()).toBe(1);
     expect(substepLine()).toContain("Flood: reading flood zones");
     // The clock restarts as the row becomes active.
     expect(substepLine()).toContain("0.0s");
 
     await releaseLayer("flood_zone");
     expect(progressBar()?.getAttribute("aria-valuenow")).toBe("2");
+    expect(doneSegments()).toBe(2);
     expect(substepLine()).toContain("Flood: rivers & sea");
 
     await releaseLayer("rofrs");
     expect(progressBar()?.getAttribute("aria-valuenow")).toBe("3");
+    expect(doneSegments()).toBe(3);
     expect(substepLine()).toContain("Flood: surface water");
 
     await releaseLayer("rofsw");
@@ -180,6 +198,8 @@ describe("the safety row's real progress", () => {
     await releaseLayer("rofrs_cc");
     await releaseLayer("rofsw_cc");
     expect(progressBar()?.getAttribute("aria-valuenow")).toBe("7");
+    expect(segments()).toHaveLength(8);
+    expect(doneSegments()).toBe(7);
     // Every layer has landed; the bundle is composing —
     // the bar reads 7 of 8 here (BUG-455), not 100%,
     // until the flood part settles.
@@ -247,6 +267,10 @@ describe("the safety row's real progress", () => {
     }
     await act(async () => {});
     expect(progressBar()?.getAttribute("aria-valuenow")).toBe("6");
+    // The failed layer's segment stays unfilled with the
+    // other pending one — eight segments, six filled.
+    expect(segments()).toHaveLength(8);
+    expect(doneSegments()).toBe(6);
     expect(substepLine()).toContain("Flood: surface water");
     floodGate.resolve({ ok: true, json: async () => [] });
     await act(async () => {});

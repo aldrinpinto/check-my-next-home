@@ -108,18 +108,49 @@ export function showTestLabel(env: string | undefined = process.env.NEXT_PUBLIC_
 // datasets and the Companies House snapshots (migration 0016), but
 // filing is preparation only: while this flag is false, nothing
 // user-facing may read those tables or surface anything they hold.
-// It defaults to false and stays false until BOTH gates open:
-//   1. HM Land Registry Data Services' written answer on clause 3.2
-//      of the CCOD/OCOD licence permits this use (a per-property
-//      answer showing company facts only, the datasets' address text
-//      never displayed); and
-//   2. the founder's own go.
-// If the written answer is no, the founder alone decides whether the
-// feature is killed — it is never enabled, disabled or deleted on
-// the assistant's initiative. The flag is deliberately a checked-in
-// constant, not an environment variable: enabling it is a reviewed
-// code change, visible in the commit history, never a runtime flip.
-export const COMPANY_OWNERSHIP_ENABLED = false;
+//
+// The flag is a SETTING, not a hardcoded value (founder, 10 Dec
+// 2026): it reads COMPANY_OWNERSHIP_ENABLED from the server's
+// environment file and defaults to false when unset, blank, or
+// invalid. That is the kill switch: flipping it off is one env
+// line plus a container restart — no code change, no CI, no
+// rebuild — and flipping it on is the same. The founder's ruling
+// of 10 Dec 2026 supersedes D18's AND condition (written
+// clause-3.2 answer + go): the feature goes ahead WITHOUT HM
+// Land Registry's answer, and if the Agency rejects the use in
+// future the flag is the kill. Only the word "true" turns it on;
+// any other value falls back to false with a warning, so a typo
+// can never switch it on by accident.
+//   - It is deliberately NOT a NEXT_PUBLIC_ value: the flag
+//     gates server-side serving only, and a build-time inline
+//     would make the kill need a rebuild — the one thing the
+//     switch exists to avoid.
+//   - Switching it off needs no cache purge: the bundle-cache
+//     shape rule (lib/bundle-cache.ts) treats a cached bundle
+//     whose companyOwnership key disagrees with the flag as
+//     stale, so the next check rebuilds it. The filed data
+//     stays in place, unserved, exactly as the D32 pattern
+//     requires. If the Agency ever requires the filed data
+//     itself to go, that is a loader-side deletion, never
+//     this flag — and it is never done on the assistant's
+//     initiative.
+//   - Turning it on takes the founder's word, and only after
+//     the national load has filed: with no filed rows the
+//     section has nothing to serve.
+function resolveCompanyOwnershipEnabled(): boolean {
+  const raw = process.env.COMPANY_OWNERSHIP_ENABLED;
+  if (raw === undefined) return false;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === "") return false;
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  console.warn(
+    `[company-ownership] Ignoring invalid COMPANY_OWNERSHIP_ENABLED=${JSON.stringify(raw)} — expected "true" or "false". Falling back to false (off).`,
+  );
+  return false;
+}
+
+export const COMPANY_OWNERSHIP_ENABLED = resolveCompanyOwnershipEnabled();
 
 // INDUSTRIAL_SITES_ENABLED (plan step M6.32, decision D60):
 // whether a detailed report's What's Nearby section serves

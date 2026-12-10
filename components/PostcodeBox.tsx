@@ -527,7 +527,9 @@ export default function PostcodeBox({
   // BUG-306/322: the widget's lifecycle, in one place
   // so the mount and the retry render the same way.
   // renderWidget loads the script and renders the
-  // invisible widget into the slot; a script that fails
+  // widget into the slot — the slot itself is
+  // display:none, so nothing visible ever appears;
+  // a script that fails
   // to load clears the cached loader so a later retry
   // loads it again instead of re-answering the cached
   // failure. The widget is removed once it has served —
@@ -560,9 +562,19 @@ export default function PostcodeBox({
         if (!window.turnstile || !widgetRef.current) {
           return;
         }
+        // BUG-466: size "flexible" — the Turnstile
+        // library only accepts compact, flexible and
+        // normal; the old "invisible" threw a
+        // TurnstileError on every check under the real
+        // key. "Invisible" is the widget's dashboard
+        // mode, not a size, and the size is ignored for
+        // invisible-mode widgets — the widget stays
+        // invisible because its slot is display:none
+        // (app/globals.css) and it is removed once it
+        // has served.
         widgetIdRef.current = window.turnstile.render(widgetRef.current, {
           sitekey: siteKey,
-          size: "invisible",
+          size: "flexible",
           callback: (token: string) => {
             tokenRef.current = token;
             waitersRef.current?.resolve(token);

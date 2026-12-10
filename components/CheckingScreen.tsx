@@ -78,9 +78,13 @@ import { fireJourneyEvent } from "./JourneyBeacon";
 // share. The bar is the seven sub-steps plus the flood
 // answer settling — eight steps, never time-based — so
 // it reads 100% only when the flood part settles, which
-// is when the row completes (BUG-455). The elapsed
-// seconds are the row's measured running time. A layer
-// call that fails leaves
+// is when the row completes (BUG-455). It renders as
+// eight segments, one per step (founder pick, 10 Dec
+// 2026): a filled segment is a landed step, an unfilled
+// one the track — the segments keep this bar from
+// reading as a second copy of the screen's smooth top
+// bar. The elapsed seconds are the row's measured
+// running time. A layer call that fails leaves
 // its sub-step pending; the row still completes on the
 // flood part's settlement, so a failed progress call can
 // never stall the screen (BUG-003).
@@ -586,12 +590,16 @@ export default function CheckingScreen({
                           aria-valuenow={safetyBarDone}
                           aria-label="Safety check progress"
                         >
-                          <span
-                            className="checking__row-progress-fill"
-                            style={{
-                              width: `${(safetyBarDone / safetyBarTotal) * 100}%`,
-                            }}
-                          />
+                          {Array.from({ length: safetyBarTotal }, (_, index) => (
+                            <span
+                              key={index}
+                              className={
+                                index < safetyBarDone
+                                  ? "checking__row-progress-segment checking__row-progress-segment--done"
+                                  : "checking__row-progress-segment"
+                              }
+                            />
+                          ))}
                         </span>
                         <span className="checking__row-sub">
                           <span>{currentSafetyLabel}</span>

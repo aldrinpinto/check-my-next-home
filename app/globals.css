@@ -2766,31 +2766,36 @@ button.postio-row:hover {
 }
 
 /* The last row's real progress (founder ruling, 9 Dec
-   2026): the bar copies the screen's own loadbar — the
-   sample's #E9E4D4 track, Forest fill — and the sub-line
-   mirrors the step line (muted words, Forest figure), so
-   the block reads as the screen's own, never a new
-   component. No dark mode exists in V1 (D44): these are
-   the checking screen's light tokens, and no new colour
-   is invented here. */
+   2026; segmented rendering, founder pick 10 Dec 2026):
+   the bar is eight segments on the sample's #E9E4D4
+   track, Forest fill — one segment per real step — and
+   the sub-line mirrors the step line (muted words,
+   Forest figure), so the block reads as the screen's
+   own, never a new component. No dark mode exists in
+   V1 (D44): these are the checking screen's light
+   tokens, and no new colour is invented here. */
 .checking__row-progress-block {
   display: block;
   margin-top: 8px;
 }
 
 .checking__row-progress {
-  display: block;
+  display: flex;
+  gap: 3px;
   height: 8px;
-  border-radius: 999px;
-  background: #e9e4d4;
-  overflow: hidden;
 }
 
-.checking__row-progress-fill {
-  display: block;
+.checking__row-progress-segment {
+  flex: 1 1 0;
+  min-width: 0;
   height: 100%;
+  border-radius: 999px;
+  background: #e9e4d4;
+  transition: background-color 300ms ease;
+}
+
+.checking__row-progress-segment--done {
   background: var(--cmnh-forest);
-  transition: width 300ms ease;
 }
 
 .checking__row-sub {
@@ -3020,7 +3025,7 @@ button.postio-row:hover {
   .checking__seal-seg,
   .checking__seal-badge,
   .checking__progress-bar,
-  .checking__row-progress-fill {
+  .checking__row-progress-segment {
     transition: none;
   }
   /* The wider-area sweep's calm form: no shading
