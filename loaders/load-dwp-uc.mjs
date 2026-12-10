@@ -620,7 +620,16 @@ export function buildTableQuery(discovery, databaseEntry, { months, lsoaCodes })
 // whole rows array by the filing path. The duplicate-cell
 // guard's key set lives for exactly one response, the
 // unit the API answers in.
-export function* iterateTableRows(json, databaseEntry, discovery) {
+// BUG-464: the cube's geography axis also carries
+// aggregate areas — the Great Britain total row
+// (K03000001) rides the unrecoded axis with the LSOAs.
+// Only LSOA-level areas file, so an item with no LSOA
+// code is SKIPPED, not filed — and never silently: the
+// caller counts the skips in `stats` (skippedGeoItems,
+// skippedGeoUris — the URI list capped at 10) and logs
+// them. The skipped item stays in its axis so the cube's
+// row/column counts still line up.
+export function* iterateTableRows(json, databaseEntry, discovery, stats = {}) {
   if (
     !json ||
     !Array.isArray(json.fields) ||
@@ -668,10 +677,15 @@ export function* iterateTableRows(json, databaseEntry, discovery) {
   };
   const geoOf = (item) => {
     const code = LSOA_IN_ID.exec(item.uri)?.[0] ?? null;
-    if (!code)
-      throw new Error(
-        `${databaseEntry.database}: the geography item ${item.uri} carries no LSOA code — only LSOA-level areas file`,
-      );
+    if (!code) {
+      // BUG-464: an aggregate area (the Great Britain
+      // total) — counted for the caller's warning, never
+      // filed, and the axis keeps the item so the cube
+      // still lines up.
+      stats.skippedGeoItems = (stats.skippedGeoItems ?? 0) + 1;
+      if ((stats.skippedGeoUris ??= []).length < 10) stats.skippedGeoUris.push(item.uri);
+      return { code: null, label: item.label };
+    }
     return { code, label: item.label };
   };
   const axes = resolved.map(({ kind, field }) =>
@@ -698,6 +712,10 @@ export function* iterateTableRows(json, databaseEntry, discovery) {
       const value = line[j];
       const month = rowIsDate ? rowAxis[i].month : colAxis[j].month;
       const geo = rowIsDate ? colAxis[j] : rowAxis[i];
+      // BUG-464: an aggregate area's cells are never
+      // filed — skipped before any cell judgement, so a
+      // total's value is never mistaken for an LSOA count.
+      if (geo.code === null) continue;
       if (!Number.isInteger(value) || value < 0)
         throw new Error(
           `${databaseEntry.database}: the cell for ${geo.code} (${month}) is ${JSON.stringify(value)} — not a published non-negative integer count`,
@@ -723,9 +741,11 @@ export function* iterateTableRows(json, databaseEntry, discovery) {
 // The collecting form over the iterated parse: the whole
 // response's rows, sorted by month then LSOA — the shape
 // this step was built with, kept for small inputs and
-// tests. The filing run streams.
-export function parseTableResponse(json, databaseEntry, discovery) {
-  const rows = [...iterateTableRows(json, databaseEntry, discovery)];
+// tests. The filing run streams. `stats` carries the
+// BUG-464 skip count out to the caller (see
+// iterateTableRows).
+export function parseTableResponse(json, databaseEntry, discovery, stats = {}) {
+  const rows = [...iterateTableRows(json, databaseEntry, discovery, stats)];
   return rows.sort((a, b) =>
     a.month === b.month ? (a.lsoaCode < b.lsoaCode ? -1 : 1) : a.month < b.month ? -1 : 1,
   );
@@ -1328,11 +1348,27 @@ export async function fetchSchemaNodeOrNull(id, fetchOpts) {
 // {fields, cubes} shape: the parse throws its shape error
 // as today, and no re-fetch is attempted on a response
 // whose coverage cannot be read.
+// BUG-464: aggregate areas (the Great Britain total) ride
+// the axis with the LSOAs — they are not LSOAs, so only
+// items carrying an LSOA code count here, or the band
+// check would count a total row as an LSOA.
 export function tableGeoCount(json, discovery) {
   if (!json || !Array.isArray(json.fields) || json.fields.length !== 2) return null;
   const geoField = json.fields.find((f) => f.uri === discovery?.geographyFieldId);
   if (!geoField || !Array.isArray(geoField.items)) return null;
-  return geoField.items.length;
+  return geoField.items.filter((item) => LSOA_IN_ID.test(item.uris?.[0] ?? "")).length;
+}
+
+// BUG-464: the one warning for skipped aggregate areas —
+// the count, never silent. Shared by every parse path so
+// the wording stays identical wherever a skip lands.
+function warnSkippedGeoItems(progress, databaseEntry, stats) {
+  if (!stats.skippedGeoItems) return;
+  progress?.warning({
+    what: "non-LSOA geography items skipped (BUG-464)",
+    value: `${databaseEntry.series}: skipped ${formatCount(stats.skippedGeoItems)} non-LSOA geography item(s) — ${(stats.skippedGeoUris ?? []).join(", ")} — only LSOA-level areas file`,
+    threshold: "skipped items are logged, never filed",
+  });
 }
 
 // One series' filing rows for the given months. With
@@ -1389,7 +1425,10 @@ export async function pullUcSeries(
       }
     }
   }
-  return { rows: parseTableResponse(json, databaseEntry, disc), discovery: disc, refetch };
+  const stats = {};
+  const rows = parseTableResponse(json, databaseEntry, disc, stats);
+  warnSkippedGeoItems(progress, databaseEntry, stats);
+  return { rows, discovery: disc, refetch };
 }
 
 // The fixture routes: the first pull's real schema
@@ -1452,7 +1491,9 @@ export async function loadUcRows(
       const tableJson = JSON.parse(readFileSync(file, "utf8"));
       const discovery = await fetchDiscovery(entry, fixtureRoutes(source.dir, entry, tableJson));
       const before = rows.length;
-      rows.push(...parseTableResponse(tableJson, entry, discovery));
+      const stats = {};
+      rows.push(...parseTableResponse(tableJson, entry, discovery, stats));
+      warnSkippedGeoItems(progress, entry, stats);
       // BUG-265: a line per series — the fixture's row
       // count for that series, no total (the cube's size
       // is not known up front).
@@ -1540,7 +1581,8 @@ export async function streamUcRows(
   const drain = async (json, entry, discovery, skipRows = 0) => {
     const tally = progress?.tally({ label: `pull ${entry.series}`, every: 50000, unit: "rows" });
     let streamed = 0;
-    for (const row of iterateTableRows(json, entry, discovery)) {
+    const stats = {};
+    for (const row of iterateTableRows(json, entry, discovery, stats)) {
       streamed += 1;
       // BUG-368: the checkpointed prefix is re-iterated
       // and skipped — its staged copy stands, and the
@@ -1557,6 +1599,7 @@ export async function streamUcRows(
     await flush();
     tally?.tick(streamed);
     tally?.finish(streamed);
+    warnSkippedGeoItems(progress, entry, stats);
   };
   if (source.kind === "dir") {
     for (const entry of DATABASES) {

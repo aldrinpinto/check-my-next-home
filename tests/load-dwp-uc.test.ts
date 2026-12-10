@@ -24,6 +24,7 @@ import {
   monthsToFile,
   parseTableResponse,
   streamUcRows,
+  tableGeoCount,
 } from "../loaders/load-dwp-uc.mjs";
 import { createProgressLogger } from "../loaders/progress.mjs";
 
@@ -74,6 +75,35 @@ async function fixtureDiscovery(entry: never) {
       : "uc-households-table.json";
   const tableJson = readFixture(tableFile);
   return fetchDiscovery(entry, fixtureRoutes(FIXTURE_DIR, entry as never, tableJson));
+}
+
+// BUG-464: the live 10 Dec 2026 uc_people pull — DWP's
+// unrecoded geography axis also carries the Great Britain
+// total row (item id
+// ...:COA_CODE:V_C_MASTERGEOG21_GB:K03000001, label "Great
+// Britain"), which carries no LSOA code. Model it exactly
+// on a fixture response: one extra geo item plus one extra
+// cube column per month row, the total cell an illustrative
+// GB caseload count — never filed, so its exact value does
+// not matter.
+function addGreatBritainTotal(
+  json: {
+    fields: { uri: string; items: { uris: string[]; labels: string[] }[] }[];
+    cubes: Record<string, { values: number[][] }>;
+  },
+  geoFieldId: string,
+  measure: string,
+  total: number,
+): string {
+  const geoField = json.fields.find((f) => f.uri === geoFieldId);
+  if (!geoField) throw new Error(`no geography field ${geoFieldId} in the response`);
+  const gbUri = geoField.items[0].uris[0].replace(
+    /:V_C_MASTERGEOG21_LSOA_TO_MSOA:[EW]01\d{6}$/,
+    ":V_C_MASTERGEOG21_GB:K03000001",
+  );
+  geoField.items.push({ uris: [gbUri], labels: ["Great Britain"] });
+  for (const row of json.cubes[measure].values) row.push(total);
+  return gbUri;
 }
 
 describe("the first pull — done, and what it locked", () => {
@@ -193,6 +223,64 @@ describe("the real-shape parser (first pull's captures)", () => {
         f.includes("expected the golden 117"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("BUG-464 — the Great Britain total row is skipped, never filed", () => {
+  it("a mixed uc_people response files the LSOA rows and skips the GB total", async () => {
+    const discovery = await fixtureDiscovery(PEOPLE);
+    const json = readFixture("uc-people-table.json");
+    const gbUri = addGreatBritainTotal(
+      json,
+      (discovery as { geographyFieldId: string }).geographyFieldId,
+      "str:count:UC_Monthly:V_F_UC_CASELOAD_FULL",
+      7412000,
+    );
+    const stats: { skippedGeoItems?: number; skippedGeoUris?: string[] } = {};
+    const rows = parseTableResponse(json, PEOPLE, discovery as never, stats) as UcRow[];
+    expect(rows).toHaveLength(9);
+    expect(rows.some((r) => r.lsoaCode === "K03000001")).toBe(false);
+    expect(rows.find((r) => r.lsoaCode === "E01021395" && r.month === "2026-05")).toMatchObject({
+      lsoaName: "Braintree 018C",
+      count: 117,
+    });
+    expect(rows.find((r) => r.lsoaCode === "E01003511" && r.month === "2026-05")?.count).toBe(383);
+    expect(stats.skippedGeoItems).toBe(1);
+    expect(stats.skippedGeoUris).toEqual([gbUri]);
+  });
+
+  it("a mixed uc_households response files the LSOA rows and skips the GB total", async () => {
+    const discovery = await fixtureDiscovery(HOUSEHOLDS);
+    const json = readFixture("uc-households-table.json");
+    const gbUri = addGreatBritainTotal(
+      json,
+      (discovery as { geographyFieldId: string }).geographyFieldId,
+      "str:count:UC_Households:V_F_UC_HOUSEHOLDS",
+      7412000,
+    );
+    const stats: { skippedGeoItems?: number; skippedGeoUris?: string[] } = {};
+    const rows = parseTableResponse(json, HOUSEHOLDS, discovery as never, stats) as UcRow[];
+    expect(rows).toHaveLength(6);
+    expect(rows.some((r) => r.lsoaCode === "K03000001")).toBe(false);
+    expect(rows.find((r) => r.lsoaCode === "E01030396" && r.month === "2026-04")?.count).toBe(83);
+    // The Households gap still holds — Newham stays absent.
+    expect(rows.some((r) => r.lsoaCode === "E01003511")).toBe(false);
+    expect(stats.skippedGeoItems).toBe(1);
+    expect(stats.skippedGeoUris).toEqual([gbUri]);
+  });
+
+  it("tableGeoCount counts LSOA items only — the GB total does not inflate the BUG-387 band check", async () => {
+    const discovery = await fixtureDiscovery(PEOPLE);
+    const plain = readFixture("uc-people-table.json");
+    expect(tableGeoCount(plain, discovery)).toBe(3);
+    const mixed = readFixture("uc-people-table.json");
+    addGreatBritainTotal(
+      mixed,
+      (discovery as { geographyFieldId: string }).geographyFieldId,
+      "str:count:UC_Monthly:V_F_UC_CASELOAD_FULL",
+      7412000,
+    );
+    expect(tableGeoCount(mixed, discovery)).toBe(3);
   });
 });
 
