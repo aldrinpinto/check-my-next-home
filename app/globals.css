@@ -4120,6 +4120,15 @@ a.picker__row {
   align-items: center;
 }
 
+/* BUG-459 (10 Dec 2026): the actions row was a <p>,
+   whose global margin-bottom (var(--space-3)) spaced it
+   from the one-payment line below; the <div> that
+   replaces it carries the same margin, so the bar renders
+   identically — no look change, no baseline re-capture. */
+.results .buy-bar__actions {
+  margin-bottom: var(--space-3);
+}
+
 /* BUG-371 (26 Nov 2026): the same stack as the head actions —
    the buy bar carries the same two controls and the same wrap
    risk when the saved label grows. */
