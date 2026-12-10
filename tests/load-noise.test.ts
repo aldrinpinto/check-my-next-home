@@ -1,13 +1,17 @@
 import { readFileSync } from "node:fs";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   bandFor,
   fileNoise,
+  fromBng,
   goldenBandChecks,
   parseGeotiff,
   parseSamplesCsv,
   pointsForSamples,
+  sampleAll,
   samplesToRows,
   toBng,
 } from "../loaders/load-noise.mjs";
@@ -586,5 +590,118 @@ describe("progress — BUG-265", () => {
         ),
       ),
     ).toBe(true);
+  });
+});
+
+describe("sampling — one run files (BUG-460)", () => {
+  // A fake Defra WCS: capabilities listing every coverage,
+  // an extent covering the whole country, and every tile
+  // fetch answered with the synthetic Float32 TIFF (the
+  // value at a point is its column index).
+  const coverageNames = [
+    "Road_Noise_Lday_England_Round_4_All",
+    "Road_Noise_Lnight_England_Round_4_All",
+    "Rail_Noise_Lday_England_Round_4_All",
+    "Rail_Noise_Lnight_England_Round_4_All",
+    "Airport_Noise_ALL_Lday",
+    "Airport_Noise_ALL_Lnight",
+  ];
+  const capsXml =
+    `<wcs:Capabilities>` +
+    coverageNames.map((n) => `<wcs:CoverageId>test-id__${n}</wcs:CoverageId>`).join("") +
+    `</wcs:Capabilities>`;
+  const descXml = `<gml:lowerCorner>0 0</gml:lowerCorner><gml:upperCorner>700000 1300000</gml:upperCorner>`;
+
+  function stubDefra(tiff: Uint8Array) {
+    const originalFetch = globalThis.fetch;
+    let fetched = 0;
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes("request=GetCoverage")) {
+        fetched += 1;
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () =>
+            tiff.buffer.slice(tiff.byteOffset, tiff.byteOffset + tiff.byteLength),
+        };
+      }
+      if (url.includes("request=DescribeCoverage"))
+        return { ok: true, status: 200, text: async () => descXml };
+      if (url.includes("request=GetCapabilities"))
+        return { ok: true, status: 200, text: async () => capsXml };
+      throw new Error(`stub fetch: unexpected URL ${url}`);
+    }) as unknown as typeof fetch;
+    return {
+      restore: () => {
+        globalThis.fetch = originalFetch;
+      },
+      fetched: () => fetched,
+    };
+  }
+
+  // One postcode inside the synthetic TIFF's patch
+  // (BNG 500075, 179965 — column 7, value 7).
+  const point = fromBng(500075, 179965);
+  const fakePool = {
+    query: async (sql: string) => {
+      if (/FROM postcode_cache/.test(sql))
+        return {
+          rows: [{ postcode: "T1 1AA", latitude: point.latitude, longitude: point.longitude }],
+        };
+      throw new Error(`fake pool: unhandled SQL: ${sql}`);
+    },
+  };
+
+  it("a run that fetches tiles proceeds to filing instead of throwing", async () => {
+    const workDir = await mkdtemp(join(tmpdir(), "noise-460-"));
+    const defra = stubDefra(syntheticTiff());
+    try {
+      const { samples } = await sampleAll(fakePool, workDir);
+      expect(samples).toHaveLength(3);
+      expect(samples.map((s) => s.sourceKind).sort()).toEqual(["airport", "rail", "road"]);
+      for (const s of samples) expect(typeof s.day).toBe("number");
+      // One tile per kind, two fetches per tile (Lday + Lnight).
+      expect(defra.fetched()).toBe(6);
+      expect((await readdir(workDir)).sort()).toEqual([
+        "airport-500000_160000.csv",
+        "rail-500000_160000.csv",
+        "road-500000_160000.csv",
+      ]);
+    } finally {
+      defra.restore();
+      await rm(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it("a fully-cached run fetches nothing and still files (resume intact)", async () => {
+    const workDir = await mkdtemp(join(tmpdir(), "noise-460-"));
+    const defra = stubDefra(syntheticTiff());
+    try {
+      await sampleAll(fakePool, workDir);
+      const before = defra.fetched();
+      const { samples } = await sampleAll(fakePool, workDir);
+      expect(samples).toHaveLength(3);
+      expect(defra.fetched()).toBe(before);
+    } finally {
+      defra.restore();
+      await rm(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it("a run that fetches only the missing tiles proceeds too", async () => {
+    const workDir = await mkdtemp(join(tmpdir(), "noise-460-"));
+    const defra = stubDefra(syntheticTiff());
+    try {
+      await sampleAll(fakePool, workDir);
+      await rm(join(workDir, "airport-500000_160000.csv"));
+      const before = defra.fetched();
+      const { samples } = await sampleAll(fakePool, workDir);
+      expect(samples).toHaveLength(3);
+      // The one missing tile, fetched twice (Lday + Lnight).
+      expect(defra.fetched()).toBe(before + 2);
+    } finally {
+      defra.restore();
+      await rm(workDir, { recursive: true, force: true });
+    }
   });
 });

@@ -15,6 +15,7 @@ import {
   discoverSchema,
   extendMonthList,
   fetchDiscovery,
+  fetchSchemaNodeOrNull,
   fileUc,
   fixtureRoutes,
   goldenChecks,
@@ -299,6 +300,48 @@ describe("schema assembly and discovery (real captures, level by level)", () => 
       "2022-02",
       "2022-03",
     ]);
+  });
+
+  it("month probing never asks about a future month — BUG-462", async () => {
+    const valueset = {
+      id: "str:valueset:UC_Monthly:F_UC_DATE:DATE_NAME:C_UC_DATE",
+      children: [{ id: "str:value:X:202101", label: "January 2021", type: "VALUE" }],
+    };
+    const asked: string[] = [];
+    const latest = await extendMonthList(
+      valueset as never,
+      async (month: string) => {
+        asked.push(month);
+        // DWP answers a future month value with HTTP 400, not
+        // the 404 an unpublished month returns — the search
+        // must never reach one.
+        if (month > "2022-03") throw new Error("Stat-Xplore /schema/... returned HTTP 400");
+        return month <= "2022-03";
+      },
+      "2022-03",
+    );
+    expect(latest).toBe("2022-03");
+    expect(asked.every((m) => m <= "2022-03")).toBe(true);
+  });
+
+  it("fetchSchemaNodeOrNull reads a 400 as not published, and still throws on a 401 — BUG-462", async () => {
+    const restoreKey = process.env.STATXPLORE_API_KEY;
+    process.env.STATXPLORE_API_KEY = "test-key";
+    const restoreFetch = globalThis.fetch;
+    const stubFetch = (status: number) =>
+      (async () => ({ ok: false, status })) as unknown as typeof fetch;
+    try {
+      globalThis.fetch = stubFetch(400);
+      await expect(fetchSchemaNodeOrNull("str:value:X:202702")).resolves.toBeNull();
+      globalThis.fetch = stubFetch(404);
+      await expect(fetchSchemaNodeOrNull("str:value:X:202702")).resolves.toBeNull();
+      globalThis.fetch = stubFetch(401);
+      await expect(fetchSchemaNodeOrNull("str:value:X:202702")).rejects.toThrow(/HTTP 401/);
+    } finally {
+      globalThis.fetch = restoreFetch;
+      if (restoreKey === undefined) delete process.env.STATXPLORE_API_KEY;
+      else process.env.STATXPLORE_API_KEY = restoreKey;
+    }
   });
 
   it("discovery still refuses a wrong discovered measure for the people database", () => {

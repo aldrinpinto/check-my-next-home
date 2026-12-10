@@ -13,6 +13,7 @@ import {
   buildDistrictBundleCached,
   createDistrictCache,
   districtBuildFor,
+  type DistrictVersion,
 } from "../lib/district-cache";
 import { LOADER_SCHEDULE } from "../loaders/run-loaders.mjs";
 
@@ -523,5 +524,71 @@ describe("district build — the staged settlement (BUG-171)", () => {
     expect(await build.settlement).toEqual({ kind: "not-covered", nation: "scotland" });
     const bundle = await build.bundle;
     expect(bundle).toEqual({ kind: "not-covered", outward: "EH9", nation: "scotland" });
+  });
+});
+
+describe("district cache — the deploy marker (BUG-457)", () => {
+  // The marker is the CMNH_CODE_VERSION env override in
+  // tests: the build file is whatever the last build
+  // wrote, so the env is the only deterministic control.
+  async function withMarker<T>(marker: string, run: () => Promise<T>): Promise<T> {
+    const prev = process.env.CMNH_CODE_VERSION;
+    try {
+      process.env.CMNH_CODE_VERSION = marker;
+      return await run();
+    } finally {
+      if (prev === undefined) delete process.env.CMNH_CODE_VERSION;
+      else process.env.CMNH_CODE_VERSION = prev;
+    }
+  }
+
+  it("the same deploy marker serves from the entry, and the marker is visible in the stored version", async () => {
+    await withMarker("deploy-a", async () => {
+      const db = new FakeDb();
+      succeedAll(db);
+      const cache = createDistrictCache(db);
+      const { source, calls } = fakeSource();
+      await buildDistrictBundleCached("ZZ9", source, cache);
+      await buildDistrictBundleCached("ZZ9", source, cache);
+      expect(calls.soldFacts).toBe(1);
+      const stored = [...db.entries.values()][0]?.version as { deploy?: unknown };
+      expect(stored.deploy).toBe("deploy-a");
+    });
+  });
+
+  it("a moved deploy marker invalidates the entry — the code fix reaches the page with no manual clear", async () => {
+    const db = new FakeDb();
+    succeedAll(db);
+    const cache = createDistrictCache(db);
+    const { source, calls } = fakeSource();
+    await withMarker("deploy-a", () => buildDistrictBundleCached("ZZ9", source, cache));
+    await withMarker("deploy-b", () => buildDistrictBundleCached("ZZ9", source, cache));
+    expect(calls.soldFacts).toBe(2);
+    const stored = [...db.entries.values()][0]?.version as { deploy?: unknown };
+    expect(stored.deploy).toBe("deploy-b");
+  });
+
+  it("an entry filed before the marker existed rebuilds once, then serves from the new entry", async () => {
+    const db = new FakeDb();
+    succeedAll(db);
+    const cache = createDistrictCache(db);
+    const { source, calls } = fakeSource();
+    await withMarker("deploy-a", () => buildDistrictBundleCached("ZZ9", source, cache));
+    expect(calls.soldFacts).toBe(1);
+    // Re-file the entry under a version with the marker
+    // stripped — the shape of every entry written before
+    // the fix — and serve again: it must fall and rebuild.
+    const version = await cache.versionFor("ZZ9");
+    expect(version).not.toBeNull();
+    const preMarker = { stamps: version!.stamps, guards: version!.guards } as DistrictVersion;
+    const stored = [...db.entries.values()][0]?.bundle;
+    await cache.writeEntry("ZZ9", preMarker, stored);
+    await withMarker("deploy-a", () => buildDistrictBundleCached("ZZ9", source, cache));
+    expect(calls.soldFacts).toBe(2);
+    const rebuilt = [...db.entries.values()][0]?.version as { deploy?: unknown };
+    expect(rebuilt.deploy).toBe("deploy-a");
+    // And the rebuilt entry serves again under the same marker.
+    await withMarker("deploy-a", () => buildDistrictBundleCached("ZZ9", source, cache));
+    expect(calls.soldFacts).toBe(2);
   });
 });

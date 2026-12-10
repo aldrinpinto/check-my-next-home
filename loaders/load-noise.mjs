@@ -739,8 +739,11 @@ export async function sampleAll(pool, workDir, { progress = null, fetchOpts } = 
     byKind.set(kind, part.samples);
   }
   if (pendingTotal > 0) {
+    // BUG-460: unreachable on a completed run — pending is
+    // decremented as each tile is written — but kept as the
+    // tripwire if the accounting ever drifts.
     throw new Error(
-      `sampling incomplete: ${pendingTotal} tile(s) sampled this run; ` +
+      `sampling incomplete: ${pendingTotal} tile(s) still unsampled; ` +
         `re-run to resume (work directory ${workDir})`,
     );
   }
@@ -784,6 +787,12 @@ async function sampleKind(sourceKind, points, workDir, { progress = null, fetchO
   });
   const tileWatch = createBatchWatch();
   const have = new Map();
+  // BUG-460: pending counts tiles fetched this run that have
+  // not yet been written — it is decremented on a successful
+  // write, so a run that samples everything ends at 0 and
+  // sampleAll proceeds to filing in the same run. Before the
+  // fix it was never decremented, so any run that fetched
+  // anything "failed" and only a fully-cached re-run filed.
   let pending = 0;
   let tileDone = 0;
   try {
@@ -838,6 +847,8 @@ async function sampleKind(sourceKind, points, workDir, { progress = null, fetchO
           ...fresh.map((s) => `${s.postcode},${s.sourceKind},${encode(s.day)},${encode(s.night)}`),
         ].join("\n") + "\n",
       );
+      // BUG-460: the tile is checkpointed — it is no longer pending.
+      pending--;
       tileDone += 1;
       const { tookMs, averageMs, slow } = tileWatch.observe(Date.now() - started);
       tileTally?.tick(tileDone);

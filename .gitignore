@@ -17,6 +17,10 @@
 # written at container start, never committed
 /baked/
 
+# the code version (BUG-457): written by
+# scripts/code-version.mjs at build time, never committed
+/.code-version
+
 # misc
 .DS_Store
 *.pem

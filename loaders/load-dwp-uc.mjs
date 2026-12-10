@@ -352,13 +352,19 @@ export function discoverSchema(schemaJson, databaseEntry) {
 // probeMonth("YYYY-MM") answers whether that month value
 // exists (the live default probes the value's own schema
 // address — a documented single-value GET, 200-verified
-// at the first pull — and reads a 404 as "not published").
+// at the first pull — and reads a 404 or a 400 as "not
+// published": BUG-462, DWP answers a future/out-of-range
+// month value with HTTP 400, not 404).
 
 // Value ids are compositional (measured at the first
 // pull): a valueset's values live under the same id with
 // "str:valueset:" swapped for "str:value:", plus a suffix —
 // ":YYYYMM" for a month, ":<LSOA code>" for an area.
 const valueIdPrefix = (valuesetId) => valuesetId.replace(/^str:valueset:/, "str:value:");
+// BUG-462: the current month in UTC — the month probe never
+// asks DWP about a month after this one (a future month can
+// never be published, and DWP answers one with HTTP 400).
+export const currentUtcMonth = () => new Date().toISOString().slice(0, 7);
 export const monthItemId = (dateValuesetId, month) =>
   `${valueIdPrefix(dateValuesetId)}:${month.replace("-", "")}`;
 export const lsoaItemId = (lsoaValuesetId, code) => `${valueIdPrefix(lsoaValuesetId)}:${code}`;
@@ -457,7 +463,7 @@ export async function assembleSchemaTree(databaseEntry, fetchNode) {
 // table recode would fail loudly at pull time.
 export const MAX_MONTH_PROBES = 30;
 
-export async function extendMonthList(dateValuesetNode, probeMonth) {
+export async function extendMonthList(dateValuesetNode, probeMonth, nowMonth = currentUtcMonth()) {
   const present = (dateValuesetNode.children ?? [])
     .map((v) => monthFromText(v.label) ?? monthFromText(v.id))
     .filter(Boolean)
@@ -472,6 +478,12 @@ export async function extendMonthList(dateValuesetNode, probeMonth) {
       throw new Error(
         `month probing exceeded ${MAX_MONTH_PROBES} probes past ${sliceLast} — refusing to guess the latest month`,
       );
+    // BUG-462: a future month can never be published — answer
+    // it locally instead of asking DWP (DWP answers a future
+    // month value with HTTP 400, not the 404 an unpublished
+    // month returns; measured 10 Dec 2026 on the probe of
+    // 202702, which killed the UC national load 18 s in).
+    if (month > nowMonth) return false;
     return probeMonth(month);
   };
   let lastPresent = sliceLast;
@@ -503,8 +515,11 @@ export async function extendMonthList(dateValuesetNode, probeMonth) {
 // Assemble the tree, complete the month list, then run the
 // proven discovery walk over the result. The live default
 // probe composes each candidate month's value address from
-// the assembled valueset id and reads a 404 as "not
-// published" (any other failure — a 401 included — throws).
+// the assembled valueset id and reads a 404 or a 400 as
+// "not published" (BUG-462; any other failure — a 401
+// included — throws), and the search never probes past the
+// current month (extendMonthList answers a future month
+// locally).
 export async function fetchDiscovery(databaseEntry, routes = {}, fetchOpts) {
   const fetchNode =
     routes.fetchNode ?? ((id) => callStatXplore("schema", id, undefined, fetchOpts));
@@ -1285,9 +1300,12 @@ export async function callStatXplore(command, arg, bodyObject, fetchOpts) {
   }
 }
 
-// One schema node, or null when DWP answers 404 — the
-// month-probing route (a value that does not exist yet is
-// a normal answer there, not a failure). Both credential
+// One schema node, or null when DWP answers 404 or 400 —
+// the month-probing route (a value that does not exist yet
+// is a normal answer there, not a failure). BUG-462: DWP
+// answers a future/out-of-range month value with HTTP 400
+// (measured 10 Dec 2026: the probe of 202702 returned 400),
+// not the 404 an unpublished month returns. Both credential
 // routes carry the status in their error text (the direct
 // route's "returned HTTP 404"; the helper's stderr relay),
 // so the status is read back from the message; any other
@@ -1296,7 +1314,7 @@ export async function fetchSchemaNodeOrNull(id, fetchOpts) {
   try {
     return await callStatXplore("schema", id, undefined, fetchOpts);
   } catch (err) {
-    if (/HTTP 404/.test(err.message)) return null;
+    if (/HTTP (404|400)/.test(err.message)) return null;
     throw err;
   }
 }

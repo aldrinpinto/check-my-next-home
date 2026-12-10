@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { AddressQueryable } from "./address";
 import {
   composeDistrictWarnings,
@@ -34,6 +37,23 @@ import {
 //     trap in its exact shape: load-broadband and
 //     load-mobile file into postcode_cache.answers from
 //     entry points that bypass the runner).
+//   - BUG-457: the vector also carries the DEPLOY MARKER
+//     — the code version of the serving build (the git
+//     commit SHA, written to `.code-version` by
+//     scripts/code-version.mjs at build time, or the
+//     CMNH_CODE_VERSION env override). A code change to
+//     the bundle's derivation moves no loader stamp and
+//     no guard count, so without the marker a fixed page
+//     kept serving its pre-fix cached bundle until a
+//     manual clear (MK1, 10 Dec 2026). With it, a deploy
+//     of new code busts every district entry once, and
+//     entries compare equal again from the first rebuild.
+//     An entry filed before the marker existed carries
+//     no `deploy` key and disagrees with any
+//     marker-carrying version, so the first deploy with
+//     the fix rebuilds every district once. An absent
+//     marker (no build file, no env) reads null on both
+//     sides and the vector compares exactly as before.
 //   - A miss is exactly the plain builder. Absent entry,
 //     moved version, shape-disagreeing entry, missing
 //     cache table — every failure path lands on
@@ -94,6 +114,31 @@ export const DISTRICT_DEPENDENCIES: readonly string[] = [
 export interface DistrictVersion {
   stamps: Record<string, string | null>;
   guards: Record<string, number | string | null>;
+  // BUG-457: the deploy marker — the code version of
+  // the serving build. Null when no version could be
+  // resolved (no build file, no env); a stored version
+  // filed before the marker existed carries no key at
+  // all, which canonical() treats as disagreeing with
+  // any marker-carrying version.
+  deploy: string | null;
+}
+
+// The deploy marker (BUG-457): the CMNH_CODE_VERSION
+// env override first, then the `.code-version` file the
+// build script writes beside the repo root (read fresh
+// on every call — one small sync read against the dozen
+// database round trips versionFor already makes, and no
+// cache to go stale across a rebuild), then null. A
+// missing or empty file reads as null, never throws.
+export function codeVersion(): string | null {
+  const explicit = (process.env.CMNH_CODE_VERSION ?? "").trim();
+  if (explicit) return explicit;
+  try {
+    const value = readFileSync(join(process.cwd(), ".code-version"), "utf8").trim();
+    return value === "" ? null : value;
+  } catch {
+    return null;
+  }
 }
 
 // Canonical serialisation for version comparison: JSONB
@@ -275,12 +320,14 @@ export function createDistrictCache(db: AddressQueryable): DistrictCache {
       try {
         // The stamps and the guards are independent
         // reads; together, not one after the other
-        // (BUG-171).
+        // (BUG-171). The deploy marker rides beside
+        // them (BUG-457): a code change busts the
+        // entry even when no stamp or guard moves.
         const [stamps, guards] = await Promise.all([
           readStamps(db, DISTRICT_DEPENDENCIES),
           districtGuards(db, outward),
         ]);
-        return { stamps, guards };
+        return { stamps, guards, deploy: codeVersion() };
       } catch {
         return null;
       }
