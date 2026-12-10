@@ -6093,7 +6093,7 @@ a.picker__row {
 }
 .site-pages .about-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 1.1rem;
   margin-top: 1.8rem;
 }
@@ -6107,6 +6107,9 @@ a.picker__row {
 @media (max-width: 720px) {
   .site-pages .about-hero h1 {
     font-size: 2.25rem;
+  }
+  .site-pages .about-grid {
+    grid-template-columns: 1fr;
   }
 }
 .site-pages .about-tagline {

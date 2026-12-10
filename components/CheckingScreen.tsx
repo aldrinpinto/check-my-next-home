@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
   CHECKING_ADVANCE_MS,
@@ -10,7 +10,6 @@ import {
   CHECKING_INTRO,
   CHECKING_READY_ANNOUNCEMENT,
   CHECKING_READY_TICKER,
-  CHECKING_RESULTS_WAIT_MS,
   CHECKING_ROWS,
   CHECKING_ROW_MS,
   CHECKING_SAFETY_SUBSTEPS,
@@ -326,7 +325,20 @@ export default function CheckingScreen({
     return () => window.removeEventListener(RESULTS_READY_EVENT, onReady);
   }, [postcode, homeKey]);
 
-  const outcomes = assembleCheckingOutcomes(parts);
+  // BUG-453: the outcomes are memoized on the parts —
+  // the 100 ms elapsed ticker re-renders this screen
+  // every 100 ms, and the pacing effect below depends on
+  // the outcomes object: computed inline, it is a fresh
+  // identity on every render, so each ticker tick
+  // restarts the effect's 720 ms timer and the seal
+  // never completes (doneCount stuck at 0, the screen
+  // holding forever on a warm check — 16 of the 17
+  // CI #452 failures). Memoized, the identity only
+  // changes when a part settles, and the ticker's
+  // re-renders cannot touch the timer. The district
+  // screen already does this (its useMemo at
+  // DistrictCheckingScreen.tsx:158).
+  const outcomes = useMemo(() => assembleCheckingOutcomes(parts), [parts]);
   const allSettled =
     parts.nearby !== undefined &&
     parts.flood !== undefined &&
@@ -389,24 +401,25 @@ export default function CheckingScreen({
   // results-ready beacon — the short-bundle derivation
   // behind Results takes ~1.5–2.2s after the last part
   // settles, longer than the 600ms advance, so the old
-  // advance could flip into the Suspense fallback). The
-  // stick guard (BUG-003: the screen never sticks) is the
-  // other branch of the same timer: if the beacon never
-  // fires, the reveal happens anyway after
-  // CHECKING_RESULTS_WAIT_MS, showing the fallback as
-  // the honest degradation for a broken results render.
+  // advance could flip into the Suspense fallback).
+  // Sample B (founder ruling, 9 Dec 2026, BUG-452): the
+  // reveal waits for the beacon only — there is no timed
+  // fallback any more, so the screen holds until the
+  // results are ready and the visitor never sees the
+  // "Opening your results…" line. A failed Results still
+  // releases the screen: its failure branch renders the
+  // beacon too (app/search/home/page.tsx), and a failed
+  // part settles as a failure mark, so the seal still
+  // completes on its named failure lines.
   // BUG-320: the completion is recorded in the session
   // flag as the results open, so a forward navigation
   // back here restores instead of replaying.
   useEffect(() => {
-    if (!sealed || !allSettled || complete) return;
-    const timer = setTimeout(
-      () => {
-        writeCheckedFlag(postcode, homeKey);
-        setComplete(true);
-      },
-      resultsReady ? CHECKING_ADVANCE_MS : CHECKING_RESULTS_WAIT_MS,
-    );
+    if (!sealed || !allSettled || !resultsReady || complete) return;
+    const timer = setTimeout(() => {
+      writeCheckedFlag(postcode, homeKey);
+      setComplete(true);
+    }, CHECKING_ADVANCE_MS);
     return () => clearTimeout(timer);
   }, [sealed, allSettled, resultsReady, complete, postcode, homeKey]);
 

@@ -89,6 +89,14 @@ async function pickAndReachResults(page: Page, postcode: string, rowName: string
 }
 
 test.describe("checker journey — smoke", () => {
+  // BUG-451: these journeys navigate through the checking screen,
+  // whose page load waits for the check to settle — a cold check
+  // takes 60–100 s on a starved runner, past the 60 s suite
+  // budget. 120 s covers a cold check with margin; the warm-up
+  // gate normally makes these warm, so this is the backstop, not
+  // the fix.
+  test.describe.configure({ timeout: 120_000 });
+
   test(
     "Birkdale CM3 2JT: postcode → home list → checking → results",
     { tag: "@smoke" },

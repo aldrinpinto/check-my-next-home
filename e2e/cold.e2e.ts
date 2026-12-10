@@ -226,7 +226,10 @@ async function searchFromHome(page: Page, text: string) {
 // (non-empty text — a figure, a not-filed line, or a
 // failure line; the spec never reads the value).
 async function expectResultsWhole(page: Page) {
-  await expect(page.locator(".results")).toBeVisible({ timeout: 60_000 });
+  // BUG-451: the results arrive only when the cold check settles,
+  // and a cold check takes 60–100 s on a starved runner — the 60 s
+  // wait timed out in CI #452. 120 s covers it with margin.
+  await expect(page.locator(".results")).toBeVisible({ timeout: 120_000 });
   await expect(page.locator(".error-page")).toHaveCount(0);
   await expect(page.locator(".results-head h1")).toBeVisible();
   for (const tab of [
@@ -265,7 +268,7 @@ async function expectFiledAnswerOnSecondVisit(page: Page, postcode: string) {
   let lastText = "";
   for (let attempt = 0; attempt < 4; attempt += 1) {
     await page.goto(url);
-    await expect(page.locator(".results")).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator(".results")).toBeVisible({ timeout: 120_000 });
     lastText = await soldSectionText(page);
     if (lastText.includes(NO_SALE_RECORDED_LINE) || lastText.includes("£")) return;
     await page.waitForTimeout(3_000);
@@ -475,7 +478,7 @@ test.describe("cold checks — regression", () => {
         const homes = homesByPostcode.get(pick.postcode) ?? [];
         const home = homes.find((h) => /^\d+$/.test(h.paon)) ?? homes[0];
         await page.goto(`/search?postcode=${encodeURIComponent(pick.postcode)}`);
-        await expect(page.locator(".results")).toBeVisible({ timeout: 60_000 });
+        await expect(page.locator(".results")).toBeVisible({ timeout: 120_000 });
         // The whole-postcode check carries the postcode's
         // home picker at its head (the picker's list, moved
         // there 18 Nov 2026; since the founder's ruling of
@@ -565,7 +568,7 @@ test.describe("cold checks — regression", () => {
       await page.waitForURL(
         `**/search/home?postcode=${encodeURIComponent(pick.postcode).replace(/%20/g, "+")}`,
       );
-      await expect(page.locator(".results")).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator(".results")).toBeVisible({ timeout: 120_000 });
       await expect(page.locator("h1")).toHaveText(`${pick.postcode} is in Scotland`);
       await expect(page.locator(".error-page")).toHaveCount(0);
     },
@@ -582,7 +585,7 @@ test.describe("cold checks — regression", () => {
       await page.waitForURL(
         `**/search/home?postcode=${encodeURIComponent(pick.postcode).replace(/%20/g, "+")}`,
       );
-      await expect(page.locator(".results")).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator(".results")).toBeVisible({ timeout: 120_000 });
       await expect(page.locator("h1")).toHaveText(`${pick.postcode} is in Northern Ireland`);
       await expect(page.locator(".error-page")).toHaveCount(0);
     },

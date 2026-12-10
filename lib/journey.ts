@@ -367,14 +367,15 @@ export const CHECKING_ROWS = [
 // derivation behind Results takes ~1.5–2.2s after the
 // last part settles — longer than the 600ms advance —
 // so the old advance could flip into the Suspense
-// fallback. CHECKING_RESULTS_WAIT_MS is the stick
-// guard for that wait (BUG-003: the screen never
-// sticks): if the beacon never fires, the reveal
-// happens anyway after 15s, showing the fallback as
-// the honest degradation for a broken results render.
+// fallback. Sample B (founder ruling, 9 Dec 2026,
+// BUG-452): the reveal waits for the beacon only —
+// the 15s stick guard (BUG-003) is removed, so the
+// screen holds until the results are ready instead of
+// flipping into the fallback. The error path stays
+// safe: the beacon fires in Results' failure branch
+// too, so a failed Results still releases the screen.
 export const CHECKING_ROW_MS = 720;
 export const CHECKING_ADVANCE_MS = 600;
-export const CHECKING_RESULTS_WAIT_MS = 15_000;
 
 // The last row's real progress (founder ruling, 9 Dec
 // 2026): while Safety & surroundings runs, it shows the

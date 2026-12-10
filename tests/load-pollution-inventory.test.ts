@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { haversineMiles } from "../lib/nearby";
@@ -262,6 +263,23 @@ describe("Pollution Inventory vintage discipline", () => {
     );
   });
 
+  it("an unpinned vintage fails with the pin message before any parse work runs (BUG-431 follow-up)", async () => {
+    // The fixture file is garbage, not a ZIP at all: if
+    // the pin check ran after the read, this would fail
+    // as a decode or parse error instead. The pin
+    // message proves the check ran first, on the year
+    // alone, before the workbook was touched.
+    const dir = mkdtempSync(join(tmpdir(), "pi-unpinned-"));
+    try {
+      writeFileSync(join(dir, "2026 Pollution Inventory Dataset.zip.b64"), "not a zip at all");
+      await expect(loadPollutionInventoryRows({ fileDir: dir })).rejects.toThrow(
+        /no measured counts pinned/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("a count outside the ±10% band refuses the load; the measured counts pass", () => {
     expect(() => goldenChecks(filingWith({}) as never, { full: true })).toThrow(/missing/);
     // (The golden permits are absent from this synthetic
@@ -403,11 +421,15 @@ describe("Pollution Inventory 2025 — the BUG-431 blank-sector vintage", () => 
     expect(() =>
       goldenChecks({ ...filingFromGolden(2024), year: 2025 } as never, { full: false }),
     ).toThrow(/golden checks failed/);
-    // A vintage with no golden set fails closed, naming
-    // the operator action.
+    // A vintage with no pin fails closed, naming the
+    // operator action — the pin check fires first
+    // (BUG-431 follow-up: it runs before the read, in
+    // both modes), so an unpinned vintage reports the
+    // measure-and-pin message rather than the golden-set
+    // one behind it.
     expect(() =>
       goldenChecks({ ...filingFromGolden(2025), year: 2026 } as never, { full: false }),
-    ).toThrow(/no golden permits measured/);
+    ).toThrow(/no measured counts pinned/);
   });
 });
 

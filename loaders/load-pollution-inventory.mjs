@@ -609,18 +609,39 @@ export function buildFiling(parsed, { year, sourceDate }) {
   return { year, sourceDate, sites, releases: parsed.releases, counts: parsed.counts };
 }
 
+// BUG-431 follow-up: the vintage pin — a vintage files
+// only once its measured counts and its golden permits
+// are pinned. Checked BEFORE the workbook is read
+// (loadPollutionInventoryRows calls this right after the
+// year resolves), so a corrupt or unpinned new vintage
+// fails clean with the measure-and-pin message instead
+// of surfacing as a confusing parse error; goldenChecks
+// calls it too, so a direct caller gets the same clean
+// failure. One function, one message each — the single
+// source of truth for both checks.
+export function assertVintagePinned(year) {
+  if (!MEASURED_VINTAGES[year])
+    throw new Error(
+      `the ${year} vintage has no measured counts pinned — measure the published file and pin them in MEASURED_VINTAGES before this vintage can file (the canary has been warning since it landed)`,
+    );
+  if (!GOLDEN_BY_YEAR[year])
+    throw new Error(
+      `the ${year} vintage has no golden permits measured — measure them on the published file and pin them in GOLDEN_BY_YEAR before this vintage can file`,
+    );
+}
+
 // The checks that run BEFORE anything files (PCM pattern):
 // the measured-count bands on a full live pull, and the
 // golden permits' content on every pull, fixture included.
+// The pin itself is checked before the read
+// (assertVintagePinned above), so this function never sees
+// an unpinned vintage from the loader path.
 /** @param {PiFiling} filing @param {{ full: boolean }} mode */
 export function goldenChecks(filing, { full }) {
   const problems = [];
+  assertVintagePinned(filing.year);
   if (full) {
     const measured = MEASURED_VINTAGES[filing.year];
-    if (!measured)
-      throw new Error(
-        `the ${filing.year} vintage has no measured counts pinned — measure the published file and pin them in MEASURED_VINTAGES before this vintage can file (the canary has been warning since it landed)`,
-      );
     for (const key of ["sites", "airSites", "airRows", "brtAir"]) {
       const got = filing.counts[key];
       const want = measured[key];
@@ -636,15 +657,10 @@ export function goldenChecks(filing, { full }) {
     byPermit.get(release.permitId).push(release);
   }
   const siteByPermit = new Map(filing.sites.map((s) => [s.permitId, s]));
-  // The golden set is keyed by vintage (BUG-431): a
-  // vintage with no measured golden set fails closed,
-  // naming the operator action — the same discipline as
-  // the measured counts above.
+  // The golden set is keyed by vintage (BUG-431) — its
+  // presence was already asserted above (assertVintagePinned),
+  // so this is the content comparison only.
   const goldenSet = GOLDEN_BY_YEAR[filing.year];
-  if (!goldenSet)
-    throw new Error(
-      `the ${filing.year} vintage has no golden permits measured — measure them on the published file and pin them in GOLDEN_BY_YEAR before this vintage can file`,
-    );
   for (const [permitId, golden] of Object.entries(goldenSet)) {
     const site = siteByPermit.get(permitId);
     if (!site) {
@@ -1070,14 +1086,23 @@ export async function loadPollutionInventoryRows({ fileDir = null, fetchOpts } =
     const encodedZipName = names.find((n) => n.toLowerCase().endsWith(".zip.b64"));
     const xlsxName = names.find((n) => n.toLowerCase().endsWith(".xlsx"));
     if (zipName) {
+      const year = /^(\d{4})/.exec(zipName)?.[1];
+      if (!year) throw new Error(`the fixture ZIP name "${zipName}" does not lead with its year`);
+      // BUG-431 follow-up: the pin is checked before the
+      // workbook is read — a corrupt or unpinned new
+      // vintage fails clean here instead of surfacing as
+      // a confusing parse error.
+      assertVintagePinned(Number(year));
       const { rows, sourceDate } = await readSubstancesRows(readFileSync(join(fileDir, zipName)), {
         fromZip: true,
       });
-      const year = /^(\d{4})/.exec(zipName)?.[1];
-      if (!year) throw new Error(`the fixture ZIP name "${zipName}" does not lead with its year`);
       return { rows, sourceDate, year: Number(year) };
     }
     if (encodedZipName) {
+      const year = /^(\d{4})/.exec(encodedZipName)?.[1];
+      if (!year)
+        throw new Error(`the fixture ZIP name "${encodedZipName}" does not lead with its year`);
+      assertVintagePinned(Number(year));
       // The committed fixture carries the ZIP base64-encoded
       // (the base64-encoded fixture pattern): decode it in
       // memory; the raw ZIP is never written out.
@@ -1086,23 +1111,22 @@ export async function loadPollutionInventoryRows({ fileDir = null, fetchOpts } =
         "base64",
       );
       const { rows, sourceDate } = await readSubstancesRows(zipBuffer, { fromZip: true });
-      const year = /^(\d{4})/.exec(encodedZipName)?.[1];
-      if (!year)
-        throw new Error(`the fixture ZIP name "${encodedZipName}" does not lead with its year`);
       return { rows, sourceDate, year: Number(year) };
     }
     if (xlsxName) {
+      const year = /^(\d{4})/.exec(xlsxName)?.[1];
+      if (!year) throw new Error(`the workbook name "${xlsxName}" does not lead with its year`);
+      assertVintagePinned(Number(year));
       const { rows } = await readSubstancesRows(readFileSync(join(fileDir, xlsxName)), {
         fromZip: false,
       });
-      const year = /^(\d{4})/.exec(xlsxName)?.[1];
-      if (!year) throw new Error(`the workbook name "${xlsxName}" does not lead with its year`);
       return { rows, sourceDate: null, year: Number(year) };
     }
     throw new Error(`${fileDir} holds neither a Pollution Inventory ZIP nor a workbook (.xlsx)`);
   }
   const record = await fetchRetry(PI_RECORD_URL, fetchOpts);
   const resource = latestResource(record);
+  assertVintagePinned(resource.year);
   const zipBuffer = await fetchRetry(resource.url, { buffer: true, ...fetchOpts });
   const { rows, sourceDate } = await readSubstancesRows(zipBuffer, { fromZip: true });
   return { rows, sourceDate, year: resource.year };

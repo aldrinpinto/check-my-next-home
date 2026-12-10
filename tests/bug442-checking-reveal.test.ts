@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import CheckingScreen from "../components/CheckingScreen";
 import ResultsReadyBeacon from "../components/ResultsReadyBeacon";
-import { CHECKING_ADVANCE_MS, CHECKING_RESULTS_WAIT_MS, CHECKING_ROW_MS } from "../lib/journey";
+import { CHECKING_ADVANCE_MS, CHECKING_ROW_MS } from "../lib/journey";
 
 // React 19's act() needs the test environment flag in
 // this file's jsdom worker (the repo has no shared
@@ -32,11 +32,15 @@ import { CHECKING_ADVANCE_MS, CHECKING_RESULTS_WAIT_MS, CHECKING_ROW_MS } from "
 // exercises the real gate. The first case FAILS
 // before the fix (the old advance flips at 600ms
 // into the fallback) and PASSES after it (the
-// reveal waits for the beacon). The second case
-// pins the stick guard (BUG-003): if the results
-// never resolve, the screen still releases after
-// 15s — showing the fallback as the honest
-// degradation, never sticking.
+// reveal waits for the beacon). The second case pins
+// Sample B (founder ruling, 9 Dec 2026, BUG-452):
+// the 15s stick guard is gone — if the results never
+// resolve, the screen holds rather than flipping into
+// the fallback. The third case pins the error path
+// the guard used to cover: a failed Results render
+// still releases the screen, because its failure
+// branch renders the beacon too
+// (app/search/home/page.tsx).
 //
 // "Visible" matters: the held reveal mounts the
 // results hidden behind the screen from the start,
@@ -195,7 +199,7 @@ describe("BUG-442 — the fresh-search reveal waits for the results", () => {
     expect(checkingFrameStands()).toBe(false);
   });
 
-  it("the stick guard releases the reveal after 15s when the results never resolve", async () => {
+  it("the screen holds when the results never resolve (Sample B, BUG-452)", async () => {
     function NeverResults(): ReactNode {
       throw new Promise<void>(() => {});
     }
@@ -208,14 +212,96 @@ describe("BUG-442 — the fresh-search reveal waits for the results", () => {
     expect(checkingFrameStands()).toBe(true);
     expect(container.textContent).toContain("5 of 5");
 
+    // Well past the old 15s guard: the screen still
+    // holds and no fallback is visible — Sample B
+    // removed the timed reveal, so a stuck results
+    // render waits rather than flipping into the
+    // intermediate page.
     await act(async () => {
-      vi.advanceTimersByTime(CHECKING_RESULTS_WAIT_MS);
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(fallbackVisible()).toBe(false);
+    expect(checkingFrameStands()).toBe(true);
+    expect(container.textContent).toContain("5 of 5");
+  });
+
+  it("a failed results render still releases the screen (the failure branch fires the beacon)", async () => {
+    // A fresh postcode, not the first test's: the beacon
+    // writes its key to a window flag that outlives a
+    // test in this jsdom run, and the screen reads that
+    // flag on mount — reusing the first test's postcode
+    // would start this screen already released.
+    let releaseResults!: () => void;
+    let resolved = false;
+    const resultsPromise = new Promise<void>((resolve) => {
+      releaseResults = resolve;
+    });
+    function FailedResults() {
+      if (!resolved) throw resultsPromise;
+      // The production failure branch: the beacon plus
+      // the failure view, in place of the results.
+      return createElement(
+        "div",
+        null,
+        createElement("p", null, "FAILURE MARKER"),
+        createElement(ResultsReadyBeacon, { postcode: "LU7 2XY", homeKey: null }),
+      );
+    }
+
+    renderScreen("LU7 2XY", createElement(FailedResults));
+    await runCheckToAdvance();
+
+    // The check is sealed and every part has settled —
+    // but the results have not resolved, so the screen
+    // still stands and no fallback must be visible.
+    expect(fallbackVisible()).toBe(false);
+    expect(checkingFrameStands()).toBe(true);
+    expect(container.textContent).toContain("5 of 5");
+
+    releaseResults();
+    resolved = true;
+    await act(async () => {});
+    await act(async () => {
+      vi.advanceTimersByTime(CHECKING_ADVANCE_MS);
     });
 
-    // The guard fired: the reveal happened anyway, and
-    // the fallback shows as the honest degradation for
-    // a broken results render (BUG-003: never stick).
-    expect(fallbackVisible()).toBe(true);
+    // The beacon fired from the failure branch, the
+    // reveal followed, and the failure view shows —
+    // no fallback was visible at any point.
+    expect(container.textContent).toContain("FAILURE MARKER");
+    expect(fallbackVisible()).toBe(false);
     expect(checkingFrameStands()).toBe(false);
+  });
+
+  it("the pacing seals while the elapsed ticker runs (BUG-453)", async () => {
+    // The 100 ms elapsed ticker re-renders the screen
+    // every 100 ms. The pacing effect must still advance
+    // a group every CHECKING_ROW_MS: its outcome input
+    // has to be stable across those re-renders, or the
+    // effect restarts its timer on every tick and the
+    // seal never completes — the screen then holds
+    // forever on a warm check, which is how 16 of the
+    // 17 CI #452 failures presented.
+    //
+    // A single long timer advance cannot prove this:
+    // act() batches the ticker's setState updates, so
+    // the pacing timer fires on schedule inside one
+    // jump. Advancing in 100 ms steps with a flush
+    // after each is what a real browser does — and it
+    // is what restarts the pacing timer on the unfixed
+    // code, so this test fails there (doneCount stuck
+    // at 0) and passes with the outcomes memoized.
+    function NeverResults(): ReactNode {
+      throw new Promise<void>(() => {});
+    }
+
+    renderScreen("LU7 2XZ", createElement(NeverResults));
+    await act(async () => {});
+    for (let elapsed = 0; elapsed < 10_000; elapsed += 100) {
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+    }
+    expect(container.textContent).toContain("5 of 5");
   });
 });
