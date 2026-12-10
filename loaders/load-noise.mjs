@@ -230,7 +230,7 @@ export function goldenBandChecks(rows) {
 
 // ------------------------------------------------------------------
 // A minimal GeoTIFF reader for the DSP's WCS dialect: single-band
-// Float32, uncompressed, tiled or stripped, georeferenced by the
+// Float32 or Float64, uncompressed, tiled or stripped, georeferenced by the
 // ModelTransformation tag (or pixel scale + tiepoint). Anything
 // outside that dialect throws — a changed service must stop the
 // load loudly, never sample garbage.
@@ -271,9 +271,13 @@ export function parseGeotiff(bytes) {
   const width = one(256);
   const height = one(257);
   if (!width || !height) throw new Error("GeoTIFF: no dimensions");
-  if (one(258) !== 32 || one(339) !== 3) {
-    throw new Error("GeoTIFF: expected a 32-bit float band");
+  // BUG-458: the airport tile is Float64 (BitsPerSample 64) while
+  // road and rail are Float32 — the reader accepts either float band.
+  const bitsPerSample = one(258);
+  if ((bitsPerSample !== 32 && bitsPerSample !== 64) || one(339) !== 3) {
+    throw new Error("GeoTIFF: expected a 32- or 64-bit float band");
   }
+  const bytesPerSample = bitsPerSample / 8;
   if (one(259) !== 1) throw new Error(`GeoTIFF: compression ${one(259)} not supported`);
   if ((one(277) ?? 1) !== 1) throw new Error("GeoTIFF: expected a single band");
   let originX;
@@ -304,15 +308,16 @@ export function parseGeotiff(bytes) {
       const tileIndex = Math.floor(row / th) * tilesAcross + Math.floor(col / tw);
       const byteCounts = tags.get(325);
       if (byteCounts[tileIndex] === 0) return null;
-      offset = tags.get(324)[tileIndex] + ((row % th) * tw + (col % tw)) * 4;
+      offset = tags.get(324)[tileIndex] + ((row % th) * tw + (col % tw)) * bytesPerSample;
     } else if (tags.has(273)) {
       const rowsPerStrip = one(278) ?? height;
       const strip = Math.floor(row / rowsPerStrip);
-      offset = tags.get(273)[strip] + ((row % rowsPerStrip) * width + col) * 4;
+      offset = tags.get(273)[strip] + ((row % rowsPerStrip) * width + col) * bytesPerSample;
     } else {
       throw new Error("GeoTIFF: no tile or strip offsets");
     }
-    const value = view.getFloat32(offset, little);
+    const value =
+      bytesPerSample === 8 ? view.getFloat64(offset, little) : view.getFloat32(offset, little);
     if (nodata !== null && value === nodata) return null;
     if (!Number.isFinite(value)) return null;
     return value;

@@ -55,11 +55,13 @@ describe("bandFor — the publisher's ranges and the three states", () => {
 // Build a tiny tiled Float32 GeoTIFF in the DSP dialect: 32x32
 // cells of 10 m, tiles of 16x16, origin (500000, 180000) top-left,
 // nodata -96. Cell values: the cell's column index, except a nodata
-// patch at columns 20-23 of row 5.
-function syntheticTiff(): Uint8Array {
+// patch at columns 20-23 of row 5. Pass true for the Float64
+// variant the airport coverage serves (BUG-458).
+function syntheticTiff(float64 = false): Uint8Array {
   const width = 32;
   const height = 32;
   const tile = 16;
+  const bytesPerSample = float64 ? 8 : 4;
   const tilesAcross = width / tile;
   const tileCount = tilesAcross * (height / tile);
   const headerSize = 8;
@@ -70,7 +72,7 @@ function syntheticTiff(): Uint8Array {
   const transformAt = tileBytesAt + tileCount * 4;
   const nodataAt = transformAt + 16 * 8;
   const dataAt = nodataAt + 8;
-  const tileBytes = tile * tile * 4;
+  const tileBytes = tile * tile * bytesPerSample;
   const total = dataAt + tileCount * tileBytes;
   const buf = new Uint8Array(total);
   const view = new DataView(buf.buffer);
@@ -82,7 +84,7 @@ function syntheticTiff(): Uint8Array {
   const tags: [number, number, number, number][] = [
     [256, 4, 1, width],
     [257, 4, 1, height],
-    [258, 3, 1, 32],
+    [258, 3, 1, float64 ? 64 : 32],
     [259, 3, 1, 1],
     [262, 3, 1, 1],
     [277, 3, 1, 1],
@@ -120,7 +122,9 @@ function syntheticTiff(): Uint8Array {
         const col = tileCol * tile + c;
         const row = tileRow * tile + r;
         const value = row === 5 && col >= 20 && col <= 23 ? -96 : col;
-        view.setFloat32(dataAt + t * tileBytes + (r * tile + c) * 4, value, le);
+        const at = dataAt + t * tileBytes + (r * tile + c) * bytesPerSample;
+        if (float64) view.setFloat64(at, value, le);
+        else view.setFloat32(at, value, le);
       }
     }
   }
@@ -146,6 +150,18 @@ describe("parseGeotiff — the DSP dialect", () => {
     const buf = syntheticTiff();
     new DataView(buf.buffer).setUint16(8 + 2 + 3 * 12 + 8, 32946, true);
     expect(() => parseGeotiff(buf)).toThrow(/compression/);
+  });
+
+  it("samples a Float64 tile — the airport dialect (BUG-458)", () => {
+    const raster = parseGeotiff(syntheticTiff(true)) as {
+      valueAt: (x: number, y: number) => number | null;
+    };
+    // Same cells as the Float32 tile: column index as the value.
+    expect(raster.valueAt(500075, 179965)).toBe(7);
+    expect(raster.valueAt(500070, 179970 - 0.001)).toBe(7);
+    // The nodata patch on row 5 reads as no coverage.
+    expect(raster.valueAt(500215, 179945)).toBeNull();
+    expect(raster.valueAt(499000, 179000)).toBeNull();
   });
 });
 
