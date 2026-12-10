@@ -158,11 +158,11 @@ describe("the safety row's real progress", () => {
     await runCheckToSafety();
 
     // The crime part settled fast, so the bar starts at
-    // 1 of 7 with the first flood layer the live step.
+    // 1 of 8 with the first flood layer the live step.
     const bar = progressBar();
     expect(bar).not.toBeNull();
     expect(bar?.getAttribute("aria-valuenow")).toBe("1");
-    expect(bar?.getAttribute("aria-valuemax")).toBe(String(CHECKING_SAFETY_SUBSTEPS.length));
+    expect(bar?.getAttribute("aria-valuemax")).toBe(String(CHECKING_SAFETY_SUBSTEPS.length + 1));
     expect(substepLine()).toContain("Flood: reading flood zones");
     // The clock restarts as the row becomes active.
     expect(substepLine()).toContain("0.0s");
@@ -180,7 +180,9 @@ describe("the safety row's real progress", () => {
     await releaseLayer("rofrs_cc");
     await releaseLayer("rofsw_cc");
     expect(progressBar()?.getAttribute("aria-valuenow")).toBe("7");
-    // Every layer has landed; the bundle is composing.
+    // Every layer has landed; the bundle is composing —
+    // the bar reads 7 of 8 here (BUG-455), not 100%,
+    // until the flood part settles.
     expect(substepLine()).toContain("Finishing the flood answer");
 
     // The row still completes only on the flood part's
@@ -238,7 +240,7 @@ describe("the safety row's real progress", () => {
     await runCheckToSafety();
 
     // The failed layer's sub-step stays pending — the
-    // bar stops at 6 of 7 — but the row still completes
+    // bar stops at 6 of 8 — but the row still completes
     // the moment the flood part settles (BUG-003).
     for (const key of ["flood_zone", "rofrs", "defences", "rofrs_cc", "rofsw_cc"]) {
       await releaseLayer(key);

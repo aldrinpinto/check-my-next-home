@@ -75,9 +75,12 @@ import { fireJourneyEvent } from "./JourneyBeacon";
 // lands, through one /api/check/flood-layer call per
 // layer, fired with the parts and joining the same staged
 // flood build the flood part and the streamed results
-// share. The bar is done sub-steps out of seven — never
-// time-based — and the elapsed seconds are the row's
-// measured running time. A layer call that fails leaves
+// share. The bar is the seven sub-steps plus the flood
+// answer settling — eight steps, never time-based — so
+// it reads 100% only when the flood part settles, which
+// is when the row completes (BUG-455). The elapsed
+// seconds are the row's measured running time. A layer
+// call that fails leaves
 // its sub-step pending; the row still completes on the
 // flood part's settlement, so a failed progress call can
 // never stall the screen (BUG-003).
@@ -365,6 +368,20 @@ export default function CheckingScreen({
   const safetyDoneCount = CHECKING_SAFETY_SUBSTEPS.filter((substep) =>
     isSafetySubstepDone(substep.key),
   ).length;
+  // BUG-455: the flood answer settling is the bar's
+  // final step. The seven sub-steps can all land while
+  // the flood part is still composing, so a seven-step
+  // bar reads 100% before the answer is ready (the
+  // founder's CM1 7QR check: full at 3.9 s, holding to
+  // 11.5 s). The bar is the seven sub-steps plus the
+  // flood part settling, so it reads 100% only when the
+  // flood part settles — which is when the row completes.
+  // A failed layer call leaves its sub-step pending, so
+  // on that path the bar ends below 100% while the row
+  // still completes: the bar reports real signals, it
+  // never forces 100%.
+  const safetyBarTotal = CHECKING_SAFETY_SUBSTEPS.length + 1;
+  const safetyBarDone = safetyDoneCount + (parts.flood !== undefined ? 1 : 0);
   const currentSafetySubstep = CHECKING_SAFETY_SUBSTEPS.find(
     (substep) => !isSafetySubstepDone(substep.key),
   );
@@ -565,14 +582,14 @@ export default function CheckingScreen({
                           className="checking__row-progress"
                           role="progressbar"
                           aria-valuemin={0}
-                          aria-valuemax={CHECKING_SAFETY_SUBSTEPS.length}
-                          aria-valuenow={safetyDoneCount}
+                          aria-valuemax={safetyBarTotal}
+                          aria-valuenow={safetyBarDone}
                           aria-label="Safety check progress"
                         >
                           <span
                             className="checking__row-progress-fill"
                             style={{
-                              width: `${(safetyDoneCount / CHECKING_SAFETY_SUBSTEPS.length) * 100}%`,
+                              width: `${(safetyBarDone / safetyBarTotal) * 100}%`,
                             }}
                           />
                         </span>

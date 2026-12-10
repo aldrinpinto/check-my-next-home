@@ -304,4 +304,80 @@ describe("BUG-442 — the fresh-search reveal waits for the results", () => {
     }
     expect(container.textContent).toContain("5 of 5");
   });
+
+  it("the safety bar stays below 100% until the flood answer settles (BUG-455)", async () => {
+    // The seven sub-steps can all land while the flood
+    // part is still composing: the bar is done/7, so it
+    // reads 100% and sits there while "Finishing the
+    // flood answer…" runs — the founder's CM1 7QR check
+    // showed the bar full at 3.9 s and holding to 11.5 s.
+    // The flood answer settling is the bar's final step,
+    // so the bar reads 100% only when the row completes.
+    //
+    // FAIL-BEFORE: on the unfixed code the bar is 7/7
+    // once the sub-steps land, even though the flood part
+    // has not settled. PASS-WITH-FIX: the bar is 7/8
+    // until the flood part settles, then 8/8.
+    //
+    // A fresh postcode: the beacon writes its key to a
+    // window flag that outlives a test in this jsdom run
+    // (see the failure-branch test above), and reusing
+    // an earlier test's postcode would start this screen
+    // already released.
+    let releaseFlood!: (value: unknown) => void;
+    const floodBody = new Promise<unknown>((resolve) => {
+      releaseFlood = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/api/check/flood-layer")) {
+          return { ok: true, json: async () => ({ state: "done" }) };
+        }
+        if (url.includes("/api/check/flood?")) {
+          return { ok: true, json: async () => floodBody };
+        }
+        const part = url.split("/api/check/")[1]?.split("?")[0] ?? "";
+        return { ok: true, json: async () => partPayload(part) };
+      }),
+    );
+
+    function NeverResults(): ReactNode {
+      throw new Promise<void>(() => {});
+    }
+
+    renderScreen("LU7 2XA", createElement(NeverResults));
+    await act(async () => {});
+    // Advance in 100 ms steps (the real browser's
+    // rhythm, per the BUG-453 test) until the safety row
+    // is active — four rows at 720 ms each. The flood
+    // part is still pending, so the safety row cannot
+    // complete and stays active.
+    for (let elapsed = 0; elapsed < 5_000; elapsed += 100) {
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+    }
+    await act(async () => {});
+
+    const safetyBar = () =>
+      container.querySelector('[role="progressbar"][aria-label="Safety check progress"]');
+    const bar = safetyBar();
+    expect(bar).not.toBeNull();
+    // All seven sub-steps have landed but the flood part
+    // has not settled — the bar must not read 100%.
+    expect(Number(bar!.getAttribute("aria-valuenow"))).toBeLessThan(
+      Number(bar!.getAttribute("aria-valuemax")),
+    );
+
+    // Settle the flood part: the row's answer is ready,
+    // so the bar reads 100%.
+    releaseFlood([]);
+    await act(async () => {});
+    const barAfter = safetyBar();
+    expect(barAfter).not.toBeNull();
+    expect(Number(barAfter!.getAttribute("aria-valuenow"))).toBe(
+      Number(barAfter!.getAttribute("aria-valuemax")),
+    );
+  });
 });
