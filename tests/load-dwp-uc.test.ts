@@ -335,19 +335,37 @@ describe("schema assembly and discovery (real captures, level by level)", () => 
     expect(householdsQuery).toEqual(echoedHouseholds);
   });
 
-  it("a production query recodes the date field only — geography returns every area", async () => {
+  it("a production (chunked) query recodes geography to the chunk's LSOA codes — BUG-465", async () => {
     const discovery = await fixtureDiscovery(PEOPLE);
     const query = buildTableQuery(discovery as never, PEOPLE, {
       months: ["2026-05"],
-      lsoaCodes: undefined,
+      lsoaCodes: ["E01021395", "E01003511", "E01030396"],
     }) as { dimensions: string[][]; recodes: Record<string, { map: string[][] }> };
     expect(query.dimensions).toEqual([
       ["str:field:UC_Monthly:F_UC_DATE:DATE_NAME"],
       ["str:field:UC_Monthly:V_F_UC_CASELOAD_FULL:COA_CODE"],
     ]);
-    expect(Object.keys(query.recodes)).toEqual(["str:field:UC_Monthly:F_UC_DATE:DATE_NAME"]);
+    // BUG-465: the national pull names its LSOAs — the
+    // date-only recode (geography left unrecoded) is gone;
+    // live DWP answers it with the GB total + unassigned
+    // only, 0 LSOAs.
+    expect(Object.keys(query.recodes).sort()).toEqual([
+      "str:field:UC_Monthly:F_UC_DATE:DATE_NAME",
+      "str:field:UC_Monthly:V_F_UC_CASELOAD_FULL:COA_CODE",
+    ]);
     expect(query.recodes["str:field:UC_Monthly:F_UC_DATE:DATE_NAME"].map).toEqual([
       ["str:value:UC_Monthly:F_UC_DATE:DATE_NAME:C_UC_DATE:202605"],
+    ]);
+    expect(query.recodes["str:field:UC_Monthly:V_F_UC_CASELOAD_FULL:COA_CODE"].map).toEqual([
+      [
+        "str:value:UC_Monthly:V_F_UC_CASELOAD_FULL:COA_CODE:V_C_MASTERGEOG21_LSOA_TO_MSOA:E01021395",
+      ],
+      [
+        "str:value:UC_Monthly:V_F_UC_CASELOAD_FULL:COA_CODE:V_C_MASTERGEOG21_LSOA_TO_MSOA:E01003511",
+      ],
+      [
+        "str:value:UC_Monthly:V_F_UC_CASELOAD_FULL:COA_CODE:V_C_MASTERGEOG21_LSOA_TO_MSOA:E01030396",
+      ],
     ]);
   });
 

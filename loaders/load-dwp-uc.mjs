@@ -92,13 +92,20 @@
 // is ever filed for UC: DWP publishes no LSOA percentage,
 // and the households share the report prints is a
 // serve-time calculation on the Census base in lsoa_bases.
+// BUG-465 (10 Dec 2026): the national pull recodes
+// geography to the LSOAs explicitly, in chunks — the
+// unrecoded axis returns only the GB total + unassigned
+// (0 LSOAs) on the live service, so leaving it unrecoded
+// no longer files anything; the verify pull recodes it
+// down to the golden areas.
 //
 // Access: the Open Data API
 // (https://stat-xplore.dwp.gov.uk/webapi/rest/v1) requires
 // the K22 key in an APIKey header on every request — no
 // guest route exists (a keyless request returns 401,
 // proven at the prep). Server rate limit 2,000 requests
-// per hour; one run makes a handful. The credential routes
+// per hour; one run makes ~72 table POSTs (two series ×
+// ~36 chunks of 1,000 LSOAs, plus re-posts). The credential routes
 // mirror the EV loader (Key K17's pattern): STATXPLORE_API_KEY
 // in the environment on the real server, or the connector
 // helper (custom.stat-xplore), which receives the
@@ -218,6 +225,18 @@ export const FIRST_PULL =
 // The published E&W LSOA count is 35,672; the band is the
 // filing gate for a full month, as in the claimant loader.
 export const LSOA_COUNT_BAND = { min: 35000, max: 36500 };
+// BUG-465: the national pull recodes geography to LSOAs
+// explicitly, in chunks of this many codes per POST. The
+// unrecoded axis returns only the GB total + unassigned
+// (the live probe, 10 Dec 2026) — 0 LSOAs — so the list
+// must be named. 1,000 per chunk is ~36 chunks per series,
+// ~72 POSTs a run, far inside the 2,000 req/hr limit, and
+// a 1,000-item recode map is a modest body. DWP's 100-item
+// valueset slice cap is a discovery limit, not a query
+// limit — the chunk size is unproven against live DWP
+// until the first chunked pull answers; if DWP refuses a
+// 1,000-item map, lower this constant.
+export const LSOA_CHUNK_SIZE = 1000;
 // Months of history the table keeps per series (the
 // design's retention; pruning is enforced at filing).
 export const RETAINED_MONTHS = 13;
@@ -564,6 +583,22 @@ export function monthsToFile(publishedMonths, latestFiledMonth) {
   );
 }
 
+// BUG-465: the full E&W LSOA list for the national recode
+// comes from lsoa_bases — the Census 2021 base the loader
+// already trusts (benefits_stats' area size is stated
+// against it; PRELOADS: 35,672 rows). The list itself is
+// gated on the band: a partial lsoa_bases filing must never
+// silently file a partial UC load.
+export async function fetchNationalLsoaCodes(pool) {
+  const { rows } = await pool.query(`SELECT lsoa_code FROM lsoa_bases ORDER BY lsoa_code`);
+  const codes = rows.map((r) => r.lsoa_code);
+  if (codes.length < LSOA_COUNT_BAND.min || codes.length > LSOA_COUNT_BAND.max)
+    throw new Error(
+      `lsoa_bases holds ${formatCount(codes.length)} LSOA codes — outside the ${LSOA_COUNT_BAND.min}–${LSOA_COUNT_BAND.max} band around the published 35,672 — the national UC pull cannot recode without the full list; do not file`,
+    );
+  return codes;
+}
+
 // --- the table query and its response ---------------------------
 //
 // The real grammar (DWP's Table help page, proven against
@@ -572,9 +607,12 @@ export function monthsToFile(publishedMonths, latestFiledMonth) {
 // ONLY in "recodes" — a per-field "map" of one-element
 // arrays, one per value to return — and "dimensions" is an
 // array of field-id arrays, one array per axis. Production
-// recodes the date field only: the geography axis is left
-// unrecoded, so the response carries every area the cube
-// holds. The verify pull recodes both fields, down to the
+// recodes BOTH fields (BUG-465): the date field to the
+// months to file, and geography to the chunk's LSOA codes
+// — the unrecoded axis returns only the GB total +
+// unassigned, 0 LSOAs (the live probe, 10 Dec 2026), so
+// leaving geography unrecoded no longer files anything.
+// The verify pull recodes both fields too, down to the
 // golden areas.
 
 export function buildTableQuery(discovery, databaseEntry, { months, lsoaCodes }) {
@@ -622,7 +660,9 @@ export function buildTableQuery(discovery, databaseEntry, { months, lsoaCodes })
 // unit the API answers in.
 // BUG-464: the cube's geography axis also carries
 // aggregate areas — the Great Britain total row
-// (K03000001) rides the unrecoded axis with the LSOAs.
+// (K03000001) rides the axis with the LSOAs (it did so
+// on the unrecoded axis, and it may still do so on a
+// recoded one).
 // Only LSOA-level areas file, so an item with no LSOA
 // code is SKIPPED, not filed — and never silently: the
 // caller counts the skips in `stats` (skippedGeoItems,
@@ -1341,6 +1381,23 @@ export async function fetchSchemaNodeOrNull(id, fetchOpts) {
 
 // --- pulls --------------------------------------------------------
 
+// BUG-465: the LSOA codes one table response actually
+// carries, as a set — the merged band check counts
+// distinct codes across chunks, so a code answered twice
+// (or an aggregate riding the axis) never inflates it.
+// Null when the response is not the real shape.
+export function lsoaCodesInResponse(json, discovery) {
+  if (!json || !Array.isArray(json.fields) || json.fields.length !== 2) return null;
+  const geoField = json.fields.find((f) => f.uri === discovery?.geographyFieldId);
+  if (!geoField || !Array.isArray(geoField.items)) return null;
+  const codes = new Set();
+  for (const item of geoField.items) {
+    const code = LSOA_IN_ID.exec(item.uris?.[0] ?? "")?.[0];
+    if (code) codes.add(code);
+  }
+  return codes;
+}
+
 // BUG-387: the geography axis of one Stat-Xplore table
 // response — the LSOAs it covers, which is the per-month
 // LSOA count (the cube is complete: one row per geography
@@ -1353,10 +1410,8 @@ export async function fetchSchemaNodeOrNull(id, fetchOpts) {
 // items carrying an LSOA code count here, or the band
 // check would count a total row as an LSOA.
 export function tableGeoCount(json, discovery) {
-  if (!json || !Array.isArray(json.fields) || json.fields.length !== 2) return null;
-  const geoField = json.fields.find((f) => f.uri === discovery?.geographyFieldId);
-  if (!geoField || !Array.isArray(geoField.items)) return null;
-  return geoField.items.filter((item) => LSOA_IN_ID.test(item.uris?.[0] ?? "")).length;
+  const codes = lsoaCodesInResponse(json, discovery);
+  return codes === null ? null : codes.size;
 }
 
 // BUG-464: the one warning for skipped aggregate areas —
@@ -1371,40 +1426,40 @@ function warnSkippedGeoItems(progress, databaseEntry, stats) {
   });
 }
 
-// One series' filing rows for the given months. With
-// lsoaCodes set (the verify pull) the query is restricted
-// to those areas.
+// One table POST, with the BUG-387 re-POST (BUG-465: the
+// re-post now turns on the areas the query NAMED, not the
+// band — a chunk re-posts when its response comes back
+// short of the codes it named; the merged band check lives
+// in pullNationalSeries, where the full pull is known).
+// lsoaCodes is required: the unrecoded national pull is
+// refused (BUG-465) — live DWP answers it with the GB
+// total + unassigned only, 0 LSOAs, and the loader used
+// to file that 0-row answer as a success. A verify pull
+// (lsoaCodes set, expectedLsoas unset) never re-posts —
+// its handful of areas is by design.
 /**
  * @param {any} databaseEntry
- * @param {{ months: string[], lsoaCodes?: string[], discovery?: any, fetchOpts?: import("./flood-resume.mjs").FetchRetryOptions, progress?: import("./progress.mjs").ProgressLogger | null }} pull
- * @returns {Promise<{ rows: any[], discovery: any, refetch: { series: string, months: string[], first: number, recovered: number } | null }>}
+ * @param {{ months: string[], lsoaCodes?: string[], expectedLsoas?: number, discovery?: any, fetchOpts?: import("./flood-resume.mjs").FetchRetryOptions, progress?: import("./progress.mjs").ProgressLogger | null }} pull
+ * @returns {Promise<{ json: any, discovery: any, refetch: { series: string, months: string[], first: number, recovered: number } | null }>}
  */
-export async function pullUcSeries(
+export async function fetchSeriesTable(
   databaseEntry,
-  { months, lsoaCodes, discovery, fetchOpts, progress = null },
+  { months, lsoaCodes, expectedLsoas, discovery, fetchOpts, progress = null },
 ) {
+  if (!lsoaCodes)
+    throw new Error(
+      `${databaseEntry.series}: the national pull recodes geography to LSOAs explicitly (BUG-465) — pass lsoaCodes (one chunk) or pull the series through pullNationalSeries; the unrecoded query returns only the GB total and unassigned rows, 0 LSOAs`,
+    );
   const disc = discovery ?? (await fetchDiscovery(databaseEntry, {}, fetchOpts));
   const query = buildTableQuery(disc, databaseEntry, { months, lsoaCodes });
   let json = await callStatXplore("table", null, query, fetchOpts);
-  // BUG-387: a series pull short of the LSOA band's floor is
-  // re-POSTed ONCE, in place, through callStatXplore — which
-  // already carries the BUG-385 transient retry — and the
-  // fuller of the two responses stands. The verify pull
-  // (lsoaCodes set) selects a handful of golden areas by
-  // design, so the band — and the re-fetch — do not apply
-  // there. There is NO 1% tolerance here: the gate is the
-  // band itself (35,000–36,500 around the published 35,672),
-  // which already subsumes any 1% tolerance, and the band
-  // check in goldenChecks / the golden tally stays exactly
-  // as it is — a pull that stays short fails there, nothing
-  // filed.
   let refetch = null;
-  if (!lsoaCodes) {
+  if (expectedLsoas !== undefined && expectedLsoas !== null) {
     const first = tableGeoCount(json, disc);
-    if (first !== null && first < LSOA_COUNT_BAND.min) {
+    if (first !== null && first < expectedLsoas) {
       progress?.warning({
         what: "short series pull re-posted (BUG-387)",
-        value: `${databaseEntry.series} for ${months.join(", ")} returned ${formatCount(first)} LSOAs, below the ${formatCount(LSOA_COUNT_BAND.min)} floor — re-posting once`,
+        value: `${databaseEntry.series} for ${months.join(", ")} returned ${formatCount(first)} LSOAs, below the ${formatCount(expectedLsoas)} named — re-posting once`,
         threshold: "one re-POST per short series pull",
       });
       const again = await callStatXplore("table", null, query, fetchOpts);
@@ -1422,13 +1477,120 @@ export async function pullUcSeries(
           first,
           recovered: second - first,
         };
+      } else if (second !== null) {
+        // BUG-465: a re-post that does not recover is a
+        // warning, never silent — the old code kept the
+        // short response with no word, and the run went on
+        // to file 0 rows as a success.
+        progress?.warning({
+          what: "short series pull re-post did not recover (BUG-465)",
+          value: `${databaseEntry.series} re-post returned ${formatCount(second)} LSOAs (first: ${formatCount(first)}) — keeping the first response`,
+          threshold: "the merged band check decides whether the pull files",
+        });
       }
     }
   }
+  return { json, discovery: disc, refetch };
+}
+
+// One series' filing rows for the given months — one
+// recoded query (one chunk, or the verify pull's golden
+// areas). The national pull goes through
+// pullNationalSeries, which chunks the full LSOA list.
+/**
+ * @param {any} databaseEntry
+ * @param {{ months: string[], lsoaCodes?: string[], expectedLsoas?: number, discovery?: any, fetchOpts?: import("./flood-resume.mjs").FetchRetryOptions, progress?: import("./progress.mjs").ProgressLogger | null }} pull
+ * @returns {Promise<{ rows: any[], discovery: any, refetch: { series: string, months: string[], first: number, recovered: number } | null }>}
+ */
+export async function pullUcSeries(
+  databaseEntry,
+  { months, lsoaCodes, expectedLsoas, discovery, fetchOpts, progress = null },
+) {
+  const {
+    json,
+    discovery: disc,
+    refetch,
+  } = await fetchSeriesTable(databaseEntry, {
+    months,
+    lsoaCodes,
+    expectedLsoas,
+    discovery,
+    fetchOpts,
+    progress,
+  });
   const stats = {};
   const rows = parseTableResponse(json, databaseEntry, disc, stats);
   warnSkippedGeoItems(progress, databaseEntry, stats);
   return { rows, discovery: disc, refetch };
+}
+
+// BUG-465: pull one series' months in LSOA chunks. Each
+// chunk recodes geography to its codes explicitly — the
+// unrecoded axis returns only the GB total + unassigned.
+// Per chunk: one POST, re-POSTed once when the chunk comes
+// back short of the codes it named (fetchSeriesTable).
+// onChunk(json) receives each chunk's response (the fuller
+// one) in chunk order, so the caller drains or collects
+// without the whole pull ever being built. After all
+// chunks, the MERGED LSOA count (distinct codes across
+// chunks) is checked against the band — a full pull below
+// the floor after the re-posts FAILS loudly here, before
+// anything files. The Households gap code is never named
+// for that series: a recode naming it is refused with
+// RECODE_FIELD_VALUE_NOT_FOUND.
+/**
+ * @param {any} databaseEntry
+ * @param {{ months: string[], nationalLsoaCodes: string[], chunkSize?: number, discovery?: any, fetchOpts?: import("./flood-resume.mjs").FetchRetryOptions, progress?: import("./progress.mjs").ProgressLogger | null, onChunk: (json: any) => Promise<void> | void }} pull
+ * @returns {Promise<{ mergedLsoas: number, refetches: { series: string, months: string[], first: number, recovered: number }[] }>}
+ */
+export async function pullNationalSeries(
+  databaseEntry,
+  {
+    months,
+    nationalLsoaCodes,
+    chunkSize = LSOA_CHUNK_SIZE,
+    discovery,
+    fetchOpts,
+    progress = null,
+    onChunk,
+  },
+) {
+  if (!Array.isArray(nationalLsoaCodes) || nationalLsoaCodes.length === 0)
+    throw new Error(
+      `${databaseEntry.series}: the national pull recodes geography to LSOAs explicitly (BUG-465) — pass nationalLsoaCodes (from lsoa_bases); the unrecoded query returns only the GB total and unassigned rows`,
+    );
+  const disc = discovery ?? (await fetchDiscovery(databaseEntry, {}, fetchOpts));
+  const codes =
+    databaseEntry.series === "uc_households"
+      ? nationalLsoaCodes.filter((c) => !HOUSEHOLDS_MISSING_LSOAS.includes(c))
+      : nationalLsoaCodes;
+  const merged = new Set();
+  const refetches = [];
+  for (let at = 0; at < codes.length; at += chunkSize) {
+    const chunk = codes.slice(at, at + chunkSize);
+    const { json, refetch } = await fetchSeriesTable(databaseEntry, {
+      months,
+      lsoaCodes: chunk,
+      expectedLsoas: chunk.length,
+      discovery: disc,
+      fetchOpts,
+      progress,
+    });
+    if (refetch) refetches.push(refetch);
+    for (const code of lsoaCodesInResponse(json, disc) ?? []) merged.add(code);
+    await onChunk(json);
+  }
+  // BUG-465: the merged band check — the floor applies to
+  // the full pull, not per chunk. A pull that stays short
+  // fails HERE, before anything files: the old code let a
+  // 0-row pull through the golden tally (which passes
+  // vacuously with no pairs) and committed a 0-row swap
+  // as "filed".
+  if (merged.size < LSOA_COUNT_BAND.min)
+    throw new Error(
+      `${databaseEntry.series} for ${months.join(", ")}: the merged pull holds ${formatCount(merged.size)} LSOAs — below the ${formatCount(LSOA_COUNT_BAND.min)} floor (BUG-465) — refusing to file`,
+    );
+  return { mergedLsoas: merged.size, refetches };
 }
 
 // The fixture routes: the first pull's real schema
@@ -1475,12 +1637,12 @@ export function fixtureRoutes(dir, databaseEntry, tableJson) {
 /**
  * @param {{ kind: string, dir?: string, codes?: string[] }} source
  * @param {{ latestFiledBySeries?: Object.<string, string | null> }} [filed]
- * @param {{ progress?: import("./progress.mjs").ProgressLogger | null }} [options]
+ * @param {{ progress?: import("./progress.mjs").ProgressLogger | null, nationalLsoaCodes?: string[] | null, chunkSize?: number, fetchOpts?: import("./flood-resume.mjs").FetchRetryOptions }} [options]
  */
 export async function loadUcRows(
   source,
   { latestFiledBySeries = {} } = {},
-  { progress = null } = {},
+  { progress = null, nationalLsoaCodes = null, chunkSize = LSOA_CHUNK_SIZE, fetchOpts } = {},
 ) {
   if (source.kind === "dir") {
     const rows = [];
@@ -1530,9 +1692,28 @@ export async function loadUcRows(
       continue;
     }
     if (months.length === 0) continue;
-    const { rows: seriesRows } = await pullUcSeries(entry, { months, discovery, progress });
-    rows.push(...seriesRows);
-    progress?.count({ label: `pull ${entry.series}`, done: seriesRows.length, unit: "rows" });
+    // BUG-465: the national pull is chunked — each chunk
+    // recodes geography to its LSOAs (pullNationalSeries);
+    // the collecting form parses each chunk's response as
+    // it lands. A pull that stays below the band fails
+    // there, before any of its rows file.
+    let seriesRows = 0;
+    await pullNationalSeries(entry, {
+      months,
+      nationalLsoaCodes,
+      chunkSize,
+      discovery,
+      fetchOpts,
+      progress,
+      onChunk: (json) => {
+        const stats = {};
+        const chunkRows = parseTableResponse(json, entry, discovery, stats);
+        warnSkippedGeoItems(progress, entry, stats);
+        seriesRows += chunkRows.length;
+        rows.push(...chunkRows);
+      },
+    });
+    progress?.count({ label: `pull ${entry.series}`, done: seriesRows, unit: "rows" });
   }
   return { rows };
 }
@@ -1549,23 +1730,32 @@ export async function loadUcRows(
 // the same stream).
 //
 // Resume support (BUG-368): onEdition fires per series
-// once its months are known, before the response is
+// once its months are known, before the first response is
 // drained, and returns the rows to skip — the checkpointed
-// prefix of that series' response, in the cube's own
-// deterministic order. The drain re-iterates the response
-// and skips exactly that many rows; the tally still counts
-// the whole response, skipped rows included.
+// prefix of that series' pull, in the cube's own
+// deterministic order (BUG-465: the national pull's
+// chunks are drained in chunk order, so the skip is spent
+// across chunks from the first). The drain re-iterates
+// each response and skips exactly that many rows in total;
+// the tally still counts the whole pull, skipped rows
+// included.
 /**
  * @param {{ kind: string, dir?: string, codes?: string[] }} source
  * @param {{ latestFiledBySeries?: Object.<string, string | null> }} [filed]
  * @param {(batch: any[]) => Promise<void> | void} onRows
- * @param {{ progress?: import("./progress.mjs").ProgressLogger | null, onEdition?: ((edition: { series: string, months: string[] }) => Promise<{ skip?: number }>) | null }} [options]
+ * @param {{ progress?: import("./progress.mjs").ProgressLogger | null, onEdition?: ((edition: { series: string, months: string[] }) => Promise<{ skip?: number }>) | null, nationalLsoaCodes?: string[] | null, chunkSize?: number, fetchOpts?: import("./flood-resume.mjs").FetchRetryOptions }} [options]
  */
 export async function streamUcRows(
   source,
   { latestFiledBySeries = {} } = {},
   onRows,
-  { progress = null, onEdition = null } = {},
+  {
+    progress = null,
+    onEdition = null,
+    nationalLsoaCodes = null,
+    chunkSize = LSOA_CHUNK_SIZE,
+    fetchOpts,
+  } = {},
 ) {
   let pending = [];
   const flush = async () => {
@@ -1577,9 +1767,14 @@ export async function streamUcRows(
   // BUG-265: the stream is the run's long phase — a tally
   // per series, a line every 50,000 streamed rows, a
   // heartbeat every 50,000. No total is known until the
-  // cube answers, so no percentage is shown.
-  const drain = async (json, entry, discovery, skipRows = 0) => {
-    const tally = progress?.tally({ label: `pull ${entry.series}`, every: 50000, unit: "rows" });
+  // cube answers, so no percentage is shown. BUG-465: the
+  // national pull drains chunk by chunk, so one tally is
+  // shared across a series' chunks (sharedTally, ticked
+  // with the series-cumulative count) and the caller
+  // finishes it; a single-response drain keeps its own.
+  const drain = async (json, entry, discovery, skipRows = 0, sharedTally = null, tallyBase = 0) => {
+    const tally =
+      sharedTally ?? progress?.tally({ label: `pull ${entry.series}`, every: 50000, unit: "rows" });
     let streamed = 0;
     const stats = {};
     for (const row of iterateTableRows(json, entry, discovery, stats)) {
@@ -1592,14 +1787,19 @@ export async function streamUcRows(
       pending.push(row);
       if (pending.length >= 5000) {
         await flush();
-        tally?.tick(streamed);
-        progress?.heartbeat({ stage: `pull ${entry.series}`, done: streamed, every: 50000 });
+        tally?.tick(tallyBase + streamed);
+        progress?.heartbeat({
+          stage: `pull ${entry.series}`,
+          done: tallyBase + streamed,
+          every: 50000,
+        });
       }
     }
     await flush();
-    tally?.tick(streamed);
-    tally?.finish(streamed);
+    tally?.tick(tallyBase + streamed);
+    if (!sharedTally) tally?.finish(tallyBase + streamed);
     warnSkippedGeoItems(progress, entry, stats);
+    return streamed;
   };
   if (source.kind === "dir") {
     for (const entry of DATABASES) {
@@ -1647,36 +1847,43 @@ export async function streamUcRows(
     }
     if (months.length === 0) continue;
     const { skip = 0 } = (await onEdition?.({ series: entry.series, months })) ?? {};
-    // BUG-387: the same short-pull re-POST as pullUcSeries,
-    // before the drain — the drain stages rows as it goes, so
-    // a re-fetch after it would double-stage the short
-    // response's rows. The fuller response is drained instead;
-    // a pull that stays short fails at the golden tally's band
-    // check, nothing filed.
-    let json = await callStatXplore("table", null, buildTableQuery(discovery, entry, { months }));
-    const first = tableGeoCount(json, discovery);
-    if (first !== null && first < LSOA_COUNT_BAND.min) {
-      progress?.warning({
-        what: "short series pull re-posted (BUG-387)",
-        value: `${entry.series} for ${months.join(", ")} returned ${formatCount(first)} LSOAs, below the ${formatCount(LSOA_COUNT_BAND.min)} floor — re-posting once`,
-        threshold: "one re-POST per short series pull",
-      });
-      const again = await callStatXplore(
-        "table",
-        null,
-        buildTableQuery(discovery, entry, { months }),
-      );
-      const second = tableGeoCount(again, discovery);
-      if (second !== null && second > first) {
-        progress?.warning({
-          what: "short series pull recovered (BUG-387)",
-          value: `${entry.series} re-post returned ${formatCount(second)} LSOAs (recovered ${formatCount(second - first)})`,
-          threshold: "fuller response wins",
-        });
-        json = again;
-      }
-    }
-    await drain(json, entry, discovery, skip);
+    // BUG-465: the national pull is chunked — each chunk
+    // recodes geography to its LSOAs (pullNationalSeries).
+    // The checkpoint skip is a row offset into the series'
+    // concatenated chunk responses, in chunk order, so it
+    // is spent across chunks: each chunk drains only the
+    // rows past the remaining skip. The drain stages rows
+    // as they go; a chunk's re-post decision is made before
+    // its drain, as before, and a pull that stays below
+    // the band fails in pullNationalSeries before the
+    // series completes — the staging then stands for the
+    // next run and nothing swaps (main's catch).
+    const seriesTally = progress?.tally({
+      label: `pull ${entry.series}`,
+      every: 50000,
+      unit: "rows",
+    });
+    let streamedBefore = 0;
+    await pullNationalSeries(entry, {
+      months,
+      nationalLsoaCodes,
+      chunkSize,
+      discovery,
+      fetchOpts,
+      progress,
+      onChunk: async (json) => {
+        const chunkSkip = Math.max(0, skip - streamedBefore);
+        streamedBefore += await drain(
+          json,
+          entry,
+          discovery,
+          chunkSkip,
+          seriesTally,
+          streamedBefore,
+        );
+      },
+    });
+    seriesTally?.finish(streamedBefore);
   }
   await flush();
 }
@@ -1689,6 +1896,10 @@ export function createRunStats() {
   const bySeries = new Map(
     DATABASES.map(({ series }) => [series, { count: 0, months: new Set() }]),
   );
+  // BUG-465: the months a run ATTEMPTED to file, per series
+  // — recorded before the pull, so a series that files 0
+  // rows for attempted months never prints "no new month".
+  const attempted = new Map(DATABASES.map(({ series }) => [series, []]));
   return {
     addRows(rows) {
       for (const row of rows) {
@@ -1698,11 +1909,20 @@ export function createRunStats() {
         stats.months.add(row.month);
       }
     },
+    noteAttempted(series, months) {
+      attempted.set(series, [...months]);
+    },
     summary(filed) {
       const bits = DATABASES.map(({ series }) => {
         const stats = bySeries.get(series);
         const months = [...stats.months].sort();
-        return `${series}: ${formatCount(stats.count)} areas for ${months.join(", ") || "no new month"}`;
+        // BUG-465: 0 areas for attempted months is a failed
+        // pull, not a healthy no-op — "no new month" is
+        // reserved for a run that attempted nothing.
+        const attemptedMonths = attempted.get(series) ?? [];
+        const shown = months.length > 0 ? months.join(", ") : attemptedMonths.join(", ");
+        const note = months.length === 0 && attemptedMonths.length > 0 ? " — none filed" : "";
+        return `${series}: ${formatCount(stats.count)} areas for ${shown || "no new month"}${note}`;
       });
       return `load-dwp-uc · Universal Credit (people + households, as published by DWP) · ${bits.join(" · ")} · ${filed ? "filed" : "would file"}`;
     },
@@ -1735,6 +1955,7 @@ async function main() {
       ? { kind: "live", codes: Object.keys(GOLDEN_LSOAS) }
       : { kind: "live" };
   let latestFiledBySeries = {};
+  let nationalLsoaCodes = null;
   let pool = null;
   if (source.kind === "live" && !verifyOnly) {
     pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -1745,6 +1966,10 @@ async function main() {
     latestFiledBySeries = Object.fromEntries(
       res.rows.map((r) => [r.series, r.latest ? r.latest.toISOString().slice(0, 7) : null]),
     );
+    // BUG-465: the national recode's LSOA list, read once
+    // up front — a partial lsoa_bases filing refuses the
+    // run here, before any POST.
+    nationalLsoaCodes = await fetchNationalLsoaCodes(pool);
   }
   try {
     // The pull streams (BUG-195): each batch passes the
@@ -1771,6 +1996,9 @@ async function main() {
     // golden checks cover the whole pull.
     const onEdition = filer
       ? async ({ series, months }) => {
+          // BUG-465: the months this run attempted, so the
+          // summary never calls a 0-row file "no new month".
+          stats.noteAttempted(series, months);
           const prep = await filer.prepareResumeForSeries(series, months);
           if (!prep.resumed) return { skip: 0 };
           const staged = await filer.stagedRowsForSeries(series);
@@ -1788,7 +2016,7 @@ async function main() {
           stats.addRows(batch);
           if (filer) await filer.stageRows(batch);
         },
-        { progress, onEdition },
+        { progress, onEdition, nationalLsoaCodes },
       );
       const golden = tally.failures({ full: source.kind === "live" && !source.codes });
       if (golden.length > 0) throw new Error(`golden checks failed: ${golden.join("; ")}`);

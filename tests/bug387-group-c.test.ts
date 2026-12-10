@@ -244,15 +244,26 @@ describe("census — the MSOA_COUNT gate's 1% tolerance (BUG-387)", () => {
 
 // --- dwp-uc -------------------------------------------------------
 //
-// The series pull is one Stat-Xplore table POST. The tests
-// stub fetch on the direct route (STATXPLORE_API_KEY set)
-// with synthetic table JSONs at the real scale — the band
-// is 35,000–36,500 LSOAs, so a fixture-scale response would
+// The series pull is one Stat-Xplore table POST per chunk
+// (BUG-465: the national pull recodes geography to its
+// LSOAs in chunks; pullUcSeries is the per-query primitive
+// — one POST, re-POSTed once when the response comes back
+// short of the areas the query named). The tests stub
+// fetch on the direct route (STATXPLORE_API_KEY set) with
+// synthetic table JSONs at the real scale — the band is
+// 35,000–36,500 LSOAs, so a fixture-scale response would
 // trip the re-fetch on every call.
 
 const DWP_FIXTURE_DIR = join(process.cwd(), "tests/fixtures/dwp-uc");
 const PEOPLE = DATABASES[0] as never;
 const HOUSEHOLDS = DATABASES[1] as never;
+
+// The table request body the echo stub reads back.
+type TableRequestBody = {
+  dimensions: string[][];
+  recodes: Record<string, { map: string[][] }>;
+  measures: string[];
+};
 const MEASURE = "str:count:UC_Monthly:V_F_UC_CASELOAD_FULL";
 const DATE_FIELD = "str:field:UC_Monthly:F_UC_DATE:DATE_NAME";
 const GEO_FIELD = "str:field:UC_Monthly:V_F_UC_CASELOAD_FULL:COA_CODE";
@@ -309,35 +320,43 @@ function ucFetchStub(queue: unknown[]) {
 describe("dwp-uc — a short series pull is re-POSTed once (BUG-387)", () => {
   it("a short series pull is re-POSTed once and the fuller response stands", async () => {
     process.env.STATXPLORE_API_KEY = "test-key";
-    const { fetchStub, calls } = ucFetchStub([ucTableJson(34900), ucTableJson(35672)]);
+    const { fetchStub, calls } = ucFetchStub([ucTableJson(4), ucTableJson(5)]);
     vi.stubGlobal("fetch", fetchStub);
     const discovery = await peopleDiscovery();
     const { rows, refetch } = await pullUcSeries(PEOPLE, {
       months: ["2026-05"],
+      lsoaCodes: ["E01000001", "E01000002", "E01000003", "E01000004", "E01000005"],
+      expectedLsoas: 5,
       discovery,
       fetchOpts: { delaysMs: [] },
     });
-    expect(rows).toHaveLength(35672);
+    expect(rows).toHaveLength(5);
     expect(calls()).toBe(2);
     expect(refetch).toEqual({
       series: "uc_people",
       months: ["2026-05"],
-      first: 34900,
-      recovered: 772,
+      first: 4,
+      recovered: 1,
     });
   });
 
   it("a re-POST that returns fewer keeps the first response", async () => {
     process.env.STATXPLORE_API_KEY = "test-key";
-    const { fetchStub, calls } = ucFetchStub([ucTableJson(34900), ucTableJson(34800)]);
+    const { fetchStub, calls } = ucFetchStub([ucTableJson(4), ucTableJson(3)]);
     vi.stubGlobal("fetch", fetchStub);
     const discovery = await peopleDiscovery();
     const { rows, refetch } = await pullUcSeries(PEOPLE, {
       months: ["2026-05"],
+      lsoaCodes: ["E01000001", "E01000002", "E01000003", "E01000004", "E01000005"],
+      expectedLsoas: 5,
       discovery,
       fetchOpts: { delaysMs: [] },
     });
-    expect(rows).toHaveLength(34900);
+    // The first response (4 areas) stands: the re-post
+    // returned fewer (3) — the "did not recover" warning
+    // fires (BUG-465), but the fuller first response is
+    // what files.
+    expect(rows).toHaveLength(4);
     expect(calls()).toBe(2);
     expect(refetch).toBeNull();
   });
@@ -368,83 +387,81 @@ describe("dwp-uc — a short series pull is re-POSTed once (BUG-387)", () => {
 // The streaming pull is the path main() actually files
 // through, so it gets its own test: fetch is stubbed at the
 // Stat-Xplore surface — schema nodes from the fixture
-// captures, table POSTs from expanded copies of the real
-// fixture tables (same URIs, grown to the national scale).
-function expandTableJson(file: string, geoCount: number) {
-  const json = JSON.parse(readFileSync(join(DWP_FIXTURE_DIR, file), "utf8"));
-  const geoField = json.fields[1];
-  const baseItems = geoField.items as { uris: string[]; labels: string[] }[];
-  const items = [];
-  for (let i = 0; i < geoCount; i += 1) {
-    const base = baseItems[i % baseItems.length];
-    const code = `E01${String(i + 1).padStart(6, "0")}`;
-    items.push({
-      ...base,
-      uris: [base.uris[0].replace(/[EW]01\d{6}$/, code)],
-      labels: [`Area ${i + 1}`],
-    });
+// captures, table POSTs answered by an echo of the request's
+// own recodes (BUG-465: each chunk names its LSOAs, so the
+// stub returns exactly the areas the chunk asked for). The
+// national list is the full 35,672-code band scale — the
+// merged band check only passes at that scale. The first
+// POST of each series comes back short (half the chunk) so
+// the per-chunk re-POST is exercised.
+function nationalCodes(count = 35672): string[] {
+  const out: string[] = [];
+  for (let i = 1; i <= count; i += 1) out.push(`E01${String(i).padStart(6, "0")}`);
+  return out;
+}
+
+function echoFetch() {
+  const byId = new Map<string, unknown>();
+  for (const file of [
+    "uc-monthly-database.json",
+    "uc-monthly-date-field.json",
+    "uc-monthly-date-valueset.json",
+    "uc-monthly-geography-group.json",
+    "uc-monthly-coa-field.json",
+    "uc-monthly-lsoa-valueset.json",
+    "uc-households-database.json",
+    "uc-households-date-field.json",
+    "uc-households-date-valueset.json",
+    "uc-households-geography-group.json",
+    "uc-households-coa-field.json",
+    "uc-households-lsoa-valueset.json",
+  ]) {
+    const node = JSON.parse(readFileSync(join(DWP_FIXTURE_DIR, "schema", file), "utf8")) as {
+      id: string;
+    };
+    byId.set(node.id, node);
   }
-  geoField.items = items;
-  // One month is enough: the re-fetch turns on the geography
-  // axis, and a single month keeps the drain at 35,672 rows
-  // per series instead of three times that.
-  json.fields[0].items = [json.fields[0].items[0]];
-  const measure = Object.keys(json.cubes)[0];
-  const firstRow = (json.cubes[measure].values as number[][])[0];
-  const out = [];
-  for (let i = 0; i < geoCount; i += 1) out.push(firstRow[i % firstRow.length]);
-  json.cubes[measure].values = [out];
-  return json;
+  const posts: { measure: string; body: TableRequestBody }[] = [];
+  const shorted = new Set<string>();
+  const fetchStub = async (url: string, init?: { body?: string }) => {
+    if (url.includes("/schema/")) {
+      const id = decodeURIComponent(url.split("/schema/")[1]);
+      const node = byId.get(id);
+      if (!node) return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => node };
+    }
+    const body = JSON.parse(init?.body ?? "{}") as TableRequestBody;
+    const measure = body.measures?.[0] ?? "";
+    posts.push({ measure, body });
+    const dateFieldId = body.dimensions[0][0];
+    const geoFieldId = body.dimensions[1][0];
+    const monthIds = (body.recodes[dateFieldId]?.map ?? []).map((m: string[]) => m[0]);
+    let geoItems = (body.recodes[geoFieldId]?.map ?? []).map((g: string[]) => ({ uris: [g[0]] }));
+    if (!shorted.has(measure) && geoItems.length > 1) {
+      shorted.add(measure);
+      geoItems = geoItems.slice(0, Math.floor(geoItems.length / 2));
+    }
+    const values = monthIds.map(() => geoItems.map(() => 1));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        fields: [
+          { uri: dateFieldId, items: monthIds.map((uri: string) => ({ uris: [uri] })) },
+          { uri: geoFieldId, items: geoItems },
+        ],
+        cubes: { [measure]: { values } },
+      }),
+    };
+  };
+  return { fetchStub, posts };
 }
 
 describe("dwp-uc — the streaming pull re-POSTs a short series before draining (BUG-387)", () => {
   it("both series re-POST once and only the fuller responses are drained", async () => {
     process.env.STATXPLORE_API_KEY = "test-key";
-    const byId = new Map<string, unknown>();
-    for (const file of [
-      "uc-monthly-database.json",
-      "uc-monthly-date-field.json",
-      "uc-monthly-date-valueset.json",
-      "uc-monthly-geography-group.json",
-      "uc-monthly-coa-field.json",
-      "uc-monthly-lsoa-valueset.json",
-      "uc-households-database.json",
-      "uc-households-date-field.json",
-      "uc-households-date-valueset.json",
-      "uc-households-geography-group.json",
-      "uc-households-coa-field.json",
-      "uc-households-lsoa-valueset.json",
-    ]) {
-      const node = JSON.parse(readFileSync(join(DWP_FIXTURE_DIR, "schema", file), "utf8")) as {
-        id: string;
-      };
-      byId.set(node.id, node);
-    }
-    const queues: Record<string, unknown[]> = {
-      "str:count:UC_Monthly:V_F_UC_CASELOAD_FULL": [
-        expandTableJson("uc-people-table.json", 34900),
-        expandTableJson("uc-people-table.json", 35672),
-      ],
-      "str:count:UC_Households:V_F_UC_HOUSEHOLDS": [
-        expandTableJson("uc-households-table.json", 34900),
-        expandTableJson("uc-households-table.json", 35672),
-      ],
-    };
-    let tablePosts = 0;
-    vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
-      if (url.includes("/schema/")) {
-        const id = decodeURIComponent(url.split("/schema/")[1]);
-        const node = byId.get(id);
-        if (!node) return { ok: false, status: 404, json: async () => ({}) };
-        return { ok: true, status: 200, json: async () => node };
-      }
-      tablePosts += 1;
-      const body = JSON.parse(init?.body ?? "{}") as { measures?: string[] };
-      const measure = body.measures?.[0] ?? "";
-      const queue = queues[measure];
-      if (!queue) throw new Error(`unexpected table POST for ${measure}`);
-      return { ok: true, status: 200, json: async () => queue.shift() };
-    });
+    const { fetchStub, posts } = echoFetch();
+    vi.stubGlobal("fetch", fetchStub);
     const lines: string[] = [];
     const progress = createProgressLogger({
       name: "load-dwp-uc",
@@ -457,12 +474,16 @@ describe("dwp-uc — the streaming pull re-POSTs a short series before draining 
       async (batch: unknown[]) => {
         streamed.push(...batch);
       },
-      { progress },
+      { progress, nationalLsoaCodes: nationalCodes(), chunkSize: 1000 },
     );
-    // Each series drained only its fuller response: 1 month
-    // × 35,672 LSOAs, twice over.
-    expect(streamed).toHaveLength(2 * 35672);
-    expect(tablePosts).toBe(4);
+    // Each series drained only its fuller responses: 13
+    // months (the retained window — no latest-filed month
+    // exists under the stub, so monthsToFile returns all
+    // 13) × 35,672 LSOAs (people) and 13 × 35,671
+    // (households — the gap code is never named), chunk
+    // by chunk.
+    expect(streamed).toHaveLength(13 * 35672 + 13 * 35671);
+    expect(posts).toHaveLength(36 + 36 + 2);
     expect(lines.filter((l) => /short series pull re-posted \(BUG-387\)/.test(l))).toHaveLength(2);
     expect(lines.filter((l) => /short series pull recovered \(BUG-387\)/.test(l))).toHaveLength(2);
   }, 30_000);
