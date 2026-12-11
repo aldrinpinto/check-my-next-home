@@ -326,7 +326,26 @@ export function openCsvStream(path) {
     const zipPromise = new Promise((resolve, reject) => {
       yauzl.open(path, { lazyEntries: true }, (err, zip) => (err ? reject(err) : resolve(zip)));
     });
-    const stream = new Readable({ read() {} });
+    // BUG-470: backpressure on the entry stream. The old
+    // code pushed every decompressed chunk ignoring push()'s
+    // return value, so a slow consumer (the filing pass,
+    // ~100 ms per 1,000-row flush) let this Readable buffer
+    // the whole entry — and the filing pass's for-await pull
+    // then returned the backlog as ONE chunk, whose decoded
+    // string crossed V8's 0x1fffffe8 cap at ~382,000 CCOD
+    // rows (RSS 2,308 MB, load failed). Now the entry stream
+    // pauses when the buffer fills and resumes on _read, so
+    // a pulled chunk stays near the decompression chunk size
+    // and the backlog stays bounded however slow the
+    // consumer is. The staging itself already flushes per
+    // 1,000 rows — the giant string was the stream's
+    // backlog, not the staging accumulator.
+    let entryStream = null;
+    const stream = new Readable({
+      read() {
+        entryStream?.resume();
+      },
+    });
     (async () => {
       try {
         const zip = await zipPromise;
@@ -335,12 +354,15 @@ export function openCsvStream(path) {
             zip.readEntry();
             return;
           }
-          zip.openReadStream(entry, (err, entryStream) => {
+          zip.openReadStream(entry, (err, es) => {
             if (err) {
               stream.destroy(err);
               return;
             }
-            entryStream.on("data", (d) => stream.push(d));
+            entryStream = es;
+            entryStream.on("data", (d) => {
+              if (!stream.push(d)) entryStream.pause();
+            });
             entryStream.on("end", () => stream.push(null));
             entryStream.on("error", (e) => stream.destroy(e));
           });
