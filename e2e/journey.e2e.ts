@@ -306,15 +306,23 @@ test.describe("checker journey — regression", () => {
       // results during the check, and the shell only
       // becomes visible at the reveal.
       await expect(page.locator(".results")).toBeHidden();
-      await expect(page.locator(".results-head")).toHaveCount(0);
+      // BUG-474: count-0 raced the Results stream resolution —
+      // the head mounts hidden once Results resolves, so absence
+      // is timing, not state. Hidden is immune either way.
+      await expect(page.locator(".results-head")).toBeHidden();
       // The only address reference is the slim eyebrow.
       await expect(page.locator(".checking .addr-line")).toContainText("19 Birkdale Rise");
       await expect(page.locator(".checking .addr-line")).toContainText("CM3 2JT");
       // Item 3: no "Back to the address list" link.
       await expect(page.getByRole("link", { name: "Back to the address list" })).toHaveCount(0);
       // Item 4: no visible status line.
-      await expect(page.locator(".checking")).not.toContainText("Checks are running.");
-      await expect(page.locator(".checking")).not.toContainText("Every check has finished.");
+      // BUG-474: scoped to the live screen — the loading frame
+      // shares .checking until the $RC swap removes it, and the
+      // frame carries no aria-label since BUG-472, so the label
+      // resolves to exactly one element even during overlap.
+      const liveScreen = page.locator('section[aria-label="Your check is under way"]');
+      await expect(liveScreen).not.toContainText("Checks are running.");
+      await expect(liveScreen).not.toContainText("Every check has finished.");
     },
   );
 
