@@ -750,7 +750,20 @@ export default function PostcodeBox({
     if (response.status === 403) {
       setBlockMessage(TURNSTILE_BLOCK_LINE);
       tokenRef.current = null;
-      if (window.turnstile && widgetIdRef.current) window.turnstile.reset(widgetIdRef.current);
+      if (window.turnstile && widgetIdRef.current) {
+        try {
+          window.turnstile.reset(widgetIdRef.current);
+        } catch {
+          // BUG-475: the widget may already be gone
+          // (its container detached, or a stale ID from
+          // an abandoned render) — a dead widget is
+          // fine, the fresh challenge renders on demand.
+          // The reset must never throw past here and
+          // skip setBusy(false) below, leaving the
+          // visitor with a dead button after the block
+          // message shows.
+        }
+      }
       setBusy(false);
       return;
     }
