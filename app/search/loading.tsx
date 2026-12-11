@@ -26,6 +26,19 @@
 // no "waiting" hook selector, so the at-rest dress is
 // the base row style — only the hooks are gone.
 //
+// BUG-472 (11 Dec 2026): the frame's section carries
+// NO aria-label either — same collision, same fix. The
+// live screen's section is aria-labelled "Checking the
+// wider area", and while the segment streams the
+// fallback and the live screen share the DOM, so a
+// label on the frame meant two sections under one
+// locator (regression run #43's strict-mode violation
+// at the journey spec's first screen assertion). The
+// frame is a transient placeholder, not a landmark: a
+// section with no accessible name is not a region, and
+// the live screen keeps the name. The heading text is
+// untouched — only the label is gone.
+//
 // Scope: this boundary wraps the /search segment. The
 // home route carries its own interim frame
 // (app/search/home/loading.tsx, BUG-268) and the failed
@@ -44,7 +57,7 @@ import { CHECKING_WAITING_LINE } from "../../lib/journey";
 export default function SearchLoading() {
   return (
     <main className="journey-page main--wide">
-      <section className="checking dchecking" aria-label="Checking the wider area">
+      <section className="checking dchecking">
         <p className="addr-line">
           Wider area · <b>Postcode district</b>
         </p>

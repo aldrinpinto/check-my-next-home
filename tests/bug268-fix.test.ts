@@ -24,7 +24,16 @@ const HTML = renderToStaticMarkup(createElement(HomeLoading));
 
 describe("BUG-268 — the home loading boundary renders the checking frame at rest", () => {
   it("carries the heading, intro and starting ticker, dot inside the text span", () => {
-    expect(HTML).toContain('<section class="checking" aria-label="Your check is under way">');
+    // BUG-472 (11 Dec 2026): the frame's section carries
+    // NO aria-label — the live screen's section is
+    // aria-labelled with the heading, and while the
+    // resolution streams the fallback and the live screen
+    // share the DOM, so a label here meant two sections
+    // under one locator (the district frame's
+    // regression-run-#43 strict-mode violation). The
+    // heading text itself is untouched.
+    expect(HTML).toContain('<section class="checking">');
+    expect(HTML).not.toContain('aria-label="Your check is under way"');
     expect(HTML).toContain('<h1 class="page-title">Your check is under way</h1>');
     expect(HTML).toContain(
       '<p class="checking__intro">We present the facts — the decision is yours.</p>',

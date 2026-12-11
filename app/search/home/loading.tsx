@@ -41,6 +41,19 @@
 // selector, so the at-rest dress is the base row
 // style — only the hooks are gone.
 //
+// BUG-472 (11 Dec 2026): the frame's section carries
+// NO aria-label either — same collision, same fix, as
+// the district frame (app/search/loading.tsx). The
+// live screen's section is aria-labelled with the
+// heading ("Your check is under way"), and while the
+// resolution streams the fallback and the live screen
+// share the DOM, so a label on the frame meant two
+// sections under one locator. The frame is a transient
+// placeholder, not a landmark: a section with no
+// accessible name is not a region, and the live screen
+// keeps the name. The heading text is untouched —
+// only the label is gone.
+//
 // Scope: this boundary wraps the /search/home route
 // only. The district route keeps its own interim
 // (app/search/loading.tsx) and the failed route keeps
@@ -68,7 +81,7 @@ const SEAL_ROTATIONS = [-90, -18, 54, 126, 198];
 export default function HomeLoading() {
   return (
     <main className="journey-page main--wide">
-      <section className="checking" aria-label={CHECKING_HEADING}>
+      <section className="checking">
         <h1 className="page-title">{CHECKING_HEADING}</h1>
         <p className="checking__intro">{CHECKING_INTRO}</p>
         <p className="checking__ticker">
