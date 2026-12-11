@@ -43,7 +43,7 @@ class FakePlacesDb {
     // BUG-323: placeByNorm reads the filed counties
     // first (the comma-county rewrite) — this fake files
     // none, so no display is ever rewritten here.
-    if (text.includes("SELECT DISTINCT county")) return { rows: [] };
+    if (text.includes("FROM filed_counties")) return { rows: [] };
     if (text.includes("FROM picking_places")) return { rows: this.rows };
     throw new Error(`FakePlacesDb: unhandled SQL: ${text}`);
   }
@@ -353,7 +353,7 @@ describe("place tiers — BUG-323: the place display joins its county with a com
 
     async query(text: string, params: readonly unknown[] = []) {
       void params;
-      if (text.includes("SELECT DISTINCT county")) {
+      if (text.includes("FROM filed_counties")) {
         return { rows: this.counties.map((county) => ({ county })) };
       }
       if (text.includes("FROM picking_places")) return { rows: this.rows };

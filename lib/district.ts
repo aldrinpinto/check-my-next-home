@@ -2059,11 +2059,17 @@ export const DEFENCE_WATERCOURSES_SQL = `SELECT DISTINCT fd.water_course_name AS
 // district's own counties UNION this register-wide
 // set, composed in places() below.
 //
+// BUG-480 (11 Dec 2026): the set is FILED now
+// (filed_counties, migration 0052, refreshed by
+// loaders/filed-counties.mjs at the end of every
+// sold-prices filing): the read is one indexed lookup
+// over 132 rows, never the register scan. The scan it
+// replaces took 6,667 ms over the 31.7M-row register.
 // The set is small and closed (the register's county
 // column holds a fixed vocabulary; a new county cannot
-// appear without a new filing of the register), and
-// price_paid carries no index on county, so the
-// DISTINCT read is a register scan: it runs once per
+// appear without a new filing of the register), and the
+// table is refreshed whenever the register is re-filed,
+// so the filed set stays current. It runs once per
 // pool per process and is cached. The cache is
 // anchored to globalThis (the sold-prices loads
 // pattern) because the serving runtime does not share
@@ -2083,7 +2089,7 @@ function everyFiledCounty(db: AddressQueryable): Promise<string[]> {
   let pending = cache.get(db);
   if (pending === undefined) {
     pending = db
-      .query("SELECT DISTINCT county FROM price_paid WHERE county IS NOT NULL")
+      .query("SELECT county FROM filed_counties ORDER BY county")
       .then((result) => result.rows.map((row) => row.county as string));
     cache.set(db, pending);
     pending.catch(() => {

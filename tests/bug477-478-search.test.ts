@@ -23,9 +23,10 @@ import {
 // The fixes, pinned here at the read-model seam
 // (the live re-measurement after deploy is the
 // close-out proof; these tests pin the mechanisms):
-//   (1) the Places county scan is cached per pool,
-//       not per per-request handle — one scan per
-//       process, not one per keystroke;
+//   (1) the Places county set is filed, not scanned —
+//       one filed-table read per pool per process, and
+//       the register scan never runs in the suggest
+//       path at all (BUG-480);
 //   (2) the street-pair properties read is its own
 //       query + LIMIT, separate from the
 //       district-prefix read, so a served street's
@@ -90,9 +91,13 @@ function createFakePool() {
   };
 }
 
-const COUNTY_SQL = "SELECT DISTINCT county FROM price_paid WHERE county IS NOT NULL";
+const COUNTY_SQL = "SELECT county FROM filed_counties ORDER BY county";
 
-describe("BUG-477 fix 1 — the county scan runs once per pool, not once per keystroke", () => {
+// BUG-480: the register scan this replaced — the
+// suggest path must never issue it again.
+const OLD_COUNTY_SQL = "SELECT DISTINCT county FROM price_paid WHERE county IS NOT NULL";
+
+describe("BUG-477 fix 1 — the county read runs once per pool, not once per keystroke", () => {
   it("two bounded sources from the same pool share one county scan", async () => {
     const fake = createFakePool();
     const first = await createBoundedSuggestionSource(fake.pool);
@@ -118,6 +123,32 @@ describe("BUG-477 fix 1 — the county scan runs once per pool, not once per key
     await second.close();
     expect(one.clientQueries.filter((q) => q.text === COUNTY_SQL)).toHaveLength(1);
     expect(two.clientQueries.filter((q) => q.text === COUNTY_SQL)).toHaveLength(1);
+  });
+});
+
+// ---- BUG-480: the register scan never runs in the suggest path ----
+
+describe("BUG-480 — the county set is filed, never scanned", () => {
+  it("a full text search reads the filed table and never issues the DISTINCT register scan", async () => {
+    const db = new FakeSearchDb();
+    const source = createSuggestionSource(db as unknown as StreetQueryable);
+    await suggestionsFor("tri", source, "b480");
+    // The scan this fix removes: 6,667 ms over the
+    // 31.7M-row register, cancelled at the 3 s
+    // statement timeout on every keystroke.
+    expect(db.queries.filter((q) => q.text === OLD_COUNTY_SQL)).toHaveLength(0);
+    // The filed-table read replaced it — the Places
+    // tiers ran (exact, then fuzzy on no match), so
+    // the read happened at least once.
+    expect(db.queries.filter((q) => q.text === COUNTY_SQL).length).toBeGreaterThan(0);
+  });
+
+  it("the BUG-478 query reads the filed table too — the Places tier no longer burns the timeout", async () => {
+    const db = new FakeSearchDb();
+    const source = createSuggestionSource(db as unknown as StreetQueryable);
+    await suggestionsFor("23 birkdale rise , CM32J", source, "b480b");
+    expect(db.queries.filter((q) => q.text === OLD_COUNTY_SQL)).toHaveLength(0);
+    expect(db.queries.filter((q) => q.text === COUNTY_SQL).length).toBeGreaterThan(0);
   });
 });
 

@@ -249,32 +249,36 @@ const UNIT_COLUMNS = `
 // CM11 row named "Essex" among its settlements). The
 // set handed over is the district's own UNION this
 // register-wide set, so a county is dropped even where
-// the district itself never files it. The set is small
-// and closed (the register's county column holds a
-// fixed vocabulary), and price_paid carries no index
-// on county, so the DISTINCT read is a register scan:
-// it runs once per pool per process and is cached —
-// anchored to globalThis (the sold-prices loads
-// pattern) because the serving runtime does not share
-// one module instance between routes, keyed by the
-// pool in a WeakMap so the entry lives exactly as long
-// as its pool, and a failed read evicts itself, so a
-// transient failure never poisons the process.
+// the district itself never files it.
 //
-// BUG-477 (11 Dec 2026): the key MUST be the pool —
-// never the per-request database handle. The suggest
-// route rebuilds its handle fresh per request (lib/
-// server/suggestions.ts, createBoundedSuggestionSource:
-// boundedDb is a new object literal every request),
-// so keying by the handle re-ran the 6,667 ms
-// register scan on EVERY keystroke, tripped the 3 s
-// statement timeout, and the Places group never
-// served. The pool is the stable owner: one pool per
-// process, so one scan per process. Callers that hand
-// the pool itself as the database (the serve layer,
-// the search pages) need no second argument — the
-// handle IS the pool there; the suggest path passes
-// its pool explicitly, through createSuggestionSource.
+// BUG-480 (11 Dec 2026): the set is FILED now
+// (filed_counties, migration 0052, refreshed by
+// loaders/filed-counties.mjs at the end of every
+// sold-prices filing): the read is one indexed lookup
+// over 132 rows, never the register scan. The scan it
+// replaces took 6,667 ms over the 31.7M-row register
+// and ran on the suggest route's bounded session under
+// the 3 s statement timeout, so it was cancelled on
+// every keystroke and the cache never warmed — the
+// Places group never served. The set is small and
+// closed (the register's county column holds a fixed
+// vocabulary), and the table is refreshed whenever the
+// register is re-filed, so the filed set stays current.
+// The cache shape is unchanged (BUG-477): keyed by
+// the pool — never the per-request database handle,
+// which the suggest route rebuilds fresh per request
+// (lib/server/suggestions.ts,
+// createBoundedSuggestionSource) — anchored to
+// globalThis (the sold-prices loads pattern) because
+// the serving runtime does not share one module
+// instance between routes, so the entry lives exactly
+// as long as its pool, and a failed read evicts
+// itself, so a transient failure never poisons the
+// process. Callers that hand the pool itself as the
+// database (the serve layer, the search pages) need no
+// second argument — the handle IS the pool there; the
+// suggest path passes its pool explicitly, through
+// createSuggestionSource.
 const placeCountiesGlobal = globalThis as typeof globalThis & {
   __cmnhPlaceAllCounties?: WeakMap<object, Promise<string[]>>;
 };
@@ -287,7 +291,7 @@ function everyFiledCounty(db: PlaceQueryable, cacheOwner: object): Promise<strin
   let pending = cache.get(cacheOwner);
   if (pending === undefined) {
     pending = db
-      .query("SELECT DISTINCT county FROM price_paid WHERE county IS NOT NULL")
+      .query("SELECT county FROM filed_counties ORDER BY county")
       .then((result) => result.rows.map((row) => row.county as string));
     cache.set(cacheOwner, pending);
     pending.catch(() => {

@@ -69,6 +69,8 @@ import { promisify } from "node:util";
 
 import pg from "pg";
 
+import { refreshFiledCountiesBestEffort } from "../loaders/filed-counties.mjs";
+
 const run = promisify(execFile);
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const NOW = new Date();
@@ -431,6 +433,16 @@ try {
       `seed-golden: cold pool filed — ${coldPool.directory.length} postcodes, ${coldPool.homes.length} homes, ${coldPool.streets.length} streets, ${coldPool.places.length} place rows.`,
     );
   }
+
+  // BUG-480: the filed county set — the suggest path
+  // reads filed_counties, never the register scan, so a
+  // seeded database must file it after the sales rows
+  // land (the migration's backfill runs before the seed
+  // files them). Best-effort: a refresh failure never
+  // fails the seed.
+  await refreshFiledCountiesBestEffort(pool, {
+    log: (message) => console.log(`seed-golden: ${message}`),
+  });
 } finally {
   await pool.end();
 }

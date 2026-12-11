@@ -144,6 +144,7 @@ import {
 import { createLoaderResume, writeCheckpoint } from "./loader-resume.mjs";
 import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
 import { refreshDistrictSummariesBestEffort } from "./district-summaries.mjs";
+import { refreshFiledCountiesBestEffort } from "./filed-counties.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
 import pg from "pg";
 
@@ -1289,6 +1290,10 @@ export async function runNational(
   // never fails the filing (the place read falls back to
   // the live register).
   await refreshDistrictSummariesBestEffort(client, { progress });
+  // BUG-480: the filed counties refresh — same moment,
+  // same best-effort shape; the suggest path reads the
+  // filed set, never the register scan.
+  await refreshFiledCountiesBestEffort(client, { progress });
   if (resume) await resume.clear();
   else await client.query(`DROP TABLE IF EXISTS ${STAGE_TABLE}`);
   return {
@@ -1996,6 +2001,10 @@ export async function runUpdate(
   // update (the place read falls back to the live
   // register).
   await refreshDistrictSummariesBestEffort(client, { progress });
+  // BUG-480: the filed counties refresh — same moment,
+  // same best-effort shape; the suggest path reads the
+  // filed set, never the register scan.
+  await refreshFiledCountiesBestEffort(client, { progress });
   return {
     edition,
     logLine: `load-sold-prices · edition ${edition} · monthly update · ${formatCount(merged.upserted)} sales added or corrected · ${formatCount(merged.deleted)} deleted · ${formatCount(stats.malformed)} malformed skipped · ${formatCount(stats.emptyPostcode)} empty-postcode rows skipped · ${uncoveredSkipSegment(stats)} · ${seconds()}s`,

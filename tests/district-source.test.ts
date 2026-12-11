@@ -137,13 +137,10 @@ class PlacesDb implements AddressQueryable {
       // counted and ranked, most-filed first.
       return { rows: this.districtCountyRows };
     }
-    if (text.includes("SELECT DISTINCT county")) {
-      // The district's own counties are read through
-      // its outward prefix; the register-wide set is
-      // the one read with no prefix in it.
-      return {
-        rows: text.includes("starts_with") ? this.districtCountyRows : this.nationalCountyRows,
-      };
+    if (text.includes("FROM filed_counties")) {
+      // BUG-480: the register-wide set is the filed
+      // table now — one indexed read, no register scan.
+      return { rows: this.nationalCountyRows };
     }
     if (text.includes("FROM picking_index")) return { rows: this.indexTownRows };
     if (text.includes("locality")) return { rows: this.localityRows };
@@ -190,10 +187,7 @@ describe("district source — places() and the register-wide county set (BUG-034
     const source = createDistrictSource(db);
     await source.places("CM11");
     await source.places("CM2");
-    const nationalReads = db.queries.filter(
-      (query) =>
-        query.text.includes("SELECT DISTINCT county") && !query.text.includes("starts_with"),
-    );
+    const nationalReads = db.queries.filter((query) => query.text.includes("FROM filed_counties"));
     expect(nationalReads).toHaveLength(1);
     // The district's own counties are still read per
     // district — only the register-wide set is cached.
