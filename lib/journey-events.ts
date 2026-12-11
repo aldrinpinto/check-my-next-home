@@ -281,6 +281,18 @@ export function assertJourneyEventSafe(input: JourneyEventInput): JourneyEventIn
   return input;
 }
 
+// Whether a string carries a full postcode or an
+// email — the same check the payload scan and
+// sanitiseErrorMessage apply. Sentry's beforeSend
+// (lib/sentry.ts) uses it so nothing third-party ever
+// receives what the journey record itself refuses to
+// store. An outward code alone ("CM3") is not a
+// postcode and passes.
+export function messageCarriesContactDetails(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  return FULL_POSTCODE_PATTERN.test(raw) || EMAIL_PATTERN.test(raw);
+}
+
 // An error message is stored truncated — and only if the
 // truncated form itself is clean. A message that embeds
 // an address, a full postcode or an email (a fetch error

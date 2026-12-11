@@ -416,7 +416,7 @@ export type AdminPurchaseType = "postcode" | "street" | "wider-area";
 // One page error in the period: its count, plus the
 // route and time of its latest occurrence (BUG-356),
 // so the panel can say where it happened instead of
-// pointing at an unwired Sentry.
+// pointing at Sentry.
 export interface AdminPageError {
   name: string;
   count: number;
@@ -466,7 +466,7 @@ export interface AdminSlice {
   // Page errors in the period, by error name — each
   // with the route and time of its latest occurrence
   // (BUG-356), so the panel can say where it happened
-  // instead of pointing at an unwired Sentry.
+  // instead of pointing at Sentry.
   pageErrors: AdminPageError[];
 }
 

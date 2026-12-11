@@ -62,6 +62,10 @@ services:
         # the runtime environment below carries the same value
         # to the server, so the label and the charge agree.
         NEXT_PUBLIC_REPORT_PRICE_PENCE: ${NEXT_PUBLIC_REPORT_PRICE_PENCE:-${REPORT_PRICE_PENCE:-}}
+        # The Sentry DSN for the browser bundle (BUG-416,
+        # M11.3): the same value as SENTRY_DSN below, or
+        # its own line — either name may carry it.
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-${SENTRY_DSN:-}}
     container_name: cmnh-app
     restart: unless-stopped
     depends_on:
@@ -100,6 +104,11 @@ services:
       # same restart kills it; the filed data stays in place,
       # unserved.
       COMPANY_OWNERSHIP_ENABLED: ${COMPANY_OWNERSHIP_ENABLED:-}
+      # K14, the Sentry DSN (BUG-416, M11.3): the server
+      # init reads it at runtime. Empty until the founder
+      # places the DSN — with no DSN the wiring stays
+      # dormant and the site behaves exactly as before.
+      SENTRY_DSN: ${SENTRY_DSN:-}
       # K16, the report signing secret (BUG-148, 22 Nov
       # 2026): without this line the app container never
       # received it — getReportDeliveryService() returned
