@@ -3944,6 +3944,17 @@ a.picker__row {
   text-align: right;
 }
 
+/* BUG-250 item 23 (11 Dec 2026): the air-quality value
+   is the longest in the comparison, and in the narrow
+   stacked block its right-aligned wrap orphaned the last
+   word ("point" alone on line 3). Balanced wrapping
+   evens the lines instead, so no lone word is left —
+   the right alignment stands, and desktop never renders
+   this markup. */
+.shortlist-compare__row[data-compare-row="air"] dd {
+  text-wrap: balance;
+}
+
 .shortlist-compare__actions {
   margin: 1rem 0 0;
   border-top: 1px solid var(--colour-line-warm-soft);
@@ -5532,6 +5543,15 @@ a.picker__row {
   .compare-table__scroller .compare-table--swipe tbody td,
   .compare-table__scroller .compare-table--swipe tfoot td {
     scroll-snap-align: start;
+  }
+
+  /* BUG-250 item 23 (11 Dec 2026): the same orphan in
+     the swipe table's 11rem home columns — the
+     air-quality value wrapped with its last word alone
+     ("16.97 µg/m³" alone on line 2). Balanced wrapping
+     evens the lines; the left alignment stands. */
+  .compare-table__scroller .compare-table--swipe tr[data-compare-row="air"] td {
+    text-wrap: balance;
   }
 }
 

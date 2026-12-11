@@ -128,6 +128,23 @@ describe("BUG-250 polish — CSS pins (app/globals.css)", () => {
     // still centres whenever it fits.
     expect(css).toMatch(/\.results-strip\s*\{[^}]*justify-content:\s*safe center;[^}]*\}/);
   });
+
+  it("item 23: the shortlist air-quality cell balances its wrapped lines at phone width", () => {
+    // The air value is the longest in the comparison;
+    // in the narrow phone forms its wrap orphaned the
+    // last word ("point" alone on line 3 in the stacked
+    // block, "16.97 µg/m³" alone on line 2 in the swipe
+    // table). Balanced wrapping evens the lines instead
+    // — the stacked block keeps its right alignment, the
+    // swipe table keeps its left alignment, and the
+    // desktop table is untouched (no rule reaches it).
+    expect(css).toMatch(
+      /\.shortlist-compare__row\[data-compare-row="air"\] dd\s*\{[^}]*text-wrap:\s*balance;[^}]*\}/,
+    );
+    expect(css).toMatch(
+      /\.compare-table__scroller \.compare-table--swipe tr\[data-compare-row="air"\] td\s*\{[^}]*text-wrap:\s*balance;[^}]*\}/,
+    );
+  });
 });
 
 describe("BUG-250 polish — check-page paragraphs (item 2)", () => {

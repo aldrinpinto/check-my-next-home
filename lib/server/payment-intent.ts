@@ -61,6 +61,7 @@ import {
 } from "../gift";
 import { isNotCoveredNation, type Nation } from "../journey";
 import { REPORT_PRICE_PENCE } from "../site";
+import type { FulfilmentClaim } from "./fulfilment";
 import type { PaymentsRouter, ReportPaymentConsent } from "./payments";
 
 // What the resolver answers: the home's canonical
@@ -156,6 +157,14 @@ export interface StartReportPaymentDeps {
   // the gift token). Optional like the pair above; the
   // route always wires it.
   reclaimFailedGifted?: (ref: string) => Promise<boolean>;
+  // BUG-226: the gifted claim already standing for a
+  // gift token, read to tell a buyer returning to their
+  // own claim (the same home) from a gift already spent
+  // on another home. Optional like the pair above; the
+  // route always wires it (the claim store's getByRef).
+  standingGiftedClaim?: (
+    ref: string,
+  ) => Promise<Pick<FulfilmentClaim, "postcode" | "homeKey" | "status"> | null>;
 }
 
 export async function startReportPayment(
@@ -249,23 +258,66 @@ export async function startReportPayment(
       } catch {
         return { ok: false, reason: "unavailable" };
       }
-      // The claim already stood. Where it stands FAILED,
-      // the buyer has come back — and the gift was never
-      // consumed, so the failed claim is retaken and the
-      // worker tries again (gap 4, ruling R3). Best
-      // effort by design: the gifted answer does not
-      // depend on the retake, and a claim in any other
-      // state is left exactly as it stands.
-      if (!took && deps.reclaimFailedGifted) {
-        try {
-          await deps.reclaimFailedGifted(gift.token);
-        } catch {
-          // The claim's state is what it is; the buyer
-          // still belongs on the success surface, which
-          // reads that state and tells the truth about it.
-        }
+      if (took) {
+        return { ok: true, gifted: true, ref: gift.token };
       }
-      return { ok: true, gifted: true, ref: gift.token };
+      // BUG-226: the claim already stood, so this gift
+      // was spent — but on which home? The claim row
+      // carries the home it was taken for. A FAILED claim
+      // for THIS home is retaken and the buyer belongs on
+      // the success surface (gap 4, ruling R3); a claim
+      // standing for THIS home is the buyer coming back,
+      // and the gifted answer stands; a claim spent on
+      // ANOTHER home is not this order's gift — the start
+      // falls through to normal payment instead of
+      // answering with the first claim's reference.
+      if (deps.standingGiftedClaim) {
+        let standing: Pick<FulfilmentClaim, "postcode" | "homeKey" | "status"> | null;
+        try {
+          standing = await deps.standingGiftedClaim(gift.token);
+        } catch {
+          // A lookup that cannot be read proves nothing:
+          // refuse the start rather than invent a gifted
+          // answer or take money on a guess.
+          return { ok: false, reason: "unavailable" };
+        }
+        if (
+          standing !== null &&
+          standing.postcode === resolved.postcode &&
+          standing.homeKey === resolved.homeKey &&
+          (standing.status === "claimed" ||
+            standing.status === "fulfilled" ||
+            standing.status === "failed")
+        ) {
+          if (standing.status === "failed" && deps.reclaimFailedGifted) {
+            try {
+              await deps.reclaimFailedGifted(gift.token);
+            } catch {
+              // The claim's state is what it is; the buyer
+              // still belongs on the success surface, which
+              // reads that state and tells the truth about it.
+            }
+          }
+          return { ok: true, gifted: true, ref: gift.token };
+        }
+        // Spent on another home, refunded, or no row
+        // stands: fall through to normal payment below.
+      } else {
+        // No standing-claim reader wired (older tests
+        // only; the route always wires it): keep the
+        // pre-226 behaviour — retake best effort, and
+        // the gifted answer.
+        if (deps.reclaimFailedGifted) {
+          try {
+            await deps.reclaimFailedGifted(gift.token);
+          } catch {
+            // The claim's state is what it is; the buyer
+            // still belongs on the success surface, which
+            // reads that state and tells the truth about it.
+          }
+        }
+        return { ok: true, gifted: true, ref: gift.token };
+      }
     }
   }
 

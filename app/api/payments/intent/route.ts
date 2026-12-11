@@ -200,6 +200,11 @@ export async function POST(request: Request) {
         return took;
       },
       reclaimFailedGifted: (ref) => claims.reclaimFailed(ref),
+      // BUG-226: the standing claim for the gift token,
+      // so the seam can tell a buyer returning to their
+      // own claim from a gift already spent on another
+      // home (the claim store's getByRef).
+      standingGiftedClaim: (ref) => claims.getByRef(ref),
     },
     body,
   );
