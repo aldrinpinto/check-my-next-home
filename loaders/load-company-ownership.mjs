@@ -1310,10 +1310,15 @@ export async function fetchResponse(
   }
 }
 
-// Companies House: the current monthly snapshot, named
-// for the first of its month; probe this month, then walk
-// back up to three (publication lands within five working
-// days of month end). BUG-385: the probe and the download
+// Companies House: the current monthly snapshot, stamped
+// with its publication day (BasicCompanyDataAsOneFile-
+// YYYY-MM-DD.zip, never the first of the month — BUG-467:
+// the month-first names 404, the day-stamped file is the
+// one published). Discover it from the Free Company Data
+// Product index page first, then walk back from today up
+// to 40 days (publication lands within five working days
+// of month end, so 40 days always covers a missing month).
+// BUG-385: the probe and the download
 // both retry transient failures for up to 30 minutes
 // (TRANSIENT_RETRY_BUDGET_MS, founder-ordered 27 Nov
 // 2026), the same retry the flood loaders got in BUG-384.
@@ -1326,6 +1331,69 @@ export async function fetchResponse(
 // createWriteStream truncates, so a cut-short attempt
 // never leaves a partial file for the next attempt to
 // extend.
+// The Free Company Data Product index page — the file
+// Companies House actually published. BUG-467: the index
+// itself moved from /en/output.html (now 404) to
+// /en_output.html, and the snapshot it names is stamped
+// with its publication day, never the first of the month.
+// The index is a discovery aid only: if it cannot be read,
+// or names no snapshot, the day walk-back below is the
+// fallback — a failed index read never fails the run.
+export const CH_INDEX_URL = "https://download.companieshouse.gov.uk/en_output.html";
+const CH_DOWNLOAD_BASE = "https://download.companieshouse.gov.uk";
+
+// The latest BasicCompanyDataAsOneFile link on the index
+// page, or null. The page also lists the split product
+// (BasicCompanyData-YYYY-MM-DD-partN_7.zip) — those never
+// match: the "AsOneFile" name is the whole product. ISO
+// dates sort as strings, so the greatest name is the
+// latest file.
+export function latestSnapshotFile(html) {
+  let latest = null;
+  for (const m of String(html).matchAll(/BasicCompanyDataAsOneFile-(\d{4}-\d{2}-\d{2})\.zip/g)) {
+    const name = `BasicCompanyDataAsOneFile-${m[1]}.zip`;
+    if (latest === null || name > latest) latest = name;
+  }
+  return latest;
+}
+
+function dayStamp(d) {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+// Day stamps to probe, in order: the file the index page
+// names (when it names one), then walking back from today
+// up to 40 days. De-duplicated: the indexed file is
+// usually one of the walked-back days.
+async function snapshotStamps(now) {
+  const stamps = [];
+  const seen = new Set();
+  const push = (stamp) => {
+    if (!seen.has(stamp)) {
+      seen.add(stamp);
+      stamps.push(stamp);
+    }
+  };
+  try {
+    const res = await fetch(CH_INDEX_URL, { headers: { "User-Agent": USER_AGENT } });
+    if (res.ok) {
+      const latest = latestSnapshotFile(await res.text());
+      if (latest) push(latest.match(/(\d{4}-\d{2}-\d{2})/)[1]);
+    }
+  } catch {
+    // The index is a discovery aid — a failed read never
+    // fails the run; the walk-back below is the fallback.
+  }
+  for (let back = 0; back <= 40; back += 1) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - back));
+    push(dayStamp(d));
+  }
+  return stamps;
+}
+
 /**
  * @param {string} dir
  * @param {{ delaysMs?: number[], onRetry?: ((error: Error, attempt: number, delay: number, what: string) => void) | null, retryBudgetMs?: number }} [opts]
@@ -1337,10 +1405,8 @@ export async function downloadCompaniesHouse(dir, opts = {}) {
     onRetry = null,
     retryBudgetMs = TRANSIENT_RETRY_BUDGET_MS,
   } = opts;
-  for (let back = 0; back <= 3; back += 1) {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
-    const stamp = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
-    const url = `https://download.companieshouse.gov.uk/BasicCompanyDataAsOneFile-${stamp}.zip`;
+  for (const stamp of await snapshotStamps(now)) {
+    const url = `${CH_DOWNLOAD_BASE}/BasicCompanyDataAsOneFile-${stamp}.zip`;
     let probe;
     try {
       probe = await fetchResponse(url, `the Companies House snapshot probe for ${stamp}`, {
@@ -1387,7 +1453,7 @@ export async function downloadCompaniesHouse(dir, opts = {}) {
     }
   }
   throw new Error(
-    "no Companies House snapshot file answered for this or the three previous months",
+    "no Companies House snapshot file answered on the index page or in the last 40 days",
   );
 }
 

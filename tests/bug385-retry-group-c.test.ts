@@ -466,22 +466,31 @@ describe("streets downloadCountry retries the whole download (BUG-385)", () => {
 });
 
 describe("company-ownership downloadCompaniesHouse (BUG-385)", () => {
-  function stamp(back: number) {
+  function dayStamp(back: number) {
     const now = new Date();
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
-    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-01`;
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - back));
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
   }
 
-  it("a 404 probe walks back a month and a transient download failure retries", async () => {
+  // BUG-467: discovery reads the index page first and falls
+  // back to day-stamped probes — the stubs below answer the
+  // index read with a 404, so each test exercises the
+  // walk-back path; the index-first path is covered by
+  // tests/bug467-companies-house-discovery.test.ts.
+  it("a 404 probe walks back a day and a transient download failure retries", async () => {
     const dir = await mkdtemp(join(tmpdir(), "bug385-company-ownership-"));
     try {
       let probeCalls = 0;
       let downloadCalls = 0;
       installFetch(async (url: unknown, init?: { headers?: Record<string, string> }) => {
         const u = String(url);
+        if (u.includes("en_output.html")) return httpError(404);
         if (init?.headers?.Range) {
           probeCalls += 1;
-          if (u.includes(stamp(0))) return httpError(404);
+          if (u.includes(dayStamp(0))) return httpError(404);
           return {
             ok: true,
             status: 206,
@@ -496,7 +505,7 @@ describe("company-ownership downloadCompaniesHouse (BUG-385)", () => {
         delaysMs: [],
         retryBudgetMs: 30_000,
       });
-      expect(result.edition).toBe(stamp(1).slice(0, 7));
+      expect(result.edition).toBe(dayStamp(1).slice(0, 7));
       expect(probeCalls).toBe(2);
       expect(downloadCalls).toBe(2);
       expect(await readFile(result.path, "utf8")).toBe("ZIP-BYTES");
@@ -509,7 +518,8 @@ describe("company-ownership downloadCompaniesHouse (BUG-385)", () => {
     const dir = await mkdtemp(join(tmpdir(), "bug385-company-ownership-"));
     try {
       let probeCalls = 0;
-      installFetch(async (_url: unknown, init?: { headers?: Record<string, string> }) => {
+      installFetch(async (url: unknown, init?: { headers?: Record<string, string> }) => {
+        if (String(url).includes("en_output.html")) return httpError(404);
         if (init?.headers?.Range) {
           probeCalls += 1;
           throw connectTimeoutError();
@@ -529,7 +539,8 @@ describe("company-ownership downloadCompaniesHouse (BUG-385)", () => {
     const dir = await mkdtemp(join(tmpdir(), "bug385-company-ownership-"));
     try {
       let downloadCalls = 0;
-      installFetch(async (_url: unknown, init?: { headers?: Record<string, string> }) => {
+      installFetch(async (url: unknown, init?: { headers?: Record<string, string> }) => {
+        if (String(url).includes("en_output.html")) return httpError(404);
         if (init?.headers?.Range)
           return { ok: true, status: 206, arrayBuffer: async () => new ArrayBuffer(0) };
         downloadCalls += 1;
