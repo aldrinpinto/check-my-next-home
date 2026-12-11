@@ -1201,10 +1201,14 @@ export function probeFloodSurfaceWaterClimate() {
 // loader's whole-GB pull is 97 MB and far too heavy for a
 // monthly probe) and asserts the header still carries every
 // consumed column, the row count sits in band, and the file's
-// own newest ModificationDateTime is within ~45 days —
-// authorities edit NaPTAN continuously (3,065 rows changed in
-// the month before the snapshot), so a stale area file means
-// the service, not the area, has stopped.
+// own newest ModificationDateTime has not moved past what we
+// hold — the probe fails ONLY when upstream publishes edits we
+// have not loaded (BUG-476, founder decision 11 Dec 2026).
+// Upstream staleness is not a defect in the filed set: DfT has
+// published nothing newer than 2026-10-06, and the filed set
+// (381,659 stops, pulled 2026-11-23) already holds every edit
+// up to that date. When the loader re-files a newer upstream
+// edition, bump NAPTAN_FILED_NEWEST to its newest edit date.
 
 const NAPTAN_CONSUMED = [
   "ATCOCode",
@@ -1218,7 +1222,9 @@ const NAPTAN_CONSUMED = [
   "ModificationDateTime",
 ];
 
-function probeNaptan() {
+const NAPTAN_FILED_NEWEST = "2026-10-06";
+
+export function probeNaptan() {
   return (async () => {
     const url = "https://naptan.api.dft.gov.uk/v1/access-nodes?dataFormat=CSV&atcoAreaCodes=571";
     const response = await fetchRetry(url);
@@ -1242,12 +1248,14 @@ function probeNaptan() {
       if (value > newest) newest = value;
     }
     const newestDate = newest.slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(newestDate) || ageDays(newestDate) > 45)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(newestDate))
+      throw new Error("the newest NaPTAN edit in area 571 is unreadable");
+    if (newestDate > NAPTAN_FILED_NEWEST)
       throw new Error(
-        `the newest NaPTAN edit in area 571 is ${newestDate || "unreadable"} — beyond the 45-day freshness guard`,
+        `the newest NaPTAN edit in area 571 is ${newestDate} — newer than the filed set (${NAPTAN_FILED_NEWEST}); upstream has published edits we have not loaded`,
       );
     return {
-      logLine: `canary naptan · area 571: ${formatCount(rows)} stops · newest edit ${newestDate} · all ${formatCount(NAPTAN_CONSUMED.length)} consumed columns present`,
+      logLine: `canary naptan · area 571: ${formatCount(rows)} stops · newest edit ${newestDate} (filed set current to ${NAPTAN_FILED_NEWEST}) · all ${formatCount(NAPTAN_CONSUMED.length)} consumed columns present`,
       sourceDate: newestDate,
     };
   })();
@@ -1870,6 +1878,11 @@ export function probeGovukIod() {
 // the day mapno22025.csv answers is the day the loader's vintage
 // can move on. Warning-grade: nothing is wrong, an operator
 // re-run becomes possible.
+// KNOWN SKIP (BUG-476, founder decision 11 Dec 2026): Defra's
+// datastore returns HTTP 403 for the filed-vintage files (access
+// changed 5–11 Dec 2026), so a 403 is a SKIP, never a monthly
+// false alarm (Ofcom precedent) — re-check when PCM 2025 is
+// published, expected mid-2027. The filed PCM 2024 set stands.
 const PCM_BASE = "https://uk-air.defra.gov.uk/datastore/pcm";
 const PCM_FILED_YEAR = 2024;
 
@@ -1881,7 +1894,15 @@ export function probeDefraPcm() {
       `mappm10${PCM_FILED_YEAR}g.csv`,
     ]) {
       const head = await fetchRetry(`${PCM_BASE}/${name}`, { method: "HEAD" });
-      if (!head.ok) throw new Error(`HTTP ${head.status} for ${name}`);
+      if (!head.ok) {
+        if (head.status === 403) {
+          return {
+            skipped:
+              "Defra PCM datastore returns HTTP 403 for the filed-vintage files (known skip, BUG-476, 11 Dec 2026 — re-check when PCM 2025 is published, expected mid-2027; the filed PCM 2024 set stands)",
+          };
+        }
+        throw new Error(`HTTP ${head.status} for ${name}`);
+      }
       const length = Number(head.headers.get("content-length") ?? "0");
       if (length > 0 && length < 1_000_000)
         throw new Error(`${name} is ${length} bytes — implausibly small for a PCM file`);

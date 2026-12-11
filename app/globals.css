@@ -6789,6 +6789,124 @@ a.picker__row {
   font-size: 0.94rem;
   color: var(--sp-muted);
 }
+/* BUG-479 — the sample report's loading skeleton
+   (components/SampleReportSkeleton.tsx): the report
+   document's own shapes — the masthead with its forest
+   rule and five-cell meta grid, the short version's tile
+   grid, the numbered sections with a chart-card block —
+   filled with muted bars instead of figures. The shapes
+   mirror .rpt-doc, .rpt-mast, .rpt-meta, .rpt-tiles and
+   .rpt-chartCard above, under their own
+   .sample-loading__* classes so no locator the live page
+   owns ever matches the placeholder. The bars pulse
+   gently; the D44 reduced-motion rule stills every
+   animation for visitors who ask for it. */
+.site-pages .sample-loading__doc {
+  background: var(--sp-paper);
+  color: var(--sp-ink);
+  border: 1px solid var(--sp-line);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(30, 64, 44, 0.1);
+  overflow: hidden;
+  position: relative;
+  z-index: 1;
+}
+.site-pages .sample-loading__mast {
+  border-top: 6px solid var(--sp-forest);
+  padding: 26px 28px 20px;
+  border-bottom: 1px solid var(--sp-line);
+}
+.site-pages .sample-loading__brand {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--sp-forest);
+  margin: 0 0 10px;
+}
+.site-pages .sample-loading__meta {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px 14px;
+  background: var(--sp-wash);
+  border: 1px solid var(--sp-line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-top: 16px;
+}
+.site-pages .sample-loading__meta-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.site-pages .sample-loading__note {
+  font-size: 0.94rem;
+  color: var(--sp-muted);
+  font-style: italic;
+  margin: 14px 0 0;
+}
+.site-pages .sample-loading__section {
+  padding: 24px 28px 6px;
+}
+.site-pages .sample-loading__section + .sample-loading__section {
+  margin-top: 22px;
+}
+.site-pages .sample-loading__secHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 6px;
+}
+.site-pages .sample-loading__secNum {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--sp-forest);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.92rem;
+  line-height: 1;
+  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.site-pages .sample-loading__tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 10px 0;
+}
+.site-pages .sample-loading__tile {
+  border: 1px solid var(--sp-line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.site-pages .sample-loading__chart {
+  border: 1px solid var(--sp-line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: #fff;
+  margin: 10px 0;
+}
+.site-pages .sample-loading__bar {
+  background: var(--sp-wash);
+  border-radius: 6px;
+  animation: sample-loading-pulse 1.4s ease-in-out infinite alternate;
+}
+@keyframes sample-loading-pulse {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .site-pages .rpt-doc {
   background: var(--sp-paper);
   color: var(--sp-ink);
@@ -7555,6 +7673,17 @@ a.picker__row {
      in a half-width column. */
   .site-pages .rpt-meta > div:last-child {
     grid-column: 1 / -1;
+  }
+  /* BUG-479: the loading skeleton's grids collapse
+     exactly as the report's own do above. */
+  .site-pages .sample-loading__meta {
+    grid-template-columns: 1fr 1fr;
+  }
+  .site-pages .sample-loading__meta-cell:last-child {
+    grid-column: 1 / -1;
+  }
+  .site-pages .sample-loading__tiles {
+    grid-template-columns: 1fr 1fr;
   }
   .site-pages .rpt-tldr {
     grid-template-columns: 1fr;

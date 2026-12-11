@@ -260,23 +260,38 @@ const UNIT_COLUMNS = `
 // pool in a WeakMap so the entry lives exactly as long
 // as its pool, and a failed read evicts itself, so a
 // transient failure never poisons the process.
+//
+// BUG-477 (11 Dec 2026): the key MUST be the pool —
+// never the per-request database handle. The suggest
+// route rebuilds its handle fresh per request (lib/
+// server/suggestions.ts, createBoundedSuggestionSource:
+// boundedDb is a new object literal every request),
+// so keying by the handle re-ran the 6,667 ms
+// register scan on EVERY keystroke, tripped the 3 s
+// statement timeout, and the Places group never
+// served. The pool is the stable owner: one pool per
+// process, so one scan per process. Callers that hand
+// the pool itself as the database (the serve layer,
+// the search pages) need no second argument — the
+// handle IS the pool there; the suggest path passes
+// its pool explicitly, through createSuggestionSource.
 const placeCountiesGlobal = globalThis as typeof globalThis & {
-  __cmnhPlaceAllCounties?: WeakMap<PlaceQueryable, Promise<string[]>>;
+  __cmnhPlaceAllCounties?: WeakMap<object, Promise<string[]>>;
 };
 
-function everyFiledCounty(db: PlaceQueryable): Promise<string[]> {
+function everyFiledCounty(db: PlaceQueryable, cacheOwner: object): Promise<string[]> {
   const cache = (placeCountiesGlobal.__cmnhPlaceAllCounties ??= new WeakMap<
-    PlaceQueryable,
+    object,
     Promise<string[]>
   >());
-  let pending = cache.get(db);
+  let pending = cache.get(cacheOwner);
   if (pending === undefined) {
     pending = db
       .query("SELECT DISTINCT county FROM price_paid WHERE county IS NOT NULL")
       .then((result) => result.rows.map((row) => row.county as string));
-    cache.set(db, pending);
+    cache.set(cacheOwner, pending);
     pending.catch(() => {
-      if (cache.get(db) === pending) cache.delete(db);
+      if (cache.get(cacheOwner) === pending) cache.delete(cacheOwner);
     });
   }
   return pending;
@@ -426,7 +441,7 @@ async function districtAreasLive(
   return maps;
 }
 
-export function createPlaceSource(db: PlaceQueryable): PlaceSource {
+export function createPlaceSource(db: PlaceQueryable, cacheOwner: object = db): PlaceSource {
   return {
     async placesByPrefix(words, limit) {
       // The prefix pattern anchors at the place's first
@@ -439,7 +454,7 @@ export function createPlaceSource(db: PlaceQueryable): PlaceSource {
       // from the keyboard. The pattern index (migration
       // 0032) rides the leading literal.
       const pattern = words.map((word) => `${word}%`).join(" ");
-      const counties = await everyFiledCounty(db);
+      const counties = await everyFiledCounty(db, cacheOwner);
       const { rows } = await db.query(
         `SELECT ${UNIT_COLUMNS}
            FROM picking_places
@@ -462,7 +477,7 @@ export function createPlaceSource(db: PlaceQueryable): PlaceSource {
       // index's similarity predicate at the set limit;
       // the ORDER BY ranks by the same measure.
       const typed = words.join(" ");
-      const counties = await everyFiledCounty(db);
+      const counties = await everyFiledCounty(db, cacheOwner);
       const client = await db.connect();
       try {
         await client.query("BEGIN");
@@ -510,7 +525,7 @@ export function createPlaceSource(db: PlaceQueryable): PlaceSource {
       // equality. A place left with no served district
       // forms no row here either — it is not a place the
       // product can land a visitor on.
-      const counties = await everyFiledCounty(db);
+      const counties = await everyFiledCounty(db, cacheOwner);
       const { rows } = await db.query(
         `SELECT ${UNIT_COLUMNS}
            FROM picking_places
@@ -561,7 +576,7 @@ export function createPlaceSource(db: PlaceQueryable): PlaceSource {
       // (everyFiledCounty above): a district whose rows
       // file no county must not let the county through
       // (BUG-034 residual).
-      const nationalCounties = await everyFiledCounty(db);
+      const nationalCounties = await everyFiledCounty(db, cacheOwner);
       const counted = (byName: Map<string, number> | undefined) =>
         [...(byName ?? [])].map(([name, filings]) => ({ name, filings }));
       return outwards.map((outward) => {

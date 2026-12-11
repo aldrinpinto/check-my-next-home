@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
 import PostcodeBox from "../../components/PostcodeBox";
 import SampleReportBody from "../../components/SampleReportBody";
+import SampleReportSkeleton from "../../components/SampleReportSkeleton";
 import { getSampleReportView } from "../../lib/server/sample-report";
 import { getSampleReportBody } from "../../lib/server/sample-report-html";
 import { PAGE_SEO, pageMetadata, SAMPLE_REPORT_INDEXABLE } from "../../lib/seo";
@@ -56,6 +58,32 @@ export const metadata: Metadata = pageMetadata({
 // the one exception — it is rendered live by the page,
 // after the body, in both branches, because a box baked
 // into static HTML never hydrates and searches nothing.
+//
+// BUG-479: the body streams behind a Suspense boundary
+// now — the page itself awaits nothing, so the shell
+// (layout, header, title, the box below) renders and
+// reaches the visitor in ~10 ms, and the body streams
+// after it under the skeleton (app/sample-report/
+// loading.tsx covers the navigation itself, this
+// boundary covers the body's own resolve). The body
+// stays server-rendered HTML in the document itself —
+// it is NOT fetched client-side — so curl and
+// view-source still show the full content (M12.11: the
+// AI crawlers do not run JavaScript, so anything
+// missing from the served HTML does not exist for
+// them). That rules out the static-asset fetch for this
+// page: the fetch would have stopped the body shipping
+// twice, but at the cost of the served HTML carrying no
+// report at all. The double-ship itself is inherent to
+// inlining a string through App Router — the string
+// rides the flight payload as well as the markup — and
+// is shrunk, not removed, by BUG-479's geometry
+// simplification (lib/report.ts): the baked body falls
+// from ~6 MB to well under 1 MB, so the served
+// document falls from ~12 MB to ~2x the shrunk body
+// and the per-hit gzip work falls with it. The
+// repeat-visit cache (next.config.ts's BUG-219 header)
+// already stands and is unchanged.
 export const dynamic = "force-dynamic";
 
 // BUG-364: the check-another-home box, rendered live by
@@ -76,23 +104,27 @@ function CheckAnotherHomeBox() {
   );
 }
 
-export default async function SampleReportPage() {
+// BUG-479: the body's own resolve, behind the Suspense
+// boundary below — the baked body when one stands, the
+// live render otherwise. Kept as a separate server
+// component so the page itself stays synchronous and
+// the shell streams first.
+async function SampleReportBodySlot() {
   const body = await getSampleReportBody();
   if (body !== null) {
-    return (
-      <main className="site-pages">
-        <div className="site-pages__inner">
-          <div dangerouslySetInnerHTML={{ __html: body }} />
-          <CheckAnotherHomeBox />
-        </div>
-      </main>
-    );
+    return <div dangerouslySetInnerHTML={{ __html: body }} />;
   }
   const view = await getSampleReportView();
+  return <SampleReportBody view={view} forPdf />;
+}
+
+export default function SampleReportPage() {
   return (
     <main className="site-pages">
       <div className="site-pages__inner">
-        <SampleReportBody view={view} forPdf />
+        <Suspense fallback={<SampleReportSkeleton />}>
+          <SampleReportBodySlot />
+        </Suspense>
         <CheckAnotherHomeBox />
       </div>
     </main>

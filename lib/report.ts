@@ -3047,9 +3047,13 @@ function buildSection5Map(input: ReportInput): ReportMapModel | null {
       // into the model (BUG-170): duplicates and exactly
       // collinear points draw nothing the picture can
       // show, so the polyline carries the visible points
-      // only — the picture is identical.
-      const drawn = thinProjectedPoints(
-        projected.map((p) => ({ x: round1(toX(p.mx)), y: round1(toY(p.my)) })),
+      // only — the picture is identical. BUG-479: the
+      // thinned line then simplifies at a sub-pixel
+      // tolerance — the filed network's long near-straight
+      // runs collapse to their ends, and the drawn line
+      // moves by at most half a pixel.
+      const drawn = simplifyProjectedPoints(
+        thinProjectedPoints(projected.map((p) => ({ x: round1(toX(p.mx)), y: round1(toY(p.my)) }))),
       );
       streets.push({
         d: drawn.map((p) => `${p.x},${p.y}`).join(" "),
@@ -4676,6 +4680,83 @@ export function thinProjectedRing(points: { x: number; y: number }[]): { x: numb
   return thinned;
 }
 
+// BUG-479: Douglas-Peucker simplification of projected
+// geometry at a sub-pixel tolerance. The baked sample
+// body was ~6 MB, 99.4% of it inline SVG path data —
+// the filed flood polygons and street lines carry
+// thousands of vertices the drawn picture cannot show:
+// long near-straight runs whose intermediate points sit
+// a fraction of a pixel off the drawn line. Thinning
+// (BUG-170) drops only exactly invisible points, so it
+// leaves those runs whole. This pass drops every point
+// whose removal moves the drawn line by at most the
+// tolerance (0.5px at the 760px viewBox — invisible at
+// the map's scale, and a hairline at a 2x display), and
+// keeps every real corner: the picture is unchanged to
+// the eye, and the path data shrinks by an order of
+// magnitude on the filed networks' straight runs. The
+// first and last points always stay, so a ring's anchor
+// and a street's ends never move; the closing edge of a
+// ring is the straight line the Z draws either way, so
+// simplifying the open ring is exact for the closed
+// shape. Distances are measured to the segment (not
+// the infinite line), so a point past an end counts
+// its distance to that end — the conservative side.
+// Pure and deterministic: the same points always draw
+// the same picture, and the PDF prints from the same
+// model, so the two stay identical. It runs AFTER the
+// thinning pass, never instead of it — the thinning
+// tests pin exact behaviour this pass must not change.
+export const SIMPLIFY_TOLERANCE_PX = 0.5;
+
+export function simplifyProjectedPoints(
+  points: { x: number; y: number }[],
+  tolerance: number = SIMPLIFY_TOLERANCE_PX,
+): { x: number; y: number }[] {
+  if (points.length <= 2) return [...points];
+  const tolSq = tolerance * tolerance;
+  const keep = new Array<boolean>(points.length).fill(false);
+  keep[0] = true;
+  keep[points.length - 1] = true;
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length > 0) {
+    const [first, last] = stack.pop() as [number, number];
+    const a = points[first];
+    const b = points[last];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    let maxDistSq = 0;
+    let maxIndex = -1;
+    for (let i = first + 1; i < last; i++) {
+      const p = points[i];
+      const px = p.x - a.x;
+      const py = p.y - a.y;
+      let distSq: number;
+      if (lenSq === 0) {
+        distSq = px * px + py * py;
+      } else {
+        const t = (px * dx + py * dy) / lenSq;
+        if (t <= 0) distSq = px * px + py * py;
+        else if (t >= 1) distSq = (p.x - b.x) * (p.x - b.x) + (p.y - b.y) * (p.y - b.y);
+        else {
+          const cross = px * dy - py * dx;
+          distSq = (cross * cross) / lenSq;
+        }
+      }
+      if (distSq > maxDistSq) {
+        maxDistSq = distSq;
+        maxIndex = i;
+      }
+    }
+    if (maxIndex !== -1 && maxDistSq > tolSq) {
+      keep[maxIndex] = true;
+      stack.push([first, maxIndex], [maxIndex, last]);
+    }
+  }
+  return points.filter((_, index) => keep[index]);
+}
+
 export function buildFloodMapModels(served: Extract<FloodBundle, { kind: "flood" }>["flood"]): {
   zones: ReportFloodMapModel | null;
   surfaceWater: ReportFloodMapModel | null;
@@ -4719,12 +4800,15 @@ export function buildFloodMapModels(served: Extract<FloodBundle, { kind: "flood"
   // The street lines, with their projected points kept
   // as builder locals (the home street's label reads
   // them below): the model carries the thinned path
-  // data only (BUG-170).
+  // data only (BUG-170) — BUG-479: simplified at a
+  // sub-pixel tolerance after thinning, so the filed
+  // network's straight runs collapse to their ends and
+  // the drawn line moves by at most half a pixel.
   const streetLines = maps.streets.map((street) => {
     const points = street.points.map(([lon, lat]) => project(lon, lat));
     const homeStreet = maps.homeStreet;
     return {
-      d: pathOf(thinProjectedPoints(points)),
+      d: pathOf(simplifyProjectedPoints(thinProjectedPoints(points))),
       points,
       home:
         homeStreet !== null &&
@@ -4863,9 +4947,16 @@ export function buildFloodMapModels(served: Extract<FloodBundle, { kind: "flood"
           // (BUG-170): a ring whose filed form closes
           // by repeating its first point drops the
           // repeat — the Z closes the shape either way.
+          // BUG-479: the thinned ring then simplifies
+          // at a sub-pixel tolerance — the filed shapes'
+          // near-straight runs collapse to their ends,
+          // and the shaded region moves by at most half
+          // a pixel.
           d: polygons
             .map((polygon) =>
-              polygon.map((ring) => `${pathOf(thinProjectedRing(ring))} Z`).join(" "),
+              polygon
+                .map((ring) => `${pathOf(simplifyProjectedPoints(thinProjectedRing(ring)))} Z`)
+                .join(" "),
             )
             .join(" "),
           areas: polygons.length,

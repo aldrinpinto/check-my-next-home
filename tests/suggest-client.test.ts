@@ -34,6 +34,8 @@ interface PendingCall {
   signal: AbortSignal;
   resolve: (payload: SuggestPayload) => void;
   rejectHttp: () => void;
+  rejectHttp500: () => void;
+  rejectHttp500WithGroups: () => void;
   rejectNetwork: (error: Error) => void;
 }
 
@@ -46,6 +48,16 @@ function createFakeFetch() {
         signal,
         resolve: (payload) => resolvePromise({ ok: true, json: () => Promise.resolve(payload) }),
         rejectHttp: () => resolvePromise({ ok: false, json: () => Promise.resolve({}) }),
+        // BUG-477 fix 5: a 500 whose answer is empty
+        // — the route's { error: "suggest-failed" }.
+        rejectHttp500: () =>
+          resolvePromise({
+            ok: false,
+            status: 500,
+            json: () => Promise.resolve({ error: "suggest-failed" }),
+          }),
+        rejectHttp500WithGroups: () =>
+          resolvePromise({ ok: false, status: 500, json: () => Promise.resolve(PAYLOAD) }),
         rejectNetwork: (error) => rejectPromise(error),
       });
     });
@@ -248,6 +260,37 @@ describe("the suggest coordinator (BUG-196)", () => {
     await vi.advanceTimersByTimeAsync(SUGGEST_RETRY_MS * 10);
     expect(h.calls).toHaveLength(2);
     expect(h.failures()).toBe(1);
+  });
+
+  it("a 500 with an empty answer settles at once — no retry for a doomed query (BUG-477 fix 5)", async () => {
+    // A 500 with an empty answer is a no-match, not a
+    // transient: gibberish ran the full fragment path
+    // and failed every group. Retrying it only doubles
+    // a 3 s failure to 6 s of "Searching…".
+    const h = createHarness();
+    h.coordinator.type("zzzzzz");
+    await vi.advanceTimersByTimeAsync(SUGGEST_DEBOUNCE_MS);
+    h.calls[0].rejectHttp500();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.failures()).toBe(1);
+    expect(h.flight).toEqual([true, false]);
+    await vi.advanceTimersByTimeAsync(SUGGEST_RETRY_MS * 4);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("a 500 that still carries groups keeps the one retry — only the empty answer is doomed", async () => {
+    const h = createHarness();
+    h.coordinator.type("CM3");
+    await vi.advanceTimersByTimeAsync(SUGGEST_DEBOUNCE_MS);
+    h.calls[0].rejectHttp500WithGroups();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.failures()).toBe(0);
+    await vi.advanceTimersByTimeAsync(SUGGEST_RETRY_MS);
+    expect(h.calls).toHaveLength(2);
+    h.calls[1].resolve(PAYLOAD);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.responses).toEqual([PAYLOAD]);
+    expect(h.failures()).toBe(0);
   });
 
   it("a keystroke while a retry waits cancels the retry — the new value's fetch covers it", async () => {

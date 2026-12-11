@@ -235,9 +235,21 @@ export interface SuggestionGroups {
 // bound, FILED rows first (the union's precedence), up
 // to the fetch limit; suggestionsFor applies the typed
 // words, the dedupe, the ruling's order and the cap.
+//
+// BUG-477/BUG-478 (11 Dec 2026): `words` is the
+// typed address words (the fragment's words, upper
+// case, whole tokens). The read pushes them into the
+// SQL as a whole-token filter on the home's filed
+// parts (fix 3), so a district-wide read returns only
+// homes the visitor's words can name instead of the
+// district's first 2,000 rows in postcode order — the
+// shape that buried CM3 2JT behind 3,569 earlier CM3
+// homes. The module's own word filter still runs
+// over the returned rows (the second pass, unchanged).
 export interface PropertyQuery {
   postcodePrefix: string | null;
   streetPostcodes: { streetNorm: string; postcode: string }[];
+  words: string[];
 }
 
 // The read model's query shapes over the filed tables:
@@ -263,7 +275,36 @@ export interface SuggestionSource {
 const STREET_NORM_SQL =
   "btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g'))";
 
-export function createSuggestionSource(db: StreetQueryable): SuggestionSource {
+// The typed-words haystack, restated in SQL (BUG-477
+// fix 3): the home's filed parts in the module's own
+// norm (upper case, punctuation to spaces, runs
+// collapsed) — the same haystack suggestionsFor
+// filters on — so a word condition in SQL names
+// exactly the rows the module's filter would keep.
+// A word matches as a WHOLE token: the haystack is
+// wrapped in spaces and the pattern carries one on
+// each side, so "RISE" never matches "SUNRISE".
+const PROPERTY_WORD_HAYSTACK_SQL =
+  "btrim(regexp_replace(regexp_replace(upper(coalesce(paon, '') || ' ' || coalesce(saon, '') || ' ' || coalesce(street, '') || ' ' || coalesce(town, '')), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g'))";
+
+// One typed word's SQL condition, appended to a
+// query's parameter list: the word rides as a LIKE
+// parameter, never interpolated. Words arrive
+// normalised (upper case, alphanumerics only — the
+// classifier's normText), so no LIKE metacharacter
+// can arrive from the keyboard; a word that is not a
+// bare token is skipped here and left to the module's
+// filter, which can never match it either.
+function propertyWordConditions(words: string[], params: unknown[]): string[] {
+  return words
+    .filter((word) => /^[A-Z0-9]+$/.test(word))
+    .map((word) => {
+      params.push(`% ${word} %`);
+      return `(' ' || ${PROPERTY_WORD_HAYSTACK_SQL} || ' ') LIKE $${params.length}`;
+    });
+}
+
+export function createSuggestionSource(db: StreetQueryable, cacheOwner?: object): SuggestionSource {
   // Homes come from the picker's union (M7.15B): the
   // filed price_paid rows plus the national picking
   // index, the filed rows winning collisions — so the
@@ -272,7 +313,11 @@ export function createSuggestionSource(db: StreetQueryable): SuggestionSource {
   // prefix read below is unchanged.
   const union = createPickingIndexSource(db);
   const streets = createStreetSource(db);
-  const places = createPlaceSource(db);
+  // BUG-477: the place source's county cache is keyed
+  // by the pool (lib/server/places.ts) — the caller
+  // that owns a pool passes it; otherwise the handle
+  // itself is the key, as before.
+  const places = createPlaceSource(db, cacheOwner ?? db);
   return {
     async postcodesByPrefix(prefix, limit) {
       // The prefix arrives in the directory's own spaced
@@ -291,41 +336,91 @@ export function createSuggestionSource(db: StreetQueryable): SuggestionSource {
     placesByFuzzy: (words, limit) => places.placesByFuzzy(words, limit),
     placeDistricts: (placeNorm) => places.placeDistricts(placeNorm),
     async propertiesMatching(query, limit) {
-      const conditions: string[] = [];
-      const params: unknown[] = [];
-      if (query.postcodePrefix !== null) {
-        params.push(`${query.postcodePrefix}%`);
-        conditions.push(`postcode LIKE $${params.length}`);
-      }
+      // BUG-477/BUG-478 (11 Dec 2026): the bound's two
+      // halves are read SEPARATELY, each with its own
+      // query and its own LIMIT, then merged — filed
+      // rows first (their parts win the dedupe in
+      // suggestionsFor), then the picking index's; the
+      // caller sorts. One combined read ordered by
+      // postcode buried the street matches: for "23
+      // birkdale rise , CM32J" the district prefix
+      // CM3% filled the 2,000-row window with CM3 1xx
+      // homes and the CM3 2JT rows never entered the
+      // candidate set, however the street pairs were
+      // OR'd in. The pairs read runs on its own, so a
+      // served street's homes are never crowded out by
+      // the district. Each branch also carries the
+      // typed-word filter in SQL (fix 3), so the
+      // district-wide read returns only homes the
+      // words can name.
+      //
+      // The pairs branch runs first: it is the cheap,
+      // precise read (an indexed equality per pair —
+      // 0.78 ms live for the BUG-478 pair), and its
+      // rows are the ones that must survive. The
+      // district-wide read can still trip the 3 s
+      // statement timeout on cold buffers (5,514 ms
+      // live for the CM3 prefix branch with the word
+      // filter, against 3,534 ms unfiltered) — so each
+      // table read fails alone, BUG-203's shape at
+      // branch grain: a failed branch's rows are lost,
+      // the other branch's rows still serve. Only an
+      // answer with NO rows at all still fails
+      // outright, exactly as before: an empty answer
+      // must never be a failure wearing an empty
+      // answer's clothes.
+      const filedRows: LoadedAddressParts[] = [];
+      const indexedRows: LoadedAddressParts[] = [];
+      let readFailed = false;
+      const runRead = async (
+        table: "price_paid" | "picking_index",
+        where: string,
+        params: unknown[],
+      ) => {
+        const allParams = [...params, limit];
+        const limitParam = `$${allParams.length}`;
+        const columns =
+          table === "price_paid"
+            ? "DISTINCT paon, saon, street, locality, town, postcode"
+            : "paon, saon, street, NULL AS locality, town, postcode";
+        try {
+          const { rows } = await db.query(
+            `SELECT ${columns}
+               FROM ${table} WHERE ${where}
+              ORDER BY postcode, street, paon, saon LIMIT ${limitParam}`,
+            allParams,
+          );
+          const target = table === "price_paid" ? filedRows : indexedRows;
+          target.push(...(rows as unknown as LoadedAddressParts[]));
+        } catch {
+          readFailed = true;
+        }
+      };
       if (query.streetPostcodes.length > 0) {
+        const params: unknown[] = [];
         const pairs = query.streetPostcodes.map((pair) => {
           params.push(pair.postcode, pair.streetNorm);
           return `(postcode = $${params.length - 1} AND ${STREET_NORM_SQL} = $${params.length})`;
         });
-        conditions.push(`(${pairs.join(" OR ")})`);
+        const conditions = [
+          `(${pairs.join(" OR ")})`,
+          ...propertyWordConditions(query.words, params),
+        ];
+        const where = conditions.join(" AND ");
+        await runRead("price_paid", where, params);
+        await runRead("picking_index", where, params);
       }
-      if (conditions.length === 0) return [];
-      const where = conditions.join(" OR ");
-      params.push(limit);
-      const limitParam = `$${params.length}`;
-      // Filed rows first (their parts win the dedupe in
-      // suggestionsFor), then the picking index's — the
-      // union's precedence, kept by concatenation; the
-      // caller sorts. Each side is bounded by the fetch
-      // limit on its own postcode-prefixed read.
-      const filed = await db.query(
-        `SELECT DISTINCT paon, saon, street, locality, town, postcode
-           FROM price_paid WHERE ${where}
-          ORDER BY postcode, street, paon, saon LIMIT ${limitParam}`,
-        params,
-      );
-      const indexed = await db.query(
-        `SELECT paon, saon, street, NULL AS locality, town, postcode
-           FROM picking_index WHERE ${where}
-          ORDER BY postcode, street, paon, saon LIMIT ${limitParam}`,
-        params,
-      );
-      return [...filed.rows, ...indexed.rows] as unknown as LoadedAddressParts[];
+      if (query.postcodePrefix !== null) {
+        const params: unknown[] = [`${query.postcodePrefix}%`];
+        const conditions = [`postcode LIKE $1`, ...propertyWordConditions(query.words, params)];
+        const where = conditions.join(" AND ");
+        await runRead("price_paid", where, params);
+        await runRead("picking_index", where, params);
+      }
+      if (readFailed && filedRows.length + indexedRows.length === 0) {
+        throw new Error("properties-read-failed");
+      }
+      return [...filedRows, ...indexedRows];
     },
   };
 }
@@ -421,7 +516,11 @@ export async function createBoundedSuggestionSource(
       } as unknown as PoolClient),
   } as unknown as StreetQueryable;
   return {
-    source: createSuggestionSource(boundedDb),
+    // BUG-477: the pool is the place source's county
+    // cache key — the bounded handle is rebuilt fresh
+    // per request and must never be the key, or the
+    // 6,667 ms register scan runs on every keystroke.
+    source: createSuggestionSource(boundedDb, pool),
     close: async () => {
       closed = true;
       signal?.removeEventListener("abort", onAbort);
@@ -885,85 +984,18 @@ export async function suggestionsFor(
   // 20 Nov 2026 — not the M7.15D place-districts
   // group, which stays removed).
   //
-  // BUG-203 (24 Nov 2026): the groups read
-  // sequentially under one statement timeout, and a
-  // timeout anywhere used to fail the whole response
-  // — the panel's vanish. Each group read now fails
-  // alone: a failed group is logged and skipped, and
-  // the groups that did serve still reach the
-  // visitor. Only an answer that would be EMPTY
-  // because a group failed — never a genuine empty
-  // answer — fails outright (the throw before the
-  // served log): an empty answer must never be a
+  // BUG-203 (24 Nov 2026): the groups read under one
+  // statement timeout, and a timeout anywhere used to
+  // fail the whole response — the panel's vanish. Each
+  // group read now fails alone: a failed group is
+  // logged and skipped, and the groups that did serve
+  // still reach the visitor. Only an answer that would
+  // be EMPTY because a group failed — never a genuine
+  // empty answer — fails outright (the throw before
+  // the served log): an empty answer must never be a
   // failure wearing an empty answer's clothes.
   let groupFailed = false;
   const shape = input.outward ? "partial-postcode" : "text";
-
-  // Postcodes: the first candidate the filed directory
-  // answers wins. The candidate order (an explicit
-  // space's parse, then the longest district) is a
-  // preference, not a verdict: a candidate that names
-  // nothing filed — "CM32", a district that does not
-  // exist — falls through to the next ("CM3 2").
-  let servedPrefix: string | null = null;
-  let postcodeCount = 0;
-  // The raw-string parse names the candidates when the
-  // input LEADS with its fragment ("E161G", "CM3 2"). A
-  // mixed input — address words with the fragment among
-  // them ("Birkdale Rise CM3") — parses to none, and the
-  // classifier's outward stands as the one candidate:
-  // the district the visitor demonstrably typed.
-  const parsed = spacedPrefixCandidatesOf(raw);
-  const candidates = parsed.length > 0 ? parsed : input.outward ? [input.outward] : [];
-  if (candidates.length > 0 && input.outward) {
-    for (const prefix of candidates) {
-      let postcodes: string[];
-      try {
-        postcodes = await source.postcodesByPrefix(prefix, SUGGEST_FRAGMENT_CEILING + 1);
-      } catch (error) {
-        // BUG-203: the directory read failed — log it
-        // and stop the walk (the next candidate reads
-        // the same table under the same load); the
-        // streets, properties and places groups below
-        // still run on their own reads.
-        groupFailed = true;
-        logEntry(req, "suggestions.group-failed", {
-          layer: "local",
-          reason: "group-failed",
-          group: "postcodes",
-          error: error instanceof Error ? error.message : String(error),
-        });
-        break;
-      }
-      if (postcodes.length === 0) continue;
-      servedPrefix = prefix;
-      if (postcodes.length > SUGGEST_FRAGMENT_CEILING) {
-        // The defensive ceiling, exactly as the
-        // full-postcode list treats it: log the true
-        // count, serve the first ceiling-many.
-        logEntry(req, "suggestions.ceiling", {
-          layer: "local",
-          reason: "fragment-ceiling",
-          postcodes: postcodes.length,
-          ceiling: SUGGEST_FRAGMENT_CEILING,
-        });
-        postcodes.length = SUGGEST_FRAGMENT_CEILING;
-      }
-      postcodeCount = postcodes.length;
-      groups.push({
-        label: "Postcodes",
-        items: postcodes.map((postcode) => ({
-          label: postcode,
-          // The whole-postcode check directly (founder
-          // ruling, 18 Nov 2026: the picker route the
-          // postcode link used to name is retired and only
-          // redirects here).
-          href: homeRoute(postcode),
-        })),
-      });
-      break;
-    }
-  }
 
   // The words the fragment leaves: the streets' and
   // properties' material. Pure-digit words (a house
@@ -972,55 +1004,249 @@ export async function suggestionsFor(
   const typedWords = fragmentWordsOf(input);
   const streetWords = typedWords.filter((word) => !/^[0-9]+$/.test(word));
 
+  // BUG-477 fix 4 (11 Dec 2026): the three
+  // independent groups — Postcodes, Streets, Places —
+  // run CONCURRENTLY instead of sequential awaits, so
+  // the answer costs the slowest group, not the sum.
+  // Properties still waits: it needs the Postcodes
+  // walk's winning prefix and the Streets group's
+  // served streets for its bound. Each runner returns
+  // its rows and its own failed flag — nothing pushes
+  // to the panel mid-flight — and the panel is
+  // assembled in the ruling's group order only once
+  // all three have settled, so the order Postcodes,
+  // Streets, Properties, Places, Districts never
+  // depends on which group answered first.
+  //
+  // The bounded source rides ONE pg session per
+  // request (BUG-194), and node-postgres queues
+  // concurrent statements on one client in submission
+  // order — so on the live path the statements still
+  // serialize on that session, and no statement runs
+  // while another is in flight there; the concurrency
+  // overlaps the groups' own work and holds in full
+  // for any source that can serve in parallel. The
+  // two fuzzy tiers share the session's one
+  // transaction through that queue; both set the same
+  // pinned 0.4 threshold, so an interleaved BEGIN /
+  // COMMIT pair is benign — the worst case is a
+  // same-value set_limit landing outside the
+  // transaction on the pooled session, which no read
+  // can observe, since every similarity read sets it
+  // explicitly first.
+  let servedPrefix: string | null = null;
+  let postcodeCount = 0;
+  let streetUnits: StreetSuggestion[] = [];
+  let placeUnits: PlaceSuggestion[] = [];
+
+  // Postcodes: the first candidate the filed directory
+  // answers wins. The candidate order (an explicit
+  // space's parse, then the longest district) is a
+  // preference, not a verdict: a candidate that names
+  // nothing filed — "CM32", a district that does not
+  // exist — falls through to the next ("CM3 2").
+  const runPostcodes = async (): Promise<{
+    servedPrefix: string | null;
+    postcodeCount: number;
+    items: SuggestionItem[];
+    failed: boolean;
+  }> => {
+    let failed = false;
+    let prefix: string | null = null;
+    let count = 0;
+    const items: SuggestionItem[] = [];
+    // The raw-string parse names the candidates when the
+    // input LEADS with its fragment ("E161G", "CM3 2"). A
+    // mixed input — address words with the fragment among
+    // them ("Birkdale Rise CM3") — parses to none, and the
+    // classifier's outward stands as the one candidate:
+    // the district the visitor demonstrably typed.
+    const parsed = spacedPrefixCandidatesOf(raw);
+    const candidates = parsed.length > 0 ? parsed : input.outward ? [input.outward] : [];
+    if (candidates.length > 0 && input.outward) {
+      for (const candidate of candidates) {
+        let postcodes: string[];
+        try {
+          postcodes = await source.postcodesByPrefix(candidate, SUGGEST_FRAGMENT_CEILING + 1);
+        } catch (error) {
+          // BUG-203: the directory read failed — log it
+          // and stop the walk (the next candidate reads
+          // the same table under the same load); the
+          // streets, properties and places groups below
+          // still run on their own reads.
+          failed = true;
+          logEntry(req, "suggestions.group-failed", {
+            layer: "local",
+            reason: "group-failed",
+            group: "postcodes",
+            error: error instanceof Error ? error.message : String(error),
+          });
+          break;
+        }
+        if (postcodes.length === 0) continue;
+        prefix = candidate;
+        if (postcodes.length > SUGGEST_FRAGMENT_CEILING) {
+          // The defensive ceiling, exactly as the
+          // full-postcode list treats it: log the true
+          // count, serve the first ceiling-many.
+          logEntry(req, "suggestions.ceiling", {
+            layer: "local",
+            reason: "fragment-ceiling",
+            postcodes: postcodes.length,
+            ceiling: SUGGEST_FRAGMENT_CEILING,
+          });
+          postcodes.length = SUGGEST_FRAGMENT_CEILING;
+        }
+        count = postcodes.length;
+        items.push(
+          ...postcodes.map((postcode) => ({
+            label: postcode,
+            // The whole-postcode check directly (founder
+            // ruling, 18 Nov 2026: the picker route the
+            // postcode link used to name is retired and only
+            // redirects here).
+            href: homeRoute(postcode),
+          })),
+        );
+        break;
+      }
+    }
+    return { servedPrefix: prefix, postcodeCount: count, items, failed };
+  };
+
   // Streets: exact tier first; the fuzzy tier tops up
   // only when exact found nothing or nearly nothing,
   // its rows below the exact ones, deduplicated, inside
   // the group cap. The fuzzy rows are the READ MODEL's
   // real streets — a misspelling is offered the real
   // street as a choice, never served back as typed.
-  let streetUnits: StreetSuggestion[] = [];
-  if (streetWords.length > 0) {
-    let exactFailed = false;
-    try {
-      streetUnits = await source.streetsByPrefix(streetWords, SUGGEST_STREET_CAP);
-    } catch (error) {
-      // BUG-203: the exact tier failed — log it and
-      // skip the group (the fuzzy tier has nothing to
-      // top up); the other groups still serve.
-      groupFailed = true;
-      exactFailed = true;
-      logEntry(req, "suggestions.group-failed", {
-        layer: "local",
-        reason: "group-failed",
-        group: "streets",
-        error: error instanceof Error ? error.message : String(error),
-      });
-      streetUnits = [];
-    }
-    if (!exactFailed && streetUnits.length <= SUGGEST_STREET_FUZZY_TRIGGER) {
-      const seen = new Set(streetUnits.map(streetUnitKey));
-      let fuzzy: StreetSuggestion[] = [];
+  const runStreets = async (): Promise<{ units: StreetSuggestion[]; failed: boolean }> => {
+    let failed = false;
+    let units: StreetSuggestion[] = [];
+    if (streetWords.length > 0) {
+      let exactFailed = false;
       try {
-        fuzzy = await source.streetsByFuzzy(streetWords, SUGGEST_STREET_FUZZY_CAP);
+        units = await source.streetsByPrefix(streetWords, SUGGEST_STREET_CAP);
       } catch (error) {
-        // BUG-203: the fuzzy tier failed — log it and
-        // keep the exact rows (a missing top-up is
-        // not a missing group).
-        groupFailed = true;
+        // BUG-203: the exact tier failed — log it and
+        // skip the group (the fuzzy tier has nothing to
+        // top up); the other groups still serve.
+        failed = true;
+        exactFailed = true;
         logEntry(req, "suggestions.group-failed", {
           layer: "local",
           reason: "group-failed",
-          group: "streets-fuzzy",
+          group: "streets",
           error: error instanceof Error ? error.message : String(error),
         });
+        units = [];
       }
-      for (const unit of fuzzy) {
-        if (streetUnits.length >= SUGGEST_STREET_CAP) break;
-        if (seen.has(streetUnitKey(unit))) continue;
-        seen.add(streetUnitKey(unit));
-        streetUnits.push(unit);
+      if (!exactFailed && units.length <= SUGGEST_STREET_FUZZY_TRIGGER) {
+        const seen = new Set(units.map(streetUnitKey));
+        let fuzzy: StreetSuggestion[] = [];
+        try {
+          fuzzy = await source.streetsByFuzzy(streetWords, SUGGEST_STREET_FUZZY_CAP);
+        } catch (error) {
+          // BUG-203: the fuzzy tier failed — log it and
+          // keep the exact rows (a missing top-up is
+          // not a missing group).
+          failed = true;
+          logEntry(req, "suggestions.group-failed", {
+            layer: "local",
+            reason: "group-failed",
+            group: "streets-fuzzy",
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        for (const unit of fuzzy) {
+          if (units.length >= SUGGEST_STREET_CAP) break;
+          if (seen.has(streetUnitKey(unit))) continue;
+          seen.add(streetUnitKey(unit));
+          units.push(unit);
+        }
       }
     }
+    return { units, failed };
+  };
+
+  // Places (M7.15D): the fourth group. Exact tier first;
+  // the fuzzy tier tops up only when exact found nothing
+  // or nearly nothing, its rows below the exact ones,
+  // deduplicated, inside the group cap — the streets'
+  // arrangement exactly. The fuzzy rows are the READ
+  // MODEL's real places: a misspelling is offered the
+  // real place as a choice, never served back as typed.
+  const runPlaces = async (): Promise<{ units: PlaceSuggestion[]; failed: boolean }> => {
+    let failed = false;
+    let units: PlaceSuggestion[] = [];
+    let exactUnits: PlaceSuggestion[] = [];
+    if (streetWords.length > 0) {
+      let exactFailed = false;
+      try {
+        exactUnits = await source.placesByPrefix(streetWords, SUGGEST_PLACE_CAP);
+      } catch (error) {
+        // BUG-203: the exact tier failed — log it and
+        // skip the group (the fuzzy tier has nothing to
+        // top up); the other groups still serve.
+        failed = true;
+        exactFailed = true;
+        logEntry(req, "suggestions.group-failed", {
+          layer: "local",
+          reason: "group-failed",
+          group: "places",
+          error: error instanceof Error ? error.message : String(error),
+        });
+        exactUnits = [];
+      }
+      units = [...exactUnits];
+      if (!exactFailed && units.length <= SUGGEST_PLACE_FUZZY_TRIGGER) {
+        const seen = new Set(units.map((unit) => placeNormOf(unit.place)));
+        let fuzzy: PlaceSuggestion[] = [];
+        try {
+          fuzzy = await source.placesByFuzzy(streetWords, SUGGEST_PLACE_FUZZY_CAP);
+        } catch (error) {
+          // BUG-203: the fuzzy tier failed — log it and
+          // keep the exact rows (a missing top-up is
+          // not a missing group).
+          failed = true;
+          logEntry(req, "suggestions.group-failed", {
+            layer: "local",
+            reason: "group-failed",
+            group: "places-fuzzy",
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+        for (const unit of fuzzy) {
+          if (units.length >= SUGGEST_PLACE_CAP) break;
+          if (seen.has(placeNormOf(unit.place))) continue;
+          seen.add(placeNormOf(unit.place));
+          units.push(unit);
+        }
+      }
+    }
+    if (units.length > 0) {
+      // BUG-323: one row per place — the bare/comma
+      // duplicates merge. (The Londonthorpe leg of the
+      // same bug is NOT done here — see the note after
+      // mergePlaceUnits: its proposed rule breaks the
+      // pinned sibling behaviour.)
+      units = mergePlaceUnits(units);
+    }
+    return { units, failed };
+  };
+
+  const [postcodeOutcome, streetOutcome, placeOutcome] = await Promise.all([
+    runPostcodes(),
+    runStreets(),
+    runPlaces(),
+  ]);
+  groupFailed = postcodeOutcome.failed || streetOutcome.failed || placeOutcome.failed;
+  servedPrefix = postcodeOutcome.servedPrefix;
+  postcodeCount = postcodeOutcome.postcodeCount;
+  streetUnits = streetOutcome.units;
+  placeUnits = placeOutcome.units;
+  if (postcodeOutcome.items.length > 0) {
+    groups.push({ label: "Postcodes", items: postcodeOutcome.items });
   }
   if (streetUnits.length > 0) {
     groups.push({ label: "Streets", items: streetUnits.map(streetItemOf) });
@@ -1042,15 +1268,16 @@ export async function suggestionsFor(
     let rows: LoadedAddressParts[];
     try {
       rows = await source.propertiesMatching(
-        { postcodePrefix: servedPrefix, streetPostcodes },
+        { postcodePrefix: servedPrefix, streetPostcodes, words: typedWords },
         PROPERTIES_FETCH_LIMIT,
       );
     } catch (error) {
       // BUG-203: the properties read is the heaviest
-      // read this branch issues (two 2,000-row scans)
-      // and the one likeliest to trip the timeout —
-      // log it and skip the group; the postcodes,
-      // streets and places groups still serve.
+      // read this branch issues (the prefix and
+      // street-pair branches, two tables each) and the
+      // one likeliest to trip the timeout — log it and
+      // skip the group; the postcodes, streets and
+      // places groups still serve.
       groupFailed = true;
       logEntry(req, "suggestions.group-failed", {
         layer: "local",
@@ -1084,67 +1311,11 @@ export async function suggestionsFor(
     if (items.length > 0) groups.push({ label: "Properties", items });
   }
 
-  // Places (M7.15D): the fourth group. Exact tier first;
-  // the fuzzy tier tops up only when exact found nothing
-  // or nearly nothing, its rows below the exact ones,
-  // deduplicated, inside the group cap — the streets'
-  // arrangement exactly. The fuzzy rows are the READ
-  // MODEL's real places: a misspelling is offered the
-  // real place as a choice, never served back as typed.
-  let placeUnits: PlaceSuggestion[] = [];
-  let exactPlaceUnits: PlaceSuggestion[] = [];
-  if (streetWords.length > 0) {
-    let exactFailed = false;
-    try {
-      exactPlaceUnits = await source.placesByPrefix(streetWords, SUGGEST_PLACE_CAP);
-    } catch (error) {
-      // BUG-203: the exact tier failed — log it and
-      // skip the group (the fuzzy tier has nothing to
-      // top up); the other groups still serve.
-      groupFailed = true;
-      exactFailed = true;
-      logEntry(req, "suggestions.group-failed", {
-        layer: "local",
-        reason: "group-failed",
-        group: "places",
-        error: error instanceof Error ? error.message : String(error),
-      });
-      exactPlaceUnits = [];
-    }
-    placeUnits = [...exactPlaceUnits];
-    if (!exactFailed && placeUnits.length <= SUGGEST_PLACE_FUZZY_TRIGGER) {
-      const seen = new Set(placeUnits.map((unit) => placeNormOf(unit.place)));
-      let fuzzy: PlaceSuggestion[] = [];
-      try {
-        fuzzy = await source.placesByFuzzy(streetWords, SUGGEST_PLACE_FUZZY_CAP);
-      } catch (error) {
-        // BUG-203: the fuzzy tier failed — log it and
-        // keep the exact rows (a missing top-up is
-        // not a missing group).
-        groupFailed = true;
-        logEntry(req, "suggestions.group-failed", {
-          layer: "local",
-          reason: "group-failed",
-          group: "places-fuzzy",
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      for (const unit of fuzzy) {
-        if (placeUnits.length >= SUGGEST_PLACE_CAP) break;
-        if (seen.has(placeNormOf(unit.place))) continue;
-        seen.add(placeNormOf(unit.place));
-        placeUnits.push(unit);
-      }
-    }
-  }
-  if (placeUnits.length > 0) {
-    // BUG-323: one row per place — the bare/comma
-    // duplicates merge. (The Londonthorpe leg of the
-    // same bug is NOT done here — see the note after
-    // mergePlaceUnits: its proposed rule breaks the
-    // pinned sibling behaviour.)
-    placeUnits = mergePlaceUnits(placeUnits);
-  }
+  // Places rides after Properties in the panel's
+  // order — its rows were read concurrently with
+  // Postcodes and Streets above (BUG-477 fix 4) and
+  // are pushed here, so the group order never depends
+  // on which group answered first.
   if (placeUnits.length > 0) {
     groups.push({ label: "Places", items: placeUnits.map(placeItemOf) });
   }

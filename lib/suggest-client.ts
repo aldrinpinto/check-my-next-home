@@ -73,6 +73,17 @@
 //     forever. A keystroke or an unmount cancels a
 //     waiting retry, and the fix-5 cover counts a
 //     waiting retry as cover for its value.
+//
+// What BUG-477 adds (11 Dec 2026: every text
+// keystroke paid ~3 s on the server, so a doomed
+// query — gibberish — cost ~2 × 3 s through the
+// retry above):
+//
+//   * No retry for a doomed query: a 500 whose
+//     answer is empty is a no-match, not a transient,
+//     and settles at once. A failure with no readable
+//     status, an unreadable body, or a body that
+//     still carries groups keeps the one retry.
 
 // The pause between the last keystroke and the fetch
 // (the entry-point build's ~140ms, unchanged).
@@ -117,7 +128,7 @@ export interface SuggestPayload {
 export type SuggestFetchImpl = (
   url: string,
   signal: AbortSignal,
-) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
+) => Promise<{ ok: boolean; status?: number; json(): Promise<unknown> }>;
 
 export interface SuggestCoordinatorHandlers {
   // The current query's response settled with a
@@ -183,12 +194,38 @@ export function createSuggestCoordinator(
     void (async () => {
       let data: SuggestPayload | null = null;
       let failed = false;
+      // BUG-477 fix 5 (11 Dec 2026): a doomed query —
+      // a 500 whose answer is empty — is never
+      // retried. A 500 with an empty answer is a
+      // no-match (gibberish that ran the full fragment
+      // path and failed every group), not a transient:
+      // retrying it only doubles a 3 s failure to 6 s
+      // of "Searching…". A failure with no readable
+      // status, an unreadable body, or a body that
+      // still carries groups keeps the BUG-203 retry —
+      // a statement timeout under load is a 500 too,
+      // and only the empty answer proves the query
+      // itself cannot match.
+      let doomed = false;
       try {
         const response = await fetchImpl(
           `/api/suggest?q=${encodeURIComponent(typed)}`,
           ctrl.signal,
         );
-        if (!response.ok) throw new Error("suggest-failed");
+        if (!response.ok) {
+          let empty = false;
+          try {
+            const body = (await response.json()) as SuggestPayload | null;
+            const groups = body?.groups ?? [];
+            empty = groups.every((group) => group.items.length === 0);
+          } catch {
+            // An unreadable body proves nothing about
+            // the answer — the retry stands.
+            empty = false;
+          }
+          doomed = response.status === 500 && empty;
+          throw new Error("suggest-failed");
+        }
         data = (await response.json()) as SuggestPayload;
       } catch {
         failed = true;
@@ -203,7 +240,7 @@ export function createSuggestCoordinator(
         ensureCurrent();
         return;
       }
-      if (failed && retriedFor !== typed) {
+      if (failed && retriedFor !== typed && !doomed) {
         // BUG-203 (24 Nov 2026): the current query's
         // fetch failed — a timeout under load, a
         // transient drop — and the failure is the

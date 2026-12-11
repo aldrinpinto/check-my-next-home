@@ -352,6 +352,16 @@ describe("canary design (gap item 9)", () => {
     expect(probe).not.toContain("last-modified");
     expect(probe).not.toContain("naptan.app.dft.gov.uk");
   });
+
+  it("freshness fails only when upstream moves past what we hold (BUG-476)", () => {
+    expect(canary).toContain('NAPTAN_FILED_NEWEST = "2026-10-06"');
+    const probe = canary.slice(
+      canary.indexOf("function probeNaptan"),
+      canary.indexOf("function probeNaptan") + 3000,
+    );
+    expect(probe).toContain("newer than the filed set");
+    expect(probe).not.toContain("45-day freshness guard");
+  });
 });
 
 // ------------------------------------------------------------------
