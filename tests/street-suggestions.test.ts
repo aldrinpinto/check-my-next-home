@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { LoadedAddressParts } from "../lib/address";
 import { setEntryLogSink } from "../lib/server/entry-log";
+import { createStreetSource } from "../lib/server/streets";
 import {
   SUGGEST_PROPERTY_CAP,
   SUGGEST_STREET_CAP,
@@ -415,5 +416,48 @@ describe("the shapes that do not change", () => {
     expect(served).toContain("streets=1");
     expect(served).toContain("homes=5");
     expect(served).toContain("shape=text");
+  });
+});
+
+describe("BUG-491 — the fuzzy tier skips inputs too long to match", () => {
+  function countingDb() {
+    const issued: string[] = [];
+    const query = async (text: string) => {
+      issued.push(text);
+      return { rows: [] };
+    };
+    return {
+      issued,
+      db: {
+        query,
+        connect: async () => ({ query, release: () => undefined }),
+      },
+    };
+  }
+
+  it("an input longer than 251 characters never reaches the database", async () => {
+    // The bound is arithmetic, not a judgement: at the
+    // pinned 0.4 threshold a match needs the input to
+    // share 40% of its trigrams with a street, and no
+    // filed street_norm exceeds 100 characters (101
+    // trigrams, measured live 13 Dec 2026) — so past
+    // 251 characters no street can match, and the query
+    // would return nothing anyway. A pasted paragraph
+    // used to burn the 3 s statement timeout on
+    // thousands of candidates that cannot pass.
+    const { issued, db } = countingDb();
+    const source = createStreetSource(db as never);
+    const result = await source.streetsByFuzzy(["A".repeat(252)], 5);
+    expect(result).toEqual([]);
+    expect(issued).toHaveLength(0);
+  });
+
+  it("a normal-length input still reaches the database", async () => {
+    const { issued, db } = countingDb();
+    const source = createStreetSource(db as never);
+    await source.streetsByFuzzy(["BUGDALE", "RISE"], 5);
+    expect(issued.length).toBeGreaterThan(0);
+    expect(issued).toContain("BEGIN");
+    expect(issued.some((text) => text.includes("street_norm % $1"))).toBe(true);
   });
 });

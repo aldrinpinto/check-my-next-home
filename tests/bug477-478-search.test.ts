@@ -217,7 +217,7 @@ class FakeSearchDb {
       // read (postcode LIKE) returns the district's
       // first 2,000 homes — never the target — while
       // the street-pair read (postcode =) returns it.
-      const isPair = text.includes("postcode = $");
+      const isPair = text.includes("JOIN (VALUES");
       if (!isPair && this.failPrefixReads) {
         throw new Error("canceling statement due to statement timeout");
       }
@@ -269,11 +269,50 @@ describe("BUG-477 fixes 2 + 3 — the street-pair read and the SQL word filter",
       expect(query.params).toContain("% RISE %");
     }
     const prefixQueries = queries.filter((q) => q.text.includes("postcode LIKE $1"));
-    const pairQueries = queries.filter((q) => q.text.includes("postcode = $"));
+    const pairQueries = queries.filter((q) => q.text.includes("JOIN (VALUES"));
     expect(prefixQueries).toHaveLength(2);
     expect(pairQueries).toHaveLength(2);
     // The pair branch's rows survive the merge — the
     // target home is in the candidate set.
+    expect(rows).toContainEqual(expect.objectContaining({ postcode: "CM3 2JT", paon: "23" }));
+  });
+
+  it("BUG-491: the pair branch joins the pairs list (no OR arms), so the planner can answer it index-only", async () => {
+    const db = new FakeSearchDb();
+    const source = createSuggestionSource(db as unknown as StreetQueryable);
+    const rows = await source.propertiesMatching(
+      {
+        postcodePrefix: "CM3",
+        streetPostcodes: [
+          { streetNorm: "BIRKDALE RISE", postcode: "CM3 2JT" },
+          // The same pair twice: a row matching two
+          // pairs rows would serve twice on the
+          // picking_index side, which carries no
+          // DISTINCT — the read dedupes its pairs.
+          { streetNorm: "BIRKDALE RISE", postcode: "CM3 2JT" },
+        ],
+        words: ["23", "BIRKDALE", "RISE"],
+      },
+      2000,
+    );
+    const queries = propertiesQueries(db);
+    const pairQueries = queries.filter((q) => q.text.includes("JOIN (VALUES"));
+    expect(pairQueries).toHaveLength(2);
+    for (const query of pairQueries) {
+      // The join, not 15 OR arms: the planner answers
+      // each pair from the pairs expression index
+      // (migration 0056) index-only. OR arms force a
+      // BitmapOr → Bitmap Heap Scan — there is no
+      // index-only bitmap scan — so a cold read fetched
+      // ~860 scattered heap pages.
+      expect(query.text).toContain("JOIN (VALUES ($1, $2)) AS pairs(pc, sn)");
+      expect(query.text).toContain(
+        "ON postcode = pairs.pc AND btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g')) = pairs.sn",
+      );
+      expect(query.text).not.toContain(" OR ");
+      // The duplicate pair is deduped: one VALUES row.
+      expect(query.text.match(/\(\$\d+, \$\d+\)/g)).toHaveLength(1);
+    }
     expect(rows).toContainEqual(expect.objectContaining({ postcode: "CM3 2JT", paon: "23" }));
   });
 
@@ -289,7 +328,7 @@ describe("BUG-477 fixes 2 + 3 — the street-pair read and the SQL word filter",
     // The district-prefix read alone would have
     // buried it: 2,000 filler homes, none of them the
     // target — the pair branch is what serves it.
-    expect(propertiesQueries(db).filter((q) => q.text.includes("postcode = $"))).toHaveLength(2);
+    expect(propertiesQueries(db).filter((q) => q.text.includes("JOIN (VALUES"))).toHaveLength(2);
     // The county scan ran once for the whole request,
     // across the exact and fuzzy place tiers.
     expect(db.queries.filter((q) => q.text === COUNTY_SQL)).toHaveLength(1);

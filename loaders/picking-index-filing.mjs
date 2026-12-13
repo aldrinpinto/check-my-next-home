@@ -593,6 +593,24 @@ export async function rebuildPickingIndex(client, { includeEpc = true, progress 
     `CREATE INDEX ${UNION_BUILD_TABLE}_covering_idx
        ON ${UNION_BUILD_TABLE} (postcode text_pattern_ops, street, paon, saon, town)`,
   );
+  // BUG-491 (13 Dec 2026): the street-pair suggest read
+  // is answered index-only from this expression index —
+  // (postcode, street-norm) with every column the read
+  // selects or filters on — so a cold read costs a few
+  // dozen index pages instead of ~860 scattered heap
+  // pages. The expression is byte-identical to
+  // STREET_NORM_SQL in lib/server/suggestions.ts, so
+  // the planner matches it. Built on the build table
+  // like the covering index, and renamed in the swap
+  // below, so every rebuild carries it: a migration
+  // alone would not survive the swap. TABLESPACE
+  // national_space (founder, 13 Dec 2026): the pairs
+  // indexes live on the additional disk, and the clause
+  // keeps this one there across rebuilds.
+  await client.query(
+    `CREATE INDEX ${UNION_BUILD_TABLE}_pairs_idx
+       ON ${UNION_BUILD_TABLE} (postcode, (btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g')))) INCLUDE (street, paon, saon, town) TABLESPACE national_space`,
+  );
   progress?.heartbeat({ stage: "rebuild", done: 2, total: 4, every: 1 });
   // THE SWAP: the served name moves to the retired
   // table, the build takes the served name, the
@@ -616,6 +634,10 @@ export async function rebuildPickingIndex(client, { includeEpc = true, progress 
   await client.query(
     `ALTER INDEX ${UNION_BUILD_TABLE}_covering_idx
        RENAME TO picking_index_covering_idx`,
+  );
+  await client.query(
+    `ALTER INDEX ${UNION_BUILD_TABLE}_pairs_idx
+       RENAME TO picking_index_pairs_idx`,
   );
   progress?.heartbeat({ stage: "rebuild", done: 3, total: 4, every: 1 });
   progress?.stage("rebuilding the streets and places tables");

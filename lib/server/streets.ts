@@ -153,6 +153,27 @@ export function createStreetSource(db: StreetQueryable): StreetSource {
     },
 
     async streetsByFuzzy(words, limit) {
+      // BUG-491 (13 Dec 2026): an input longer than 251
+      // characters can never match anything at the 0.4
+      // threshold, so the tier is skipped outright
+      // instead of burning the 3 s statement timeout
+      // on thousands of candidates that cannot pass.
+      // The arithmetic: similarity is shared trigrams
+      // over the larger trigram count, pg_trgm pads a
+      // string of length n to n+1 trigrams, and no
+      // filed street_norm exceeds 100 characters (101
+      // trigrams, measured live 13 Dec 2026) — so an
+      // input past 251 characters (252 trigrams) would
+      // need more than 101 shared trigrams, which no
+      // street has. A 222-character paste already timed
+      // the tier out once tonight; this cap does not
+      // cover that length, only the provable bound —
+      // the threshold itself never moves without a
+      // witnessed case. Skipping returns [] exactly as
+      // the query would: no behaviour change, only the
+      // wasted scan removed.
+      const typed = words.join(" ");
+      if (typed.length > 251) return [];
       // set_limit is transaction-local state on a pooled
       // connection, so the threshold is set and the read
       // taken inside one explicit transaction — the value
@@ -160,7 +181,6 @@ export function createStreetSource(db: StreetQueryable): StreetSource {
       // request's session. The % operator is the GIN
       // index's similarity predicate at the set limit;
       // the ORDER BY ranks by the same measure.
-      const typed = words.join(" ");
       const client = await db.connect();
       try {
         await client.query("BEGIN");

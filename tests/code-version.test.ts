@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
-import { resolveCodeVersion } from "../scripts/code-version.mjs";
+import { resolveCodeVersion, writeCodeVersion } from "../scripts/code-version.mjs";
 
 // The code-version resolver (BUG-457): the git SHA the
 // district cache carries as its deploy marker. The
@@ -83,6 +83,100 @@ describe("code-version — resolveCodeVersion", () => {
     const dir = mkdtempSync(join(tmpdir(), "code-version-"));
     try {
       expect(resolveCodeVersion({ env: { NODE_ENV: "test" }, cwd: dir, runGit: noGit })).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("code-version — writeCodeVersion (BUG-492)", () => {
+  it("a valid existing file is kept byte-identical when git is unavailable and .git is absent", () => {
+    const dir = mkdtempSync(join(tmpdir(), "code-version-"));
+    try {
+      const sha = "d".repeat(40);
+      const bytes = `${sha}\n`;
+      writeFileSync(join(dir, ".code-version"), bytes);
+      const kept = writeCodeVersion({ env: { NODE_ENV: "test" }, cwd: dir, runGit: noGit });
+      expect(kept).toBe(sha);
+      expect(readFileSync(join(dir, ".code-version"), "utf8")).toBe(bytes);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a valid existing file wins over the env override", () => {
+    const dir = mkdtempSync(join(tmpdir(), "code-version-"));
+    try {
+      const sha = "e".repeat(40);
+      writeFileSync(join(dir, ".code-version"), `${sha}\n`);
+      const kept = writeCodeVersion({
+        env: { NODE_ENV: "test", CMNH_CODE_VERSION: "f".repeat(40) },
+        cwd: dir,
+        runGit: noGit,
+      });
+      expect(kept).toBe(sha);
+      expect(readFileSync(join(dir, ".code-version"), "utf8")).toBe(`${sha}\n`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("an invalid existing file is replaced by the resolved SHA", () => {
+    const dir = mkdtempSync(join(tmpdir(), "code-version-"));
+    try {
+      writeFileSync(join(dir, ".code-version"), "not-a-sha\n");
+      const sha = "a".repeat(40);
+      const written = writeCodeVersion({
+        env: { NODE_ENV: "test", CMNH_CODE_VERSION: sha },
+        cwd: dir,
+        runGit: noGit,
+      });
+      expect(written).toBe(sha);
+      expect(readFileSync(join(dir, ".code-version"), "utf8")).toBe(`${sha}\n`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("an invalid existing file is removed when nothing resolves", () => {
+    const dir = mkdtempSync(join(tmpdir(), "code-version-"));
+    try {
+      writeFileSync(join(dir, ".code-version"), "not-a-sha\n");
+      const written = writeCodeVersion({ env: { NODE_ENV: "test" }, cwd: dir, runGit: noGit });
+      expect(written).toBeNull();
+      expect(existsSync(join(dir, ".code-version"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("an absent file resolves via git and is written", () => {
+    const dir = mkdtempSync(join(tmpdir(), "code-version-"));
+    try {
+      const sha = "b".repeat(40);
+      const written = writeCodeVersion({
+        env: { NODE_ENV: "test" },
+        cwd: dir,
+        runGit: () => `${sha}\n`,
+      });
+      expect(written).toBe(sha);
+      expect(readFileSync(join(dir, ".code-version"), "utf8")).toBe(`${sha}\n`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("an absent file resolves via the hand-parsed .git when git is unavailable", () => {
+    const dir = mkdtempSync(join(tmpdir(), "code-version-"));
+    try {
+      const gitDir = join(dir, ".git");
+      mkdirSync(join(gitDir, "refs", "heads"), { recursive: true });
+      const sha = "c".repeat(40);
+      writeFileSync(join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+      writeFileSync(join(gitDir, "refs", "heads", "main"), `${sha}\n`);
+      const written = writeCodeVersion({ env: { NODE_ENV: "test" }, cwd: dir, runGit: noGit });
+      expect(written).toBe(sha);
+      expect(readFileSync(join(dir, ".code-version"), "utf8")).toBe(`${sha}\n`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

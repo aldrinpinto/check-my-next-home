@@ -92,6 +92,33 @@ describe("database migrations", () => {
     expect(sql).toContain("ALTER TABLE picking_index ALTER COLUMN postcode SET STATISTICS 1000");
   });
 
+  it("migration 0056 gives the street-pair reads their expression indexes (BUG-491)", () => {
+    // A bare street-name search still took 4-7 s cold
+    // after the covering-index fix: the Properties
+    // pairs read ran as 15 OR arms, each a BitmapOr
+    // over the narrow prefix indexes plus a Bitmap
+    // Heap Scan — ~860 scattered heap pages — because
+    // the street match is a computed expression and
+    // OR arms force bitmap heap scans. Each expression
+    // index keys (postcode, street-norm) and carries
+    // every column the pairs read selects or filters
+    // on, so the restructured join read is answered
+    // index-only. The expression is byte-identical to
+    // STREET_NORM_SQL in lib/server/suggestions.ts,
+    // so the planner matches it.
+    const file = files.find((candidate) => candidate.startsWith("0056_"));
+    expect(file).toBeDefined();
+    const sql = readFileSync(join(migrationsDir, file!), "utf8");
+    expect(sql).toContain("CREATE INDEX IF NOT EXISTS picking_index_pairs_idx");
+    expect(sql).toContain(
+      "ON picking_index (postcode, (btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g')))) INCLUDE (street, paon, saon, town)",
+    );
+    expect(sql).toContain("CREATE INDEX IF NOT EXISTS price_paid_pairs_idx");
+    expect(sql).toContain(
+      "ON price_paid (postcode, (btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g')))) INCLUDE (street, paon, saon, locality, town)",
+    );
+  });
+
   it("migration 0001 enables PostGIS and creates all 20 shelves", () => {
     const first = files.find((file) => file.startsWith("0001_"));
     expect(first).toBeDefined();

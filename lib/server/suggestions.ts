@@ -355,8 +355,9 @@ export function createSuggestionSource(db: StreetQueryable, cacheOwner?: object)
       // words can name.
       //
       // The pairs branch runs first: it is the cheap,
-      // precise read (an indexed equality per pair —
-      // 0.78 ms live for the BUG-478 pair), and its
+      // precise read — a join against the pairs list,
+      // answered index-only from the pairs expression
+      // index (migration 0056, BUG-491) — and its
       // rows are the ones that must survive. The
       // district-wide read can still trip the 3 s
       // statement timeout on cold buffers (5,514 ms
@@ -374,7 +375,8 @@ export function createSuggestionSource(db: StreetQueryable, cacheOwner?: object)
       let readFailed = false;
       const runRead = async (
         table: "price_paid" | "picking_index",
-        where: string,
+        from: string,
+        where: string | null,
         params: unknown[],
       ) => {
         const allParams = [...params, limit];
@@ -386,7 +388,7 @@ export function createSuggestionSource(db: StreetQueryable, cacheOwner?: object)
         try {
           const { rows } = await db.query(
             `SELECT ${columns}
-               FROM ${table} WHERE ${where}
+               FROM ${from}${where ? ` WHERE ${where}` : ""}
               ORDER BY postcode, street, paon, saon LIMIT ${limitParam}`,
             allParams,
           );
@@ -397,25 +399,47 @@ export function createSuggestionSource(db: StreetQueryable, cacheOwner?: object)
         }
       };
       if (query.streetPostcodes.length > 0) {
-        const params: unknown[] = [];
-        const pairs = query.streetPostcodes.map((pair) => {
-          params.push(pair.postcode, pair.streetNorm);
-          return `(postcode = $${params.length - 1} AND ${STREET_NORM_SQL} = $${params.length})`;
+        // BUG-491 (13 Dec 2026): the pairs read joins
+        // the pairs list instead of OR'ing 15 arms.
+        // OR arms force a BitmapOr → Bitmap Heap Scan
+        // (there is no index-only bitmap scan), so a
+        // cold read fetched ~860 scattered heap pages
+        // across the two tables — 4-5 s, and over the
+        // 3 s statement timeout under load, so the
+        // Properties group silently dropped. The join
+        // lets the planner answer each pair from the
+        // pairs expression index (migration 0056)
+        // index-only. Pairs are deduped first: a row
+        // matching two pairs rows would serve twice
+        // on the picking_index side, which carries no
+        // DISTINCT. The word filter's haystack is
+        // computed from columns the index carries, so
+        // it too is evaluated from index tuples.
+        const seenPairs = new Set<string>();
+        const dedupedPairs = query.streetPostcodes.filter((pair) => {
+          const key = `${pair.postcode}|${pair.streetNorm}`;
+          if (seenPairs.has(key)) return false;
+          seenPairs.add(key);
+          return true;
         });
-        const conditions = [
-          `(${pairs.join(" OR ")})`,
-          ...propertyWordConditions(query.words, params),
-        ];
-        const where = conditions.join(" AND ");
-        await runRead("price_paid", where, params);
-        await runRead("picking_index", where, params);
+        const params: unknown[] = [];
+        const valueRows = dedupedPairs.map((pair) => {
+          params.push(pair.postcode, pair.streetNorm);
+          return `($${params.length - 1}, $${params.length})`;
+        });
+        const wordConditions = propertyWordConditions(query.words, params);
+        const where = wordConditions.length > 0 ? wordConditions.join(" AND ") : null;
+        const pairsList = `(VALUES ${valueRows.join(", ")}) AS pairs(pc, sn)`;
+        const on = `postcode = pairs.pc AND ${STREET_NORM_SQL} = pairs.sn`;
+        await runRead("price_paid", `price_paid JOIN ${pairsList} ON ${on}`, where, params);
+        await runRead("picking_index", `picking_index JOIN ${pairsList} ON ${on}`, where, params);
       }
       if (query.postcodePrefix !== null) {
         const params: unknown[] = [`${query.postcodePrefix}%`];
         const conditions = [`postcode LIKE $1`, ...propertyWordConditions(query.words, params)];
         const where = conditions.join(" AND ");
-        await runRead("price_paid", where, params);
-        await runRead("picking_index", where, params);
+        await runRead("price_paid", "price_paid", where, params);
+        await runRead("picking_index", "picking_index", where, params);
       }
       if (readFailed && filedRows.length + indexedRows.length === 0) {
         throw new Error("properties-read-failed");

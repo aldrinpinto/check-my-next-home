@@ -72,6 +72,7 @@ const SWAP_TAGS: [string, string][] = [
   ["CREATE INDEX picking_index_build_postcode_idx", "build-postcode-index"],
   ["CREATE INDEX picking_index_build_postcode_prefix_idx", "build-prefix-index"],
   ["CREATE INDEX picking_index_build_covering_idx", "build-covering-index"],
+  ["CREATE INDEX picking_index_build_pairs_idx", "build-pairs-index"],
   ["ALTER TABLE picking_index RENAME TO picking_index_retired", "retire-served"],
   ["ALTER TABLE picking_index_build RENAME TO picking_index", "promote-build"],
   ["DROP TABLE picking_index_retired", "drop-retired"],
@@ -87,6 +88,10 @@ const SWAP_TAGS: [string, string][] = [
   [
     "ALTER INDEX picking_index_build_covering_idx RENAME TO picking_index_covering_idx",
     "rename-covering-index",
+  ],
+  [
+    "ALTER INDEX picking_index_build_pairs_idx RENAME TO picking_index_pairs_idx",
+    "rename-pairs-index",
   ],
 ];
 

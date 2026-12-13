@@ -1,0 +1,59 @@
+-- Migration 0056 — expression indexes for the suggestion
+-- endpoint's street-pair reads (BUG-491, 13 Dec 2026).
+--
+-- THE DEFECT. The 13 Dec covering-index fix (0055)
+-- cured the district read, but a bare street-name
+-- search still took 4-7 s cold: for "birkdale" the
+-- Properties pairs read — the homes on the served
+-- streets, 15 (postcode, street) pairs — ran as 15 OR
+-- arms, each a BitmapOr over the narrow postcode
+-- prefix indexes followed by a Bitmap Heap Scan,
+-- ~860 scattered heap pages across the two tables
+-- (584 price_paid + 278 picking_index). Cold that is
+-- ~4-5 s, and under load it passes the suggest's 3 s
+-- statement timeout, so the Properties group silently
+-- drops (homes=0 — proven in the entry log). The
+-- covering index cannot help this read: the street
+-- match is a computed expression, and OR arms force
+-- bitmap heap scans — there is no index-only bitmap
+-- scan in Postgres.
+--
+-- THE FIX is an expression index on each of the two
+-- tables, keyed on (postcode, <street-norm
+-- expression>) and carrying every column the pairs
+-- read selects or filters on, so the restructured
+-- read — a join against the pairs
+-- (lib/server/suggestions.ts, BUG-491) — is answered
+-- index-only from a few dozen index pages. The
+-- expression is byte-identical to STREET_NORM_SQL in
+-- lib/server/suggestions.ts, so the planner matches
+-- it; the word filter's haystack is computed from
+-- columns the index carries, so it too is evaluated
+-- from index tuples.
+--
+-- THE FORM is the house form: plain CREATE INDEX
+-- inside the runner's per-migration transaction, as
+-- 0035, 0045 and 0055 wrote theirs. CREATE INDEX
+-- CONCURRENTLY cannot run inside that transaction.
+-- A plain build takes a SHARE lock on each table for
+-- its duration — reads continue; writes wait — so
+-- this migration is applied when the box is quiet.
+-- The server build of these two indexes ran
+-- CONCURRENTLY ahead of the migration, so on the play
+-- server this file is a no-op (IF NOT EXISTS); the
+-- migration is the record that keeps the indexes on
+-- every fresh database and in CI.
+--
+-- DURABILITY. price_paid survives on this migration
+-- alone: the sold-prices loader TRUNCATEs and
+-- re-inserts the table, which keeps its indexes.
+-- picking_index does NOT — the rebuild swaps in a
+-- fresh table carrying only its built indexes — so
+-- the filing code (loaders/picking-index-filing.mjs)
+-- builds the same pairs index on the build table and
+-- renames it in the swap, and the swap test pins it.
+
+CREATE INDEX IF NOT EXISTS picking_index_pairs_idx
+  ON picking_index (postcode, (btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g')))) INCLUDE (street, paon, saon, town);
+CREATE INDEX IF NOT EXISTS price_paid_pairs_idx
+  ON price_paid (postcode, (btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g')))) INCLUDE (street, paon, saon, locality, town);
