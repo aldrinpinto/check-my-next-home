@@ -145,7 +145,9 @@ test.describe("SEO pages — regression", () => {
         "A house is bricks. A home is family.",
       );
       await page.goto("/sample-report");
-      await expect(page.getByText("This is a sample report")).toBeVisible();
+      await expect(
+        page.locator(".sample-report-doc").getByText("This is a sample report"),
+      ).toBeVisible();
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("12 Willow Close");
       await page.goto("/contact");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Contact");
