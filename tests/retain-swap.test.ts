@@ -575,4 +575,26 @@ describe("the CMNH_NO_RETAIN opt-out (BUG-487)", () => {
     expect(source).toContain('const env = { ...process.env, CMNH_NO_RETAIN: "1" };');
     expect(source).not.toMatch(/const env = \{ \.\.\.process\.env \};/);
   });
+
+  it("the e2e serve script sets the opt-out on the env the served app inherits (BUG-487 round 4)", async () => {
+    // The served app is spawned from e2e/serve-e2e.mjs with
+    // env: process.env — the one runtime spawn the earlier
+    // fix-ups missed. Without the flag set on process.env
+    // before the spawn, the first runtime cold load in the
+    // regression suite leaves a landed retained copy standing
+    // and the next runtime load throws on the hold, so the
+    // sold section serves "still being gathered" and the
+    // second visit never serves the filed answer
+    // (e2e/cold.e2e.ts:330). This test guards the wiring
+    // itself: no database is involved, so it reads the serve
+    // script and asserts the flag is set on the env the app
+    // spawn inherits.
+    const source = await readFile(
+      join(dirname(fileURLToPath(import.meta.url)), "..", "e2e", "serve-e2e.mjs"),
+      "utf8",
+    );
+    expect(source).toContain('process.env.CMNH_NO_RETAIN = "1";');
+    expect(source).toContain("env: process.env,");
+    expect(source).toMatch(/process\.env\.CMNH_NO_RETAIN = "1";[\s\S]*spawn\(/);
+  });
 });

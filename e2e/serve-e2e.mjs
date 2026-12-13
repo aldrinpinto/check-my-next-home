@@ -159,6 +159,19 @@ if (process.env.E2E_GIFT_MAILER_SEAMS === "1") {
 // loads from the fixture file.
 process.env.SOLD_PRICES_FILE_DIR = join(REPO, "tests", "fixtures", "land-registry");
 
+// BUG-487 round 4: the served app runs against the same
+// throwaway fixture database as the seed, and its runtime
+// cold loads would otherwise trip on the first load's
+// landed retained copy — the first runtime cold load in the
+// regression suite leaves a landed copy standing, the next
+// runtime load throws on the hold, and the sold section
+// serves "still being gathered", so the second visit never
+// serves the filed answer (e2e/cold.e2e.ts:330). The opt-out
+// rides the env the app spawn inherits (both instances: warm
+// and forced-pending run this script). Real loads never set
+// it — production retention behaviour is unchanged.
+process.env.CMNH_NO_RETAIN = "1";
+
 const appPort = process.env.E2E_APP_PORT ?? "4173";
 
 const child = spawn(
