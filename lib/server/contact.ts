@@ -41,6 +41,7 @@
 import type { AddressQueryable } from "../address";
 import type { ContactInput } from "../contact";
 import type { ContactMailer } from "./contact-mailer";
+import { isTestData } from "./test-environment";
 
 export interface ContactStore {
   insert(input: ContactInput): Promise<{ id: number; createdAt: Date }>;
@@ -50,10 +51,10 @@ export function createDbContactStore(db: AddressQueryable): ContactStore {
   return {
     async insert(input) {
       const { rows } = await db.query(
-        `INSERT INTO contact_messages (name, email, message)
-         VALUES ($1, $2, $3)
+        `INSERT INTO contact_messages (name, email, message, is_test)
+         VALUES ($1, $2, $3, $4)
          RETURNING id, created_at`,
-        [input.name, input.email, input.message],
+        [input.name, input.email, input.message, isTestData()],
       );
       const row = rows[0];
       if (!row) throw new Error("contact insert returned no row");

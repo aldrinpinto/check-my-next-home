@@ -452,11 +452,6 @@ export interface AdminSlice {
   // the demand panel derives bought from the order
   // tables through this map instead.
   purchaseTypeByOrder: Map<string, AdminPurchaseType>;
-  // Each gift's source order test standing, for gifts
-  // whose order stands outside the period (BUG-353):
-  // the orphan branch of adminGiftCounts reads this
-  // map so the toggle applies there too.
-  giftTestByToken: Map<string, boolean>;
   // The search counting (migration 0044), read for the
   // same window.
   counting: AdminCounting;
@@ -472,8 +467,15 @@ export interface AdminSlice {
 
 export interface AdminCounting {
   checksByPostcode: { postcode: string; checks: number }[];
+  checksByPostcodeTest: { postcode: string; checks: number }[];
   checksByStreet: { label: string; checks: number }[];
+  checksByStreetTest: { label: string; checks: number }[];
   checksByType: Record<"postcode" | "street" | "wider-area", number>;
+  // The test rows, kept apart (migration 0053): the
+  // demand panel reads the real figures by default and
+  // merges these in where the test toggle includes
+  // test data.
+  checksByTypeTest: Record<"postcode" | "street" | "wider-area", number>;
   // The shelf's bought figures are NOT the demand
   // panel's source (BUG-352): historical purchase rows
   // were flagged before BUG-290's livemode rule, so
@@ -487,8 +489,11 @@ export interface AdminCounting {
 
 export const EMPTY_COUNTING: AdminCounting = {
   checksByPostcode: [],
+  checksByPostcodeTest: [],
   checksByStreet: [],
+  checksByStreetTest: [],
   checksByType: { postcode: 0, street: 0, "wider-area": 0 },
+  checksByTypeTest: { postcode: 0, street: 0, "wider-area": 0 },
   purchasesByType: { postcode: 0, street: 0, "wider-area": 0 },
   purchasesByTypeTest: { postcode: 0, street: 0, "wider-area": 0 },
 };
@@ -517,9 +522,12 @@ export interface AdminSliceInput {
   testExcluded: boolean;
 }
 
-// Does an order stand inside the slice?
+// Does an order stand inside the slice? The test
+// filter reads the order's own test-data label
+// (migration 0053), not its Stripe testOrder: a live
+// admin test is a real payment and test data both.
 export function orderInSlice(order: OrderRecord, input: AdminSliceInput): boolean {
-  if (input.testExcluded && order.testOrder) return false;
+  if (input.testExcluded && order.isTest) return false;
   if (input.kind !== "all" && adminKindOf(order) !== input.kind) return false;
   return true;
 }
@@ -529,7 +537,7 @@ function claimInSlice(
   ordersByRef: Map<string, OrderRecord>,
   input: AdminSliceInput,
 ): boolean {
-  if (input.testExcluded && claim.testOrder) return false;
+  if (input.testExcluded && claim.isTest) return false;
   if (input.kind !== "all") {
     const order = ordersByRef.get(claim.ref);
     const kind = order ? adminKindOf(order) : claim.kind;
@@ -553,7 +561,7 @@ function deliveryInSlice(
   if (input.kind !== "all" && delivery.kind !== input.kind) return false;
   if (input.testExcluded && delivery.orderRef) {
     const order = ordersByRef.get(delivery.orderRef);
-    if (order?.testOrder) return false;
+    if (order?.isTest) return false;
   }
   return true;
 }
@@ -698,6 +706,10 @@ export interface FailedPayment {
   postcode: string | null;
   homeKey: string | null;
   testOrder: boolean;
+  // The test-data label (migration 0053), from the
+  // payment event's own stamp — the test strip reads
+  // it, so a test failure never counts as a real one.
+  isTest: boolean;
   reason: string | null;
   at: Date;
 }
@@ -712,7 +724,7 @@ export function failedPayments(sliceData: AdminSlice, slice: AdminSliceInput): F
   const latest = new Map<string, PaymentEventRecord>();
   for (const event of sliceData.paymentEvents) {
     if (event.eventType !== "payment_intent.payment_failed" || !event.intentId) continue;
-    if (slice.testExcluded && event.testOrder) continue;
+    if (slice.testExcluded && event.isTest) continue;
     if (claimed.has(event.intentId) || succeeded.has(event.intentId)) continue;
     const standing = latest.get(event.intentId);
     if (!standing || event.receivedAt > standing.receivedAt) latest.set(event.intentId, event);
@@ -724,6 +736,7 @@ export function failedPayments(sliceData: AdminSlice, slice: AdminSliceInput): F
       postcode: event.postcode,
       homeKey: event.homeKey,
       testOrder: event.testOrder,
+      isTest: event.isTest,
       reason: event.failureReason,
       at: event.receivedAt,
     }))
@@ -889,6 +902,10 @@ export interface AdminOrderRow {
   deliveredLabel: string;
   giftLabel: string;
   testOrder: boolean;
+  // The test-data label (migration 0053): the table's
+  // TEST badge reads this, not testOrder — a live
+  // admin test is a real payment and test data both.
+  isTest: boolean;
   // Whether this row is a real order (its detail and
   // resend exist) or a failed payment standing in the
   // table (no order was ever taken for it).
@@ -1033,6 +1050,7 @@ export function adminOrderRows(input: {
         now,
       }),
       testOrder: order.testOrder,
+      isTest: order.isTest,
       isOrder: true,
     };
     rows.push(row);
@@ -1061,6 +1079,7 @@ export function adminOrderRows(input: {
         deliveredLabel: "—",
         giftLabel: "—",
         testOrder: failure.testOrder,
+        isTest: failure.isTest,
         isOrder: false,
       });
     }
@@ -1118,6 +1137,11 @@ const RUNG_LABELS: Record<number, string> = {
 
 export function adminDemand(input: { data: AdminSlice; slice: AdminSliceInput }): AdminDemand {
   const { data, slice } = input;
+  // The counting shelf splits test and real rows
+  // (migration 0053): the panel reads the real figures
+  // by default, and merges the test rows in where the
+  // test toggle includes test data.
+  const counting = countingForSlice(data.counting, slice.testExcluded);
   const boughtByPostcode = new Map<string, number>();
   for (const order of data.orders) {
     if (order.kind !== "paid") continue;
@@ -1125,7 +1149,7 @@ export function adminDemand(input: { data: AdminSlice; slice: AdminSliceInput })
     const key = order.postcode.trim().toUpperCase();
     boughtByPostcode.set(key, (boughtByPostcode.get(key) ?? 0) + 1);
   }
-  const postcodes = data.counting.checksByPostcode.slice(0, 5).map((row) => {
+  const postcodes = counting.checksByPostcode.slice(0, 5).map((row) => {
     const bought = boughtByPostcode.get(row.postcode.trim().toUpperCase()) ?? 0;
     return {
       postcode: row.postcode,
@@ -1156,7 +1180,7 @@ export function adminDemand(input: { data: AdminSlice; slice: AdminSliceInput })
     if (type) purchases[type] += 1;
   }
   const searchTypes = SEARCH_TYPE_ROWS.map((row) => {
-    const searches = data.counting.checksByType[row.key];
+    const searches = counting.checksByType[row.key];
     const bought = purchases[row.key];
     return {
       label: row.label,
@@ -1174,11 +1198,113 @@ export function adminDemand(input: { data: AdminSlice; slice: AdminSliceInput })
     .sort((a, b) => b.checks - a.checks);
   return {
     postcodes,
-    streets: data.counting.checksByStreet.slice(0, 5),
+    streets: counting.checksByStreet.slice(0, 5),
     searchTypes,
     nationRungs,
     failedSearches: data.events.failedSearches,
   };
+}
+
+// The counting shelf's test/real merge for the demand
+// panel (migration 0053): the shelf returns the real
+// figures in the base fields and the test figures in
+// the *Test fields. Where the test toggle excludes
+// test data the base fields stand; where it includes
+// them the two are added row by row, re-sorted so the
+// panel's top five still names the most-checked.
+function countingForSlice(
+  counting: AdminCounting,
+  testExcluded: boolean,
+): Pick<AdminCounting, "checksByPostcode" | "checksByStreet" | "checksByType"> {
+  if (testExcluded) {
+    return {
+      checksByPostcode: counting.checksByPostcode,
+      checksByStreet: counting.checksByStreet,
+      checksByType: counting.checksByType,
+    };
+  }
+  const mergeRows = <T extends { checks: number }>(
+    real: T[],
+    test: T[],
+    key: (row: T) => string,
+  ): T[] => {
+    const merged = new Map<string, T>();
+    for (const row of [...real, ...test]) {
+      const k = key(row);
+      const standing = merged.get(k);
+      merged.set(k, standing ? { ...row, checks: standing.checks + row.checks } : { ...row });
+    }
+    return [...merged.values()].sort(
+      (a, b) => b.checks - a.checks || JSON.stringify(a).localeCompare(JSON.stringify(b)),
+    );
+  };
+  return {
+    checksByPostcode: mergeRows(counting.checksByPostcode, counting.checksByPostcodeTest, (row) =>
+      row.postcode.trim().toUpperCase(),
+    ),
+    checksByStreet: mergeRows(
+      counting.checksByStreet,
+      counting.checksByStreetTest,
+      (row) => row.label,
+    ),
+    checksByType: {
+      postcode: counting.checksByType.postcode + counting.checksByTypeTest.postcode,
+      street: counting.checksByType.street + counting.checksByTypeTest.street,
+      "wider-area": counting.checksByType["wider-area"] + counting.checksByTypeTest["wider-area"],
+    },
+  };
+}
+
+// ------------------------------------------------------------------
+// The test-data strip
+// ------------------------------------------------------------------
+
+// The period's TEST figures, shown beside the real
+// ones (migration 0053): on the play site every row is
+// test data, so the real view is honestly empty there
+// and this strip is where the founder sees his own
+// testing. The kind filter still applies; the test
+// toggle does not (this strip IS the test view).
+export interface AdminTestCounts {
+  orders: number;
+  revenue: number;
+  delivered: number;
+  failedPayments: number;
+}
+
+export function adminTestCounts(input: {
+  current: AdminSlice;
+  slice: AdminSliceInput;
+}): AdminTestCounts {
+  const { current, slice } = input;
+  const testOrders = current.orders.filter(
+    (order) => order.isTest && (slice.kind === "all" || adminKindOf(order) === slice.kind),
+  );
+  // Revenue counts PAID test orders only, at the order
+  // record's own amounts — and never a fully-refunded
+  // order (BUG-349), exactly as the glance card reads
+  // the real ones.
+  const revenue = testOrders
+    .filter((order) => order.kind === "paid" && !current.refundedInFull.has(order.ref))
+    .reduce((sum, order) => sum + (order.amount ?? 0), 0);
+  // Delivered test orders: the same order-table
+  // reading as the glance card (BUG-351), over the
+  // test rows.
+  const claimsByRef = new Map(current.claims.map((claim) => [claim.ref, claim]));
+  const delivered = testOrders.filter((order) => {
+    const claim = claimsByRef.get(order.ref) ?? null;
+    return (
+      orderStatusOf({
+        order,
+        claim,
+        refundedInFull: current.refundedInFull.has(order.ref),
+      }) === "delivered"
+    );
+  }).length;
+  const failed = failedPayments(current, { ...slice, testExcluded: false }).filter(
+    (failure) => failure.isTest,
+  ).length;
+  return { orders: testOrders.length, revenue, delivered, failedPayments: failed };
 }
 
 // ------------------------------------------------------------------
@@ -1285,17 +1411,19 @@ export function adminGiftCounts(input: {
     // in the period names (an older or seeded row)
     // counts under the all-kinds and paid slices only —
     // gifts are a paid order's creature — and, while
-    // test orders are excluded, only where its source
-    // order is not a test order (BUG-353: the toggle
-    // applies to the orphan branch too, through
-    // giftTestByToken; a gift whose source cannot be
-    // resolved reads as real, per the BUG-290 rule).
+    // test orders are excluded, only where the gift
+    // itself is not test data (BUG-353: the toggle
+    // applies to the orphan branch too, through the
+    // gift's own is_test label — migration 0053 — so no
+    // source-order lookup is needed; a gift whose
+    // source cannot be resolved reads as real, per the
+    // BUG-290 rule, through its own stamp).
     const order = gift.orderRef ? ordersByRef.get(gift.orderRef) : undefined;
     if (order) {
       if (!orderInSlice(order, slice)) continue;
     } else {
       if (slice.kind !== "all" && slice.kind !== "paid") continue;
-      if (slice.testExcluded && (data.giftTestByToken.get(gift.token) ?? false)) continue;
+      if (slice.testExcluded && gift.isTest) continue;
     }
     if (gift.status === "voided") continue;
     const state = giftServedState(gift, now);
@@ -1393,6 +1521,9 @@ export function adminOrderDetail(input: {
         ]
       : []),
     ...(order.testOrder ? [{ label: "Test order", value: "Yes — a test-lane order" }] : []),
+    ...(order.isTest
+      ? [{ label: "Test data", value: "Yes — test data, excluded from the real counts" }]
+      : []),
     { label: "Order taken", value: whenLabel(order.createdAt, now) },
   ];
 

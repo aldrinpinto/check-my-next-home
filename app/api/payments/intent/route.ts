@@ -163,6 +163,16 @@ export async function POST(request: Request) {
           { gifts, orders: createDbOrderStore(pool) },
           input.giftToken,
         );
+        // Migration 0053 — the gifted claim and its
+        // order record inherit the GIFT's test-data
+        // label: a gift from a test order is a test
+        // gift, and the free report claimed from it is
+        // test data. The gift record carries the label
+        // itself, so no source-order lookup is needed;
+        // a gift that cannot be read falls back to the
+        // environment stamp at the write.
+        const gift = await gifts.getByToken(input.giftToken);
+        const isTest = gift?.isTest;
         const took = await claims.claim({
           ref: input.ref,
           kind: "gifted",
@@ -171,6 +181,7 @@ export async function POST(request: Request) {
           homeKey: input.homeKey,
           giftToken: input.giftToken,
           testOrder,
+          isTest,
         });
         if (took) {
           // The order record (M9.10): a gifted order
@@ -188,6 +199,7 @@ export async function POST(request: Request) {
               postcode: input.postcode,
               homeKey: input.homeKey,
               testOrder,
+              isTest,
             });
           } catch (error) {
             console.warn(

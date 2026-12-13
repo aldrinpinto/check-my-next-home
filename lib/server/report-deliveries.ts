@@ -31,6 +31,7 @@ import { randomBytes } from "node:crypto";
 import type { AddressQueryable } from "../address";
 import { normaliseEmail, type GiftRecord } from "../gift";
 import type { DeliveryRecord } from "../download";
+import { isTestData } from "./test-environment";
 
 // A delivery id is 24 random bytes — 32 base64url
 // characters of randomness: the link payload's public
@@ -56,6 +57,11 @@ export interface DeliveryStore {
     homeAddressLine: string;
     gift?: GiftRecord | null;
     orderRef?: string | null;
+    // The test-data label, where the caller knows it
+    // (the delivery service passes its claim's
+    // standing). Where it is absent the store stamps it
+    // from the environment (migration 0053's rule).
+    isTest?: boolean;
     now?: Date;
   }): Promise<DeliveryRecord>;
   getById(id: string): Promise<DeliveryRecord | null>;
@@ -88,6 +94,7 @@ interface DeliveryRow {
   home_address_line: string;
   gift_token: string | null;
   order_ref: string | null;
+  is_test: boolean;
   created_at: Date;
   withdrawn_at: Date | null;
   withdrawn_refund_id: string | null;
@@ -104,6 +111,7 @@ function toRecord(row: DeliveryRow): DeliveryRecord {
     homeAddressLine: row.home_address_line,
     giftToken: row.gift_token,
     orderRef: row.order_ref,
+    isTest: row.is_test,
     createdAt: new Date(row.created_at),
     withdrawnAt: row.withdrawn_at ? new Date(row.withdrawn_at) : null,
     withdrawnRefundId: row.withdrawn_refund_id,
@@ -112,7 +120,7 @@ function toRecord(row: DeliveryRow): DeliveryRecord {
 
 const COLUMNS = `id, email, kind, pdf_key, file_name, home_title,
   home_address_line, gift_token, order_ref, created_at,
-  withdrawn_at, withdrawn_refund_id`;
+  withdrawn_at, withdrawn_refund_id, is_test`;
 
 export function createDbDeliveryStore(db: AddressQueryable): DeliveryStore {
   return {
@@ -127,13 +135,14 @@ export function createDbDeliveryStore(db: AddressQueryable): DeliveryStore {
         homeAddressLine: input.homeAddressLine,
         giftToken: input.gift?.token ?? null,
         orderRef: input.orderRef ?? null,
+        isTest: input.isTest ?? isTestData(),
         createdAt: input.now ?? new Date(),
         withdrawnAt: null,
         withdrawnRefundId: null,
       };
       await db.query(
         `INSERT INTO report_deliveries (${COLUMNS})
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           record.id,
           record.email,
@@ -147,6 +156,7 @@ export function createDbDeliveryStore(db: AddressQueryable): DeliveryStore {
           record.createdAt,
           record.withdrawnAt,
           record.withdrawnRefundId,
+          record.isTest,
         ],
       );
       return record;
@@ -217,6 +227,7 @@ export function createMemoryDeliveryStore(now: () => Date = () => new Date()): D
         homeAddressLine: input.homeAddressLine,
         giftToken: input.gift?.token ?? null,
         orderRef: input.orderRef ?? null,
+        isTest: input.isTest ?? isTestData(),
         createdAt: input.now ?? now(),
         withdrawnAt: null,
         withdrawnRefundId: null,

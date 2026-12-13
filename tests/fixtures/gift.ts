@@ -23,6 +23,7 @@ export function giftRecord(overrides: Partial<GiftRecord> = {}): GiftRecord {
     claimantEmail: null,
     status: "issued",
     orderRef: "order-fixture-1",
+    isTest: false,
     issuedAt,
     expiresAt: new Date(issuedAt.getTime() + GIFT_VALIDITY_MS),
     claimedAt: null,

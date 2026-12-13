@@ -24,6 +24,7 @@ describe("search counting — the serve bumps", () => {
       postcode: "cm3 2jt",
       street: null,
       setsLastType: true,
+      isTest: false,
       now: AT,
     });
     const read = await store.readPeriod(WINDOW);
@@ -39,6 +40,7 @@ describe("search counting — the serve bumps", () => {
       postcode: "CM3 2JT",
       street: { key: "BIRKDALE RISE|HATFIELD PEVEREL", label: "Birkdale Rise, Hatfield Peverel" },
       setsLastType: true,
+      isTest: false,
       now: AT,
     });
     const read = await store.readPeriod(WINDOW);
@@ -54,6 +56,7 @@ describe("search counting — the serve bumps", () => {
       postcode: null,
       street: null,
       setsLastType: false,
+      isTest: false,
       now: AT,
     });
     const read = await store.readPeriod(WINDOW);
@@ -68,6 +71,7 @@ describe("search counting — the serve bumps", () => {
       postcode: "CM3 2JT",
       street: null,
       setsLastType: true,
+      isTest: false,
       now: new Date("2026-11-20T10:00:00.000Z"),
     });
     const read = await store.readPeriod(WINDOW);
@@ -84,9 +88,10 @@ describe("search counting — purchase attribution", () => {
       postcode: "CM3 2JT",
       street: { key: "BIRKDALE RISE|HATFIELD PEVEREL", label: "Birkdale Rise, Hatfield Peverel" },
       setsLastType: true,
+      isTest: false,
       now: AT,
     });
-    await store.notePurchase({ postcode: "CM3 2JT", testOrder: false, now: AT });
+    await store.notePurchase({ postcode: "CM3 2JT", testOrder: false, isTest: false, now: AT });
     const read = await store.readPeriod(WINDOW);
     expect(read.purchasesByType).toEqual({ postcode: 0, street: 1, "wider-area": 0 });
   });
@@ -98,6 +103,7 @@ describe("search counting — purchase attribution", () => {
       postcode: "CM3 2JT",
       street: { key: "BIRKDALE RISE|HATFIELD PEVEREL", label: "Birkdale Rise, Hatfield Peverel" },
       setsLastType: true,
+      isTest: false,
       now: AT,
     });
     await store.noteCheck({
@@ -105,10 +111,11 @@ describe("search counting — purchase attribution", () => {
       postcode: "CM3 2JT",
       street: null,
       setsLastType: false,
+      isTest: false,
       now: AT,
     });
-    await store.notePurchase({ postcode: "CM3 2JT", testOrder: false, now: AT });
-    await store.notePurchase({ postcode: "E16 1AS", testOrder: false, now: AT });
+    await store.notePurchase({ postcode: "CM3 2JT", testOrder: false, isTest: false, now: AT });
+    await store.notePurchase({ postcode: "E16 1AS", testOrder: false, isTest: false, now: AT });
     const read = await store.readPeriod(WINDOW);
     expect(read.purchasesByType.street).toBe(1);
     expect(read.purchasesByType.postcode).toBe(1);
@@ -116,7 +123,83 @@ describe("search counting — purchase attribution", () => {
 
   it("a test purchase is shelved apart, so the page can leave it out", async () => {
     const store = createMemorySearchCountingStore();
-    await store.notePurchase({ postcode: "CM3 2JT", testOrder: true, now: AT });
+    await store.notePurchase({ postcode: "CM3 2JT", testOrder: true, isTest: true, now: AT });
+    const read = await store.readPeriod(WINDOW);
+    expect(read.purchasesByType.postcode).toBe(0);
+    expect(read.purchasesByTypeTest.postcode).toBe(1);
+  });
+});
+
+describe("search counting — the test/real split (migration 0053)", () => {
+  it("a serve with no label passed stamps from the environment — test here, so it lands in the test bucket", async () => {
+    const store = createMemorySearchCountingStore();
+    await store.noteCheck({
+      type: "postcode",
+      postcode: "CM3 2JT",
+      street: null,
+      setsLastType: true,
+      now: AT,
+    });
+    const read = await store.readPeriod(WINDOW);
+    expect(read.checksByType.postcode).toBe(0);
+    expect(read.checksByTypeTest.postcode).toBe(1);
+    expect(read.checksByPostcode).toEqual([]);
+    expect(read.checksByPostcodeTest).toEqual([{ postcode: "CM3 2JT", checks: 1 }]);
+  });
+
+  it("test and real serves on the same postcode stay apart", async () => {
+    const store = createMemorySearchCountingStore();
+    await store.noteCheck({
+      type: "postcode",
+      postcode: "CM3 2JT",
+      street: null,
+      setsLastType: true,
+      isTest: false,
+      now: AT,
+    });
+    await store.noteCheck({
+      type: "postcode",
+      postcode: "CM3 2JT",
+      street: null,
+      setsLastType: true,
+      isTest: true,
+      now: AT,
+    });
+    const read = await store.readPeriod(WINDOW);
+    expect(read.checksByPostcode).toEqual([{ postcode: "CM3 2JT", checks: 1 }]);
+    expect(read.checksByPostcodeTest).toEqual([{ postcode: "CM3 2JT", checks: 1 }]);
+    expect(read.checksByType.postcode).toBe(1);
+    expect(read.checksByTypeTest.postcode).toBe(1);
+  });
+
+  it("a test purchase reads the test last-touch row and a real purchase reads the real one", async () => {
+    const store = createMemorySearchCountingStore();
+    await store.noteCheck({
+      type: "street",
+      postcode: "CM3 2JT",
+      street: { key: "BIRKDALE RISE|HATFIELD PEVEREL", label: "Birkdale Rise, Hatfield Peverel" },
+      setsLastType: true,
+      isTest: true,
+      now: AT,
+    });
+    await store.noteCheck({
+      type: "postcode",
+      postcode: "CM3 2JT",
+      street: null,
+      setsLastType: true,
+      isTest: false,
+      now: AT,
+    });
+    await store.notePurchase({ postcode: "CM3 2JT", testOrder: true, isTest: true, now: AT });
+    await store.notePurchase({ postcode: "CM3 2JT", testOrder: false, isTest: false, now: AT });
+    const read = await store.readPeriod(WINDOW);
+    expect(read.purchasesByTypeTest.street).toBe(1);
+    expect(read.purchasesByType.postcode).toBe(1);
+  });
+
+  it("a live admin test purchase — a real payment, test data — lands in the test bucket", async () => {
+    const store = createMemorySearchCountingStore();
+    await store.notePurchase({ postcode: "CM3 2JT", testOrder: false, isTest: true, now: AT });
     const read = await store.readPeriod(WINDOW);
     expect(read.purchasesByType.postcode).toBe(0);
     expect(read.purchasesByTypeTest.postcode).toBe(1);

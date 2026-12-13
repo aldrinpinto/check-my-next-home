@@ -53,6 +53,7 @@ function order(overrides: Partial<OrderRecord> = {}): OrderRecord {
     deliveryId: null,
     refundStatus: "none",
     testOrder: false,
+    isTest: false,
     saleAlertSentAt: null,
     failureNoticeSentAt: null,
     createdAt: AT("2026-11-23T09:12:00.000Z"),
@@ -70,6 +71,7 @@ function claim(overrides: Partial<FulfilmentClaim> = {}): FulfilmentClaim {
     homeKey: "19||BIRKDALE RISE",
     giftToken: null,
     testOrder: false,
+    isTest: false,
     status: "fulfilled",
     deliveryId: "d1",
     mailSent: true,
@@ -92,6 +94,7 @@ function delivery(overrides: Partial<DeliveryRecord> = {}): DeliveryRecord {
     homeAddressLine: "19 Birkdale Rise, Hatfield Peverel CM3 2JT",
     giftToken: null,
     orderRef: "pi_1",
+    isTest: false,
     createdAt: AT("2026-11-23T09:13:00.000Z"),
     withdrawnAt: null,
     withdrawnRefundId: null,
@@ -106,6 +109,7 @@ function gift(overrides: Partial<GiftRecord> = {}): GiftRecord {
     claimantEmail: null,
     status: "issued",
     orderRef: "pi_1",
+    isTest: false,
     issuedAt: AT("2026-11-23T09:13:00.000Z"),
     expiresAt: AT("2026-12-23T09:13:00.000Z"),
     claimedAt: null,
@@ -128,6 +132,7 @@ function refund(overrides: Partial<PaymentRefund> = {}): PaymentRefund {
     status: "succeeded",
     livemode: true,
     testOrder: false,
+    isTest: false,
     unmatched: false,
     consequencesApplied: true,
     consequencesAppliedAt: AT("2026-11-23T10:00:00.000Z"),
@@ -150,6 +155,7 @@ function paymentEvent(overrides: Partial<PaymentEventRecord> = {}): PaymentEvent
     homeKey: "7||BIRKDALE RISE",
     livemode: true,
     testOrder: false,
+    isTest: false,
     failureReason: "Your card was declined.",
     receivedAt: AT("2026-11-22T21:44:00.000Z"),
     ...overrides,
@@ -177,7 +183,6 @@ function slice(overrides: Partial<AdminSlice> = {}): AdminSlice {
     refundedInFull: new Set(),
     giftByOrder: new Map(),
     purchaseTypeByOrder: new Map(),
-    giftTestByToken: new Map(),
     counting: EMPTY_COUNTING,
     checksByNationRung: [],
     pageErrors: [],
@@ -359,7 +364,7 @@ describe("admin — failed payments", () => {
   });
 
   it("a test failure is left out while test orders are excluded", () => {
-    const data = slice({ paymentEvents: [paymentEvent({ testOrder: true })] });
+    const data = slice({ paymentEvents: [paymentEvent({ testOrder: true, isTest: true })] });
     expect(failedPayments(data, ALL)).toHaveLength(0);
     expect(failedPayments(data, { ...ALL, testExcluded: false })).toHaveLength(1);
   });
@@ -485,8 +490,11 @@ describe("admin — the orders table", () => {
 
   it("the status filter and the search narrow the rows; a test order is out by default", () => {
     const data = slice({
-      orders: [order(), order({ ref: "pi_2", testOrder: true, email: "testlane@example.co.uk" })],
-      claims: [claim(), claim({ ref: "pi_2", testOrder: true })],
+      orders: [
+        order(),
+        order({ ref: "pi_2", testOrder: true, isTest: true, email: "testlane@example.co.uk" }),
+      ],
+      claims: [claim(), claim({ ref: "pi_2", testOrder: true, isTest: true })],
       deliveries: [delivery(), delivery({ id: "d2", orderRef: "pi_2" })],
     });
     const base = { data, slice: ALL, now: NOW };
@@ -523,15 +531,18 @@ describe("admin — the orders table", () => {
 describe("admin — where people are looking", () => {
   it("derives bought by search type from the order tables, and ignores the counting shelf's bought figures", () => {
     const data = slice({
-      orders: [order(), order({ ref: "pi_2", testOrder: true })],
+      orders: [order(), order({ ref: "pi_2", testOrder: true, isTest: true })],
       purchaseTypeByOrder: new Map([
         ["pi_1", "postcode"],
         ["pi_2", "postcode"],
       ]),
       counting: {
         checksByPostcode: [{ postcode: "CM3 2JT", checks: 4 }],
+        checksByPostcodeTest: [],
         checksByStreet: [{ label: "Birkdale Rise, Hatfield Peverel", checks: 3 }],
+        checksByStreetTest: [],
         checksByType: { postcode: 10, street: 3, "wider-area": 2 },
+        checksByTypeTest: { postcode: 0, street: 0, "wider-area": 0 },
         // Deliberately wrong: the panel must not read
         // these (BUG-352 — the shelf carries historical
         // rows flagged before BUG-290's livemode rule).
@@ -643,10 +654,9 @@ describe("admin — gifts", () => {
   it("an orphan gift from a test order is out while test orders are excluded; an unresolvable source still counts", () => {
     const data = slice({
       gifts: [
-        gift({ token: "tok_orphan", orderRef: "pi_old" }),
+        gift({ token: "tok_orphan", orderRef: "pi_old", isTest: true }),
         gift({ token: "tok_ghost", orderRef: "pi_gone" }),
       ],
-      giftTestByToken: new Map([["tok_orphan", true]]),
     });
     expect(adminGiftCounts({ data, slice: ALL, now: NOW })).toEqual({
       issued: 1,

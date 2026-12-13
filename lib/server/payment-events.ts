@@ -26,6 +26,7 @@
 
 import type { AddressQueryable } from "../address";
 import { normaliseEmail } from "../gift";
+import { isTestData } from "./test-environment";
 
 export interface PaymentEventRecord {
   eventType: string;
@@ -36,6 +37,11 @@ export interface PaymentEventRecord {
   homeKey: string | null;
   livemode: boolean | null;
   testOrder: boolean;
+  // The test-data label (migration 0053), stamped from
+  // the environment at the write — play stamps test,
+  // live stamps real. Distinct from testOrder (the
+  // payment's Stripe mode, above).
+  isTest: boolean;
   // The provider's own words for a failed payment
   // (migration 0044, M9.11): read off the verified
   // event's object by the translator and kept here so
@@ -56,6 +62,10 @@ export interface PaymentEventLog {
     homeKey: string | null;
     livemode: boolean | null;
     testOrder: boolean;
+    // The test-data label, where the caller knows it;
+    // where it is absent the store stamps it from the
+    // environment (migration 0053's rule).
+    isTest?: boolean;
     failureReason?: string | null;
     now?: Date;
   }): Promise<PaymentEventRecord>;
@@ -82,6 +92,7 @@ interface PaymentEventRow {
   home_key: string | null;
   livemode: boolean | null;
   test_order: boolean;
+  is_test: boolean;
   failure_reason: string | null;
   received_at: Date;
 }
@@ -96,13 +107,14 @@ function toRecord(row: PaymentEventRow): PaymentEventRecord {
     homeKey: row.home_key,
     livemode: row.livemode,
     testOrder: row.test_order,
+    isTest: row.is_test,
     failureReason: row.failure_reason,
     receivedAt: new Date(row.received_at),
   };
 }
 
 const COLUMNS = `event_type, intent_id, status, email, postcode, home_key,
-  livemode, test_order, failure_reason, received_at`;
+  livemode, test_order, failure_reason, received_at, is_test`;
 
 export function createDbPaymentEventLog(db: AddressQueryable): PaymentEventLog {
   return {
@@ -116,12 +128,13 @@ export function createDbPaymentEventLog(db: AddressQueryable): PaymentEventLog {
         homeKey: input.homeKey,
         livemode: input.livemode,
         testOrder: input.testOrder,
+        isTest: input.isTest ?? isTestData(),
         failureReason: input.failureReason ?? null,
         receivedAt: input.now ?? new Date(),
       };
       const { rows } = await db.query(
         `INSERT INTO payment_events (${COLUMNS})
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING ${COLUMNS}`,
         [
           record.eventType,
@@ -134,6 +147,7 @@ export function createDbPaymentEventLog(db: AddressQueryable): PaymentEventLog {
           record.testOrder,
           record.failureReason,
           record.receivedAt,
+          record.isTest,
         ],
       );
       return toRecord((rows as unknown as PaymentEventRow[])[0]);
@@ -185,6 +199,7 @@ export function createMemoryPaymentEventLog(): PaymentEventLog & {
         homeKey: input.homeKey,
         livemode: input.livemode,
         testOrder: input.testOrder,
+        isTest: input.isTest ?? isTestData(),
         failureReason: input.failureReason ?? null,
         receivedAt: input.now ?? new Date(),
       };

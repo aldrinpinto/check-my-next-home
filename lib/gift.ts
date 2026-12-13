@@ -90,6 +90,11 @@ export interface GiftRecord {
   // traced to (and voided with) its order at M9.8. Null
   // until M9.6 wires issuance.
   orderRef: string | null;
+  // The test-data label (migration 0053): a gift from a
+  // test order is a test gift — stamped at issue from
+  // the delivery's own standing, and inherited by the
+  // free report claimed from it.
+  isTest: boolean;
   issuedAt: Date;
   expiresAt: Date;
   claimedAt: Date | null;

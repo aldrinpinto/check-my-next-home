@@ -58,6 +58,7 @@ import type { FulfilmentClaimStore } from "./fulfilment";
 import type { GiftStore } from "./gifts";
 import { PAYMENT_CURRENCY } from "./payments";
 import type { DeliveryStore } from "./report-deliveries";
+import { isTestData } from "./test-environment";
 
 // ----------------------------------------------------------------
 // The refund record
@@ -81,6 +82,12 @@ export interface PaymentRefund {
   status: string;
   livemode: boolean | null;
   testOrder: boolean;
+  // The test-data label (migration 0053): a refund of a
+  // test order is a test refund — stamped at first
+  // hearing from its order's claim where it stands,
+  // else from the environment. It never moves on later
+  // news (foldEvent keeps the first hearing's stamp).
+  isTest: boolean;
   // No order of ours stands behind this refund.
   unmatched: boolean;
   // The completed-full-refund consequences have been
@@ -115,6 +122,11 @@ export interface RefundEventInput {
   // guessed from the refund object, which carries no
   // metadata of ours.
   testOrder: boolean;
+  // The test-data label, where the caller knows it
+  // (the webhook passes its order claim's standing).
+  // Where it is absent the store stamps it from the
+  // environment (migration 0053's rule).
+  isTest?: boolean;
   now: Date;
 }
 
@@ -198,6 +210,7 @@ function foldEvent(existing: PaymentRefund | null, input: RefundEventInput): Pay
       status: input.status ?? "pending",
       livemode: input.livemode,
       testOrder: input.testOrder,
+      isTest: input.isTest ?? isTestData(),
       unmatched: input.paymentRef === null,
       consequencesApplied: false,
       consequencesAppliedAt: null,
@@ -238,6 +251,7 @@ interface RefundRow {
   status: string;
   livemode: boolean | null;
   test_order: boolean;
+  is_test: boolean;
   unmatched: boolean;
   consequences_applied: boolean;
   consequences_applied_at: Date | null;
@@ -258,6 +272,7 @@ function toRefund(row: RefundRow): PaymentRefund {
     status: row.status,
     livemode: row.livemode,
     testOrder: row.test_order,
+    isTest: row.is_test,
     unmatched: row.unmatched,
     consequencesApplied: row.consequences_applied,
     consequencesAppliedAt: row.consequences_applied_at
@@ -274,7 +289,7 @@ function toRefund(row: RefundRow): PaymentRefund {
 const REFUND_COLUMNS = `refund_id, payment_ref, charge_ref, amount, currency,
   status, livemode, test_order, unmatched, consequences_applied,
   consequences_applied_at, gift_consequence, needs_attention,
-  provider_created_at, first_heard_at, updated_at`;
+  provider_created_at, first_heard_at, updated_at, is_test`;
 
 export function createDbRefundStore(db: AddressQueryable): RefundStore {
   async function getByRefundId(refundId: string): Promise<PaymentRefund | null> {
@@ -293,7 +308,7 @@ export function createDbRefundStore(db: AddressQueryable): RefundStore {
       if (!existing) {
         await db.query(
           `INSERT INTO payment_refunds (${REFUND_COLUMNS})
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
           [
             record.refundId,
             record.paymentRef,
@@ -311,6 +326,7 @@ export function createDbRefundStore(db: AddressQueryable): RefundStore {
             record.providerCreatedAt,
             record.firstHeardAt,
             record.updatedAt,
+            record.isTest,
           ],
         );
         return record;
@@ -319,7 +335,8 @@ export function createDbRefundStore(db: AddressQueryable): RefundStore {
         `UPDATE payment_refunds
             SET payment_ref = $2, charge_ref = $3, amount = $4, currency = $5,
                 status = $6, livemode = $7, test_order = $8, unmatched = $9,
-                needs_attention = $10, provider_created_at = $11, updated_at = $12
+                needs_attention = $10, provider_created_at = $11, is_test = $12,
+                updated_at = $13
           WHERE refund_id = $1`,
         [
           record.refundId,
@@ -333,6 +350,7 @@ export function createDbRefundStore(db: AddressQueryable): RefundStore {
           record.unmatched,
           record.needsAttention,
           record.providerCreatedAt,
+          record.isTest,
           record.updatedAt,
         ],
       );

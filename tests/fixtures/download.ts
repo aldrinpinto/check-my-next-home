@@ -40,6 +40,7 @@ export function deliveryRecord(overrides: Partial<DeliveryRecord> = {}): Deliver
     homeAddressLine: DOWNLOAD_HOME_ADDRESS_LINE,
     giftToken: null,
     orderRef: "order-fixture-1",
+    isTest: false,
     createdAt: DOWNLOAD_NOW,
     withdrawnAt: null,
     withdrawnRefundId: null,

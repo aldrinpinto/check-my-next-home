@@ -62,6 +62,7 @@ import {
 import type { FulfilmentClaimStore } from "./fulfilment";
 import type { AddressQueryable } from "../address";
 import { recordJourneyEvent } from "./journey-events";
+import { isTestData } from "./test-environment";
 
 export type GiftJourneySink = (event: "gift_claimed" | "gift_redeemed") => void;
 
@@ -83,7 +84,16 @@ export interface GiftStore {
   // Create an Issued gift for a buyer. Emails are
   // normalised here as at every write. `now` is
   // injectable for tests; production passes nothing.
-  issue(input: { buyerEmail: string; orderRef?: string | null; now?: Date }): Promise<GiftRecord>;
+  issue(input: {
+    buyerEmail: string;
+    orderRef?: string | null;
+    // The test-data label, where the caller knows it
+    // (the delivery passes its claim's standing). Where
+    // it is absent the store stamps it from the
+    // environment (migration 0053's rule).
+    isTest?: boolean;
+    now?: Date;
+  }): Promise<GiftRecord>;
   getByToken(token: string): Promise<GiftRecord | null>;
   // (Re)start the pending confirmation: replaces any
   // earlier pending wholesale, so only the latest
@@ -231,6 +241,7 @@ interface GiftRow {
   pending_email: string | null;
   pending_token: string | null;
   pending_sent_at: Date | null;
+  is_test: boolean;
 }
 
 function toRecord(row: GiftRow): GiftRecord {
@@ -240,6 +251,7 @@ function toRecord(row: GiftRow): GiftRecord {
     claimantEmail: row.claimant_email,
     status: row.status,
     orderRef: row.order_ref,
+    isTest: row.is_test,
     issuedAt: new Date(row.issued_at),
     expiresAt: new Date(row.expires_at),
     claimedAt: row.claimed_at ? new Date(row.claimed_at) : null,
@@ -253,7 +265,7 @@ function toRecord(row: GiftRow): GiftRecord {
 
 const COLUMNS = `token, buyer_email, claimant_email, status, order_ref,
   issued_at, expires_at, claimed_at, redeemed_at, voided_at,
-  pending_email, pending_token, pending_sent_at`;
+  pending_email, pending_token, pending_sent_at, is_test`;
 
 export function createDbGiftStore(db: AddressQueryable, sink?: GiftJourneySink): GiftStore {
   const journeySink: GiftJourneySink =
@@ -276,6 +288,7 @@ export function createDbGiftStore(db: AddressQueryable, sink?: GiftJourneySink):
         claimantEmail: null,
         status: "issued",
         orderRef: input.orderRef ?? null,
+        isTest: input.isTest ?? isTestData(),
         issuedAt: now,
         expiresAt: new Date(now.getTime() + GIFT_VALIDITY_MS),
         claimedAt: null,
@@ -287,7 +300,7 @@ export function createDbGiftStore(db: AddressQueryable, sink?: GiftJourneySink):
       };
       await db.query(
         `INSERT INTO gift_tokens (${COLUMNS})
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [
           record.token,
           record.buyerEmail,
@@ -302,6 +315,7 @@ export function createDbGiftStore(db: AddressQueryable, sink?: GiftJourneySink):
           record.pendingEmail,
           record.pendingToken,
           record.pendingSentAt,
+          record.isTest,
         ],
       );
       return record;
@@ -460,6 +474,7 @@ export function createMemoryGiftStore(
         claimantEmail: null,
         status: "issued",
         orderRef: input.orderRef ?? null,
+        isTest: input.isTest ?? isTestData(),
         issuedAt: at,
         expiresAt: new Date(at.getTime() + GIFT_VALIDITY_MS),
         claimedAt: null,

@@ -24,6 +24,7 @@ import { randomBytes } from "node:crypto";
 
 import type { AddressQueryable, LoadedAddressParts } from "../address";
 import { logEntry } from "./entry-log";
+import { isTestData } from "./test-environment";
 
 // The founder-ruled lifetime: 24 hours from the pick.
 export const RESOLVE_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
@@ -72,8 +73,16 @@ export function createDbResolveRecordStore(db: AddressQueryable): ResolveRecordS
       // ago leave with this write.
       await db.query("DELETE FROM resolve_records WHERE expires_at <= now()");
       await db.query(
-        "INSERT INTO resolve_records (token, postcode, parts, udprn, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)",
-        [token, input.postcode, JSON.stringify(input.parts), input.udprn, now, expiresAt],
+        "INSERT INTO resolve_records (token, postcode, parts, udprn, created_at, expires_at, is_test) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        [
+          token,
+          input.postcode,
+          JSON.stringify(input.parts),
+          input.udprn,
+          now,
+          expiresAt,
+          isTestData(),
+        ],
       );
       return {
         token,

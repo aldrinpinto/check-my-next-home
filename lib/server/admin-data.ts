@@ -29,7 +29,7 @@ import { attachPageErrorDetail } from "../admin";
 import type { GiftRecord } from "../gift";
 import { getDbPool } from "./db";
 import { createDbFulfilmentClaimStore, type FulfilmentClaimStore } from "./fulfilment";
-import { createDbGiftStore, giftSourceTestOrder, type GiftStore } from "./gifts";
+import { createDbGiftStore, type GiftStore } from "./gifts";
 import {
   findOrders,
   ownerResendOrder,
@@ -195,9 +195,9 @@ export async function readAdminSlice(
   // Each paid order's search type (BUG-352): one read
   // of the purchase rows for its postcode and hour
   // bucket (the previous hour as a boundary fallback),
-  // preferring the counter matching the order's own
-  // test standing — so the demand panel derives bought
-  // from the order tables, never the counting shelf.
+  // matching the order's own test-data label — so the
+  // demand panel derives bought from the order tables,
+  // never the counting shelf.
   const purchaseTypeByOrder = new Map<string, AdminPurchaseType>();
   for (const order of orders) {
     if (order.kind !== "paid") continue;
@@ -206,33 +206,14 @@ export async function readAdminSlice(
     const { rows } = await deps.pool.query(
       `SELECT search_type, count AS n FROM search_counts
           WHERE postcode = $1 AND bucket IN ($2, $3) AND counter IN ('purchase', 'purchase-test')
-          ORDER BY CASE WHEN counter = $4 THEN 0 ELSE 1 END, bucket DESC, n DESC LIMIT 1`,
-      [
-        order.postcode.trim().toUpperCase(),
-        hour,
-        prevHour,
-        order.testOrder ? "purchase-test" : "purchase",
-      ],
+            AND is_test = $4
+          ORDER BY bucket DESC, n DESC LIMIT 1`,
+      [order.postcode.trim().toUpperCase(), hour, prevHour, order.isTest],
     );
     const type = (rows[0] as unknown as { search_type: string } | undefined)?.search_type;
     if (type === "postcode" || type === "street" || type === "wider-area") {
       purchaseTypeByOrder.set(order.ref, type);
     }
-  }
-
-  // Each orphan gift's source order test standing
-  // (BUG-353): only for gifts whose order stands
-  // outside the period — the composition already sees
-  // the in-period orders. An unresolvable source reads
-  // as real, per the BUG-290 rule, and gets no entry.
-  const orderRefs = new Set(orders.map((order) => order.ref));
-  const giftTestByToken = new Map<string, boolean>();
-  for (const gift of gifts) {
-    if (!gift.orderRef || orderRefs.has(gift.orderRef)) continue;
-    giftTestByToken.set(
-      gift.token,
-      await giftSourceTestOrder({ gifts: deps.gifts, orders: deps.orders }, gift.token),
-    );
   }
 
   // The completed-full-refund standing, read through
@@ -259,7 +240,6 @@ export async function readAdminSlice(
     refundsByPayment,
     giftByOrder,
     purchaseTypeByOrder,
-    giftTestByToken,
     refundedInFull,
     counting,
     checksByNationRung: (

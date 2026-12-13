@@ -38,6 +38,7 @@
 import type { AddressQueryable } from "../address";
 import { canonicalEmail, normaliseEmail } from "../gift";
 import type { FulfilmentKind } from "./fulfilment";
+import { isTestData } from "./test-environment";
 
 export interface OrderRecord {
   // The claim's reference — the order's key.
@@ -58,6 +59,14 @@ export interface OrderRecord {
   deliveryId: string | null;
   refundStatus: string;
   testOrder: boolean;
+  // The test-data label (migration 0053): whether this
+  // order is test data. Stamped by the site from its
+  // own environment at the write — play stamps test,
+  // live stamps real except an admin test. Distinct
+  // from testOrder (Stripe's payment mode, above):
+  // they agree on play and on a real live order, and
+  // differ for a live admin test.
+  isTest: boolean;
   saleAlertSentAt: Date | null;
   failureNoticeSentAt: Date | null;
   createdAt: Date;
@@ -73,6 +82,11 @@ export interface DeliveryLogEntry {
   kind: DeliveryLogKind;
   sent: boolean;
   detail: string | null;
+  // The test-data label (migration 0053), stamped from
+  // the environment at the write — the log is per-order
+  // audit, never counted, so the environment stamp
+  // stands (a live admin test's log rows read real).
+  isTest: boolean;
   createdAt: Date;
 }
 
@@ -92,6 +106,11 @@ export interface OrderStore {
     consentTick?: boolean | null;
     consentTimestamp?: string | null;
     testOrder?: boolean;
+    // The test-data label, where the caller knows it
+    // (a gifted claim inherits its gift's standing).
+    // Where it is absent the store stamps it from the
+    // environment (migration 0053's rule).
+    isTest?: boolean;
     now?: Date;
   }): Promise<OrderRecord>;
   getByRef(ref: string): Promise<OrderRecord | null>;
@@ -166,6 +185,7 @@ interface OrderRow {
   delivery_id: string | null;
   refund_status: string;
   test_order: boolean;
+  is_test: boolean;
   sale_alert_sent_at: Date | null;
   failure_notice_sent_at: Date | null;
   created_at: Date;
@@ -187,6 +207,7 @@ function toOrder(row: OrderRow): OrderRecord {
     deliveryId: row.delivery_id,
     refundStatus: row.refund_status,
     testOrder: row.test_order,
+    isTest: row.is_test,
     saleAlertSentAt: row.sale_alert_sent_at ? new Date(row.sale_alert_sent_at) : null,
     failureNoticeSentAt: row.failure_notice_sent_at ? new Date(row.failure_notice_sent_at) : null,
     createdAt: new Date(row.created_at),
@@ -196,7 +217,8 @@ function toOrder(row: OrderRow): OrderRecord {
 
 const ORDER_COLUMNS = `ref, kind, email, postcode, home_key, amount, currency,
   provider_ref, consent_tick, consent_timestamp, delivery_id, refund_status,
-  test_order, sale_alert_sent_at, failure_notice_sent_at, created_at, updated_at`;
+  test_order, sale_alert_sent_at, failure_notice_sent_at, created_at, updated_at,
+  is_test`;
 
 interface LogRow {
   id: number;
@@ -205,6 +227,7 @@ interface LogRow {
   kind: DeliveryLogKind;
   sent: boolean;
   detail: string | null;
+  is_test: boolean;
   created_at: Date;
 }
 
@@ -216,11 +239,12 @@ function toLogEntry(row: LogRow): DeliveryLogEntry {
     kind: row.kind,
     sent: row.sent,
     detail: row.detail,
+    isTest: row.is_test,
     createdAt: new Date(row.created_at),
   };
 }
 
-const LOG_COLUMNS = `id, order_ref, delivery_id, kind, sent, detail, created_at`;
+const LOG_COLUMNS = `id, order_ref, delivery_id, kind, sent, detail, is_test, created_at`;
 
 function normalisePostcode(postcode: string): string {
   return postcode.trim().toUpperCase();
@@ -238,7 +262,7 @@ export function createDbOrderStore(db: AddressQueryable): OrderStore {
       const now = input.now ?? new Date();
       await db.query(
         `INSERT INTO orders (${ORDER_COLUMNS})
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, 'none', $11, NULL, NULL, $12, $12)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, 'none', $11, NULL, NULL, $12, $12, $13)
          ON CONFLICT (ref) DO NOTHING`,
         [
           input.ref,
@@ -253,6 +277,7 @@ export function createDbOrderStore(db: AddressQueryable): OrderStore {
           input.consentTimestamp ?? null,
           input.testOrder ?? false,
           now,
+          input.isTest ?? isTestData(),
         ],
       );
       const record = await getByRef(input.ref);
@@ -329,7 +354,7 @@ export function createDbOrderStore(db: AddressQueryable): OrderStore {
       const { rows } = await db.query(
         `SELECT o.ref, o.kind, o.email, o.postcode, o.home_key, o.amount,
                 o.currency, o.provider_ref, o.consent_tick, o.consent_timestamp,
-                o.delivery_id, o.refund_status, o.test_order,
+                o.delivery_id, o.refund_status, o.test_order, o.is_test,
                 o.sale_alert_sent_at, o.failure_notice_sent_at,
                 o.created_at, o.updated_at
            FROM orders o
@@ -372,8 +397,8 @@ export function createDbOrderStore(db: AddressQueryable): OrderStore {
 
     async logDelivery(input) {
       const { rows } = await db.query(
-        `INSERT INTO order_delivery_log (order_ref, delivery_id, kind, sent, detail, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO order_delivery_log (order_ref, delivery_id, kind, sent, detail, created_at, is_test)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING ${LOG_COLUMNS}`,
         [
           input.orderRef,
@@ -382,6 +407,7 @@ export function createDbOrderStore(db: AddressQueryable): OrderStore {
           input.sent,
           input.detail ?? null,
           input.now ?? new Date(),
+          isTestData(),
         ],
       );
       return toLogEntry((rows as unknown as LogRow[])[0]);
@@ -429,6 +455,7 @@ export function createMemoryOrderStore(): OrderStore & {
         deliveryId: null,
         refundStatus: "none",
         testOrder: input.testOrder ?? false,
+        isTest: input.isTest ?? isTestData(),
         saleAlertSentAt: null,
         failureNoticeSentAt: null,
         createdAt: now,
@@ -512,6 +539,7 @@ export function createMemoryOrderStore(): OrderStore & {
         kind: input.kind,
         sent: input.sent,
         detail: input.detail ?? null,
+        isTest: isTestData(),
         createdAt: input.now ?? new Date(),
       };
       log.push(entry);

@@ -46,6 +46,7 @@ import type { AddressQueryable } from "../address";
 import { DOWNLOAD_EMAIL_FOOTER_LINE } from "../download";
 import { EMAIL_SERIF, designedEmailHtml, emailFooterHtml } from "../email-shell";
 import { envValue } from "./env";
+import { isTestData } from "./test-environment";
 import {
   assertJourneyEventSafe,
   browserClassOf,
@@ -64,8 +65,8 @@ export type RecordOutcome = "recorded" | "duplicate" | "dropped";
 const INSERT_SQL = `
   INSERT INTO journey_events
     (event, surface, route_pattern, rung, nation, sections, states,
-     error_name, error_message, browser_class, dedupe_key, details)
-  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     error_name, error_message, browser_class, dedupe_key, details, is_test)
+  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
   ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
   RETURNING id`;
 
@@ -83,6 +84,10 @@ function insertParams(input: JourneyEventInput): unknown[] {
     input.browserClass ?? null,
     input.dedupeKey ?? null,
     JSON.stringify(input.details ?? {}),
+    // The test-data label (migration 0053), stamped
+    // from the environment at the write — the recorder
+    // is the one write site, so no caller passes it.
+    isTestData(),
   ];
 }
 
@@ -276,14 +281,21 @@ export async function recordPageError(
       reason = "spike";
     }
 
+    // The alert fingerprint's test-data label
+    // (migration 0053): the environment of the
+    // fingerprint's FIRST occurrence. The fingerprint is
+    // environment-agnostic by design — a test error and
+    // a real error with the same name and route share
+    // one fingerprint row — so later occurrences in the
+    // other environment do not flip it.
     await db.query(
       `INSERT INTO journey_event_alerts
-         (fingerprint, event, error_name, route_pattern, total_count, last_seen_at)
-       VALUES ($1, 'page_error', $2, $3, 1, now())
+         (fingerprint, event, error_name, route_pattern, total_count, last_seen_at, is_test)
+       VALUES ($1, 'page_error', $2, $3, 1, now(), $4)
        ON CONFLICT (fingerprint) DO UPDATE
          SET total_count = journey_event_alerts.total_count + 1,
              last_seen_at = now()`,
-      [fingerprint, errorName, routePattern],
+      [fingerprint, errorName, routePattern, isTestData()],
     );
 
     if (reason) {

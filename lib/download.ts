@@ -116,6 +116,10 @@ export interface DeliveryRecord {
   // M9's order record id, carried so a delivery can be
   // traced to its order. Null until M9 wires delivery.
   orderRef: string | null;
+  // The test-data label (migration 0053), inherited
+  // from the claim the delivery fulfils — a test
+  // claim's delivery is a test delivery.
+  isTest: boolean;
   createdAt: Date;
   // The WITHDRAWN standing (M9.8): set when the order
   // behind this delivery was refunded in full. The row

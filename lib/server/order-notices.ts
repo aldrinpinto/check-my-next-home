@@ -157,6 +157,11 @@ export function createOrderNotices(deps: OrderNoticesDeps): OrderNotices {
       currency: claim.kind === "paid" ? PAYMENT_CURRENCY : null,
       providerRef: claim.kind === "paid" ? claim.ref : null,
       testOrder: claim.testOrder,
+      // The backfilled record inherits the claim's
+      // test-data label (migration 0053) — the claim
+      // is the authority, not the environment at
+      // backfill time.
+      isTest: claim.isTest,
       now: claim.claimedAt,
     });
   }

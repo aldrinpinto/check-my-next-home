@@ -42,9 +42,12 @@
 //     ('purchase-test'), so the admin page's test
 //     toggle keeps the founder's own testing out of
 //     the bought numbers exactly as it does for
-//     orders. Checks carry no test split — a check
-//     serve cannot know, the same stated limit the
-//     journey events carry (plan section 3.4).
+//     orders. Checks carry a test split since
+//     migration 0053 (the is_test label joins the
+//     upsert key, so test and real checks are
+//     separate rows): a check serve knows its own
+//     environment, which supersedes the earlier
+//     stated limit that a serve cannot know.
 //
 // The seam in the house pattern: an interface, a
 // database implementation, and an in-memory
@@ -56,6 +59,7 @@
 import type { AddressQueryable } from "../address";
 import type { AdminCounting } from "../admin";
 import { getDbPool } from "./db";
+import { isTestData } from "./test-environment";
 
 export type SearchType = "postcode" | "street" | "wider-area";
 
@@ -76,11 +80,24 @@ export interface SearchCountingStore {
     // at an earlier serve or a pick the counting does
     // not follow).
     setsLastType: boolean;
+    // The test-data label, where the caller knows it.
+    // Where it is absent the store stamps it from the
+    // environment (migration 0053's rule).
+    isTest?: boolean;
     now?: Date;
   }): Promise<void>;
   // A paid claim: one purchase under its postcode,
   // attributed by the last-touch shelf.
-  notePurchase(input: { postcode: string; testOrder: boolean; now?: Date }): Promise<void>;
+  notePurchase(input: {
+    postcode: string;
+    testOrder: boolean;
+    // The test-data label, where the caller knows it
+    // (a live admin test purchases as test data under a
+    // real payment). Where it is absent the store
+    // stamps it from the environment.
+    isTest?: boolean;
+    now?: Date;
+  }): Promise<void>;
   // The period's aggregates, in the admin
   // composition's own shape.
   readPeriod(input: { from: Date; to: Date }): Promise<AdminCounting>;
@@ -127,13 +144,26 @@ export function createDbSearchCountingStore(db: AddressQueryable): SearchCountin
     postcode: string;
     streetKey: string;
     streetLabel: string;
+    isTest: boolean;
   }): Promise<void> {
+    // The test-data label (migration 0053) joins the
+    // upsert key: test and real counts are separate
+    // rows, stamped from the environment at the write
+    // unless the caller passed it explicitly.
     await db.query(
-      `INSERT INTO search_counts (bucket, counter, search_type, postcode, street_key, street_label, count)
-       VALUES ($1, $2, $3, $4, $5, $6, 1)
-       ON CONFLICT (bucket, counter, search_type, postcode, street_key)
+      `INSERT INTO search_counts (bucket, counter, search_type, postcode, street_key, street_label, count, is_test)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, $7)
+       ON CONFLICT (bucket, counter, search_type, postcode, street_key, is_test)
        DO UPDATE SET count = search_counts.count + 1, street_label = EXCLUDED.street_label`,
-      [input.bucket, input.counter, input.type, input.postcode, input.streetKey, input.streetLabel],
+      [
+        input.bucket,
+        input.counter,
+        input.type,
+        input.postcode,
+        input.streetKey,
+        input.streetLabel,
+        input.isTest,
+      ],
     );
   }
 
@@ -142,6 +172,7 @@ export function createDbSearchCountingStore(db: AddressQueryable): SearchCountin
       const now = input.now ?? new Date();
       const bucket = hourBucket(now);
       const postcode = input.postcode ? normalisePostcode(input.postcode) : null;
+      const isTest = input.isTest ?? isTestData();
       await bump({
         bucket,
         counter: "check",
@@ -149,6 +180,7 @@ export function createDbSearchCountingStore(db: AddressQueryable): SearchCountin
         postcode: "",
         streetKey: "",
         streetLabel: "",
+        isTest,
       });
       if (postcode) {
         await bump({
@@ -158,6 +190,7 @@ export function createDbSearchCountingStore(db: AddressQueryable): SearchCountin
           postcode,
           streetKey: "",
           streetLabel: "",
+          isTest,
         });
       }
       if (input.street) {
@@ -168,15 +201,20 @@ export function createDbSearchCountingStore(db: AddressQueryable): SearchCountin
           postcode: "",
           streetKey: input.street.key,
           streetLabel: input.street.label,
+          isTest,
         });
       }
       if (input.setsLastType && postcode) {
+        // The last-touch row is per (postcode, test
+        // standing): a test check and a real check on
+        // the same postcode attribute to different
+        // purchases.
         await db.query(
-          `INSERT INTO search_last_type (postcode, search_type, updated_at)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (postcode) DO UPDATE
+          `INSERT INTO search_last_type (postcode, search_type, updated_at, is_test)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (postcode, is_test) DO UPDATE
              SET search_type = EXCLUDED.search_type, updated_at = EXCLUDED.updated_at`,
-          [postcode, input.type, now],
+          [postcode, input.type, now, isTest],
         );
       }
     },
@@ -184,9 +222,12 @@ export function createDbSearchCountingStore(db: AddressQueryable): SearchCountin
     async notePurchase(input) {
       const now = input.now ?? new Date();
       const postcode = normalisePostcode(input.postcode);
+      const isTest = input.isTest ?? isTestData();
+      // The purchase reads the last-touch row for its
+      // own test standing (migration 0053).
       const { rows } = await db.query(
-        `SELECT search_type FROM search_last_type WHERE postcode = $1`,
-        [postcode],
+        `SELECT search_type FROM search_last_type WHERE postcode = $1 AND is_test = $2`,
+        [postcode, isTest],
       );
       const type = ((rows as unknown as { search_type: SearchType }[])[0]?.search_type ??
         "postcode") as SearchType;
@@ -197,6 +238,7 @@ export function createDbSearchCountingStore(db: AddressQueryable): SearchCountin
         postcode,
         streetKey: "",
         streetLabel: "",
+        isTest,
       });
     },
 
@@ -204,54 +246,80 @@ export function createDbSearchCountingStore(db: AddressQueryable): SearchCountin
       const byType = { ...ZERO_TYPES };
       const byTypeTest = { ...ZERO_TYPES };
       const { rows: typeRows } = await db.query(
-        `SELECT counter, search_type, sum(count)::int AS n FROM search_counts
+        `SELECT counter, search_type, is_test, sum(count)::int AS n FROM search_counts
           WHERE bucket >= $1 AND bucket < $2 AND postcode = '' AND street_key = ''
-          GROUP BY counter, search_type`,
+          GROUP BY counter, search_type, is_test`,
         [input.from, input.to],
       );
       const checksByType = { ...ZERO_TYPES };
+      const checksByTypeTest = { ...ZERO_TYPES };
       for (const row of typeRows as unknown as {
         counter: string;
         search_type: SearchType;
+        is_test: boolean;
         n: number;
       }[]) {
-        if (row.counter === "check") checksByType[row.search_type] = row.n;
+        if (row.counter !== "check") continue;
+        if (row.is_test) checksByTypeTest[row.search_type] = row.n;
+        else checksByType[row.search_type] = row.n;
       }
       const { rows: purchaseRows } = await db.query(
-        `SELECT counter, search_type, sum(count)::int AS n FROM search_counts
+        `SELECT counter, search_type, is_test, sum(count)::int AS n FROM search_counts
           WHERE bucket >= $1 AND bucket < $2 AND postcode <> ''
             AND counter IN ('purchase', 'purchase-test')
-          GROUP BY counter, search_type`,
+          GROUP BY counter, search_type, is_test`,
         [input.from, input.to],
       );
       for (const row of purchaseRows as unknown as {
         counter: string;
         search_type: SearchType;
+        is_test: boolean;
         n: number;
       }[]) {
-        if (row.counter === "purchase") byType[row.search_type] = row.n;
-        else byTypeTest[row.search_type] = row.n;
+        // The test-data label is the authority (a live
+        // admin test purchases under counter 'purchase'
+        // with is_test true); the counter name is the
+        // legacy split and agrees with it elsewhere.
+        if (row.is_test) byTypeTest[row.search_type] = row.n;
+        else byType[row.search_type] = row.n;
       }
       const { rows: postcodeRows } = await db.query(
-        `SELECT postcode, sum(count)::int AS n FROM search_counts
+        `SELECT postcode, is_test, sum(count)::int AS n FROM search_counts
           WHERE bucket >= $1 AND bucket < $2 AND counter = 'check' AND postcode <> ''
-          GROUP BY postcode ORDER BY n DESC, postcode ASC`,
+          GROUP BY postcode, is_test ORDER BY n DESC, postcode ASC`,
         [input.from, input.to],
       );
       const { rows: streetRows } = await db.query(
-        `SELECT street_key, max(street_label) AS label, sum(count)::int AS n FROM search_counts
+        `SELECT street_key, max(street_label) AS label, is_test, sum(count)::int AS n FROM search_counts
           WHERE bucket >= $1 AND bucket < $2 AND counter = 'check' AND street_key <> ''
-          GROUP BY street_key ORDER BY n DESC, street_key ASC`,
+          GROUP BY street_key, is_test ORDER BY n DESC, street_key ASC`,
         [input.from, input.to],
       );
+      const splitRows = <T extends { is_test: boolean; n: number }>(rows: T[]) => ({
+        real: rows.filter((row) => !row.is_test),
+        test: rows.filter((row) => row.is_test),
+      });
+      const postcodes = splitRows(
+        postcodeRows as unknown as { postcode: string; is_test: boolean; n: number }[],
+      );
+      const streets = splitRows(
+        streetRows as unknown as {
+          street_key: string;
+          label: string;
+          is_test: boolean;
+          n: number;
+        }[],
+      );
       return {
-        checksByPostcode: (postcodeRows as unknown as { postcode: string; n: number }[]).map(
-          (row) => ({ postcode: row.postcode, checks: row.n }),
-        ),
-        checksByStreet: (
-          streetRows as unknown as { street_key: string; label: string; n: number }[]
-        ).map((row) => ({ label: row.label, checks: row.n })),
+        checksByPostcode: postcodes.real.map((row) => ({ postcode: row.postcode, checks: row.n })),
+        checksByPostcodeTest: postcodes.test.map((row) => ({
+          postcode: row.postcode,
+          checks: row.n,
+        })),
+        checksByStreet: streets.real.map((row) => ({ label: row.label, checks: row.n })),
+        checksByStreetTest: streets.test.map((row) => ({ label: row.label, checks: row.n })),
         checksByType,
+        checksByTypeTest,
         purchasesByType: byType,
         purchasesByTypeTest: byTypeTest,
       };
@@ -266,17 +334,26 @@ export function createMemorySearchCountingStore(): SearchCountingStore & {
 } {
   const counts = new Map<string, number>();
   const labels = new Map<string, string>();
+  // The last-touch shelf, keyed by postcode AND test
+  // standing (migration 0053): a test check and a real
+  // check on the same postcode attribute to different
+  // purchases. The key is a JSON pair, like the counts'
+  // composite key below.
   const lastType = new Map<string, SearchType>();
+  const lastTypeKey = (postcode: string, isTest: boolean) => JSON.stringify([postcode, isTest]);
   // The street key carries its own "|" (street|town),
   // so the shelf's composite key is a JSON row, which
-  // round-trips any field content.
+  // round-trips any field content. The test-data label
+  // (migration 0053) joins the key: test and real
+  // counts are separate rows.
   const keyOf = (
     bucket: Date,
     counter: string,
     type: string,
     postcode: string,
     streetKey: string,
-  ) => JSON.stringify([bucket.toISOString(), counter, type, postcode, streetKey]);
+    isTest: boolean,
+  ) => JSON.stringify([bucket.toISOString(), counter, type, postcode, streetKey, isTest]);
   const bump = (
     bucket: Date,
     counter: string,
@@ -284,8 +361,9 @@ export function createMemorySearchCountingStore(): SearchCountingStore & {
     postcode: string,
     streetKey: string,
     streetLabel: string,
+    isTest: boolean,
   ) => {
-    const key = keyOf(bucket, counter, type, postcode, streetKey);
+    const key = keyOf(bucket, counter, type, postcode, streetKey, isTest);
     counts.set(key, (counts.get(key) ?? 0) + 1);
     if (streetLabel) labels.set(streetKey, streetLabel);
   };
@@ -301,48 +379,83 @@ export function createMemorySearchCountingStore(): SearchCountingStore & {
       const now = input.now ?? new Date();
       const bucket = hourBucket(now);
       const postcode = input.postcode ? normalisePostcode(input.postcode) : null;
-      bump(bucket, "check", input.type, "", "", "");
-      if (postcode) bump(bucket, "check", input.type, postcode, "", "");
-      if (input.street) bump(bucket, "check", "street", "", input.street.key, input.street.label);
-      if (input.setsLastType && postcode) lastType.set(postcode, input.type);
+      const isTest = input.isTest ?? isTestData();
+      bump(bucket, "check", input.type, "", "", "", isTest);
+      if (postcode) bump(bucket, "check", input.type, postcode, "", "", isTest);
+      if (input.street)
+        bump(bucket, "check", "street", "", input.street.key, input.street.label, isTest);
+      if (input.setsLastType && postcode) lastType.set(lastTypeKey(postcode, isTest), input.type);
     },
     async notePurchase(input) {
       const now = input.now ?? new Date();
       const postcode = normalisePostcode(input.postcode);
-      const type = lastType.get(postcode) ?? "postcode";
-      bump(hourBucket(now), input.testOrder ? "purchase-test" : "purchase", type, postcode, "", "");
+      const isTest = input.isTest ?? isTestData();
+      const type = lastType.get(lastTypeKey(postcode, isTest)) ?? "postcode";
+      bump(
+        hourBucket(now),
+        input.testOrder ? "purchase-test" : "purchase",
+        type,
+        postcode,
+        "",
+        "",
+        isTest,
+      );
     },
     async readPeriod(input) {
       const result: AdminCounting = {
         checksByPostcode: [],
+        checksByPostcodeTest: [],
         checksByStreet: [],
+        checksByStreetTest: [],
         checksByType: { ...ZERO_TYPES },
+        checksByTypeTest: { ...ZERO_TYPES },
         purchasesByType: { ...ZERO_TYPES },
         purchasesByTypeTest: { ...ZERO_TYPES },
       };
       const byPostcode = new Map<string, number>();
+      const byPostcodeTest = new Map<string, number>();
       const byStreet = new Map<string, number>();
+      const byStreetTest = new Map<string, number>();
       for (const [key, n] of counts) {
-        const [bucketIso, counter, type, postcode, streetKey] = JSON.parse(key) as string[];
+        const [bucketIso, counter, type, postcode, streetKey, isTest] = JSON.parse(key) as [
+          string,
+          string,
+          string,
+          string,
+          string,
+          boolean,
+        ];
         if (!inWindow(bucketIso, input.from, input.to)) continue;
         if (counter === "check" && postcode === "" && streetKey === "") {
-          result.checksByType[type as SearchType] += n;
+          if (isTest) result.checksByTypeTest[type as SearchType] += n;
+          else result.checksByType[type as SearchType] += n;
         } else if (counter === "check" && postcode !== "") {
-          byPostcode.set(postcode, (byPostcode.get(postcode) ?? 0) + n);
+          const target = isTest ? byPostcodeTest : byPostcode;
+          target.set(postcode, (target.get(postcode) ?? 0) + n);
         } else if (counter === "check" && streetKey !== "") {
-          byStreet.set(streetKey, (byStreet.get(streetKey) ?? 0) + n);
-        } else if (counter === "purchase") {
-          result.purchasesByType[type as SearchType] += n;
-        } else if (counter === "purchase-test") {
-          result.purchasesByTypeTest[type as SearchType] += n;
+          const target = isTest ? byStreetTest : byStreet;
+          target.set(streetKey, (target.get(streetKey) ?? 0) + n);
+        } else if (counter === "purchase" || counter === "purchase-test") {
+          // The test-data label is the authority (a live
+          // admin test purchases under counter 'purchase'
+          // with is_test true); the counter name is the
+          // legacy split.
+          if (isTest) result.purchasesByTypeTest[type as SearchType] += n;
+          else result.purchasesByType[type as SearchType] += n;
         }
       }
-      result.checksByPostcode = [...byPostcode.entries()]
-        .map(([postcode, checks]) => ({ postcode, checks }))
-        .sort((a, b) => b.checks - a.checks || a.postcode.localeCompare(b.postcode));
-      result.checksByStreet = [...byStreet.entries()]
-        .map(([key, checks]) => ({ label: labels.get(key) ?? key, checks }))
-        .sort((a, b) => b.checks - a.checks || a.label.localeCompare(b.label));
+      const sortedPostcodes = (map: Map<string, number>) =>
+        [...map.entries()]
+          .map(([postcode, checks]) => ({ postcode, checks }))
+          .sort((a, b) => b.checks - a.checks || a.postcode.localeCompare(b.postcode));
+      const sortedStreets = (map: Map<string, number>) =>
+        [...map.entries()]
+          .map(([key, checks]) => ({ label: labels.get(key) ?? key, checks }))
+          .sort((a, b) => b.checks - a.checks || a.label.localeCompare(b.label));
+      result.checksByPostcode = sortedPostcodes(byPostcode);
+      result.checksByPostcodeTest = sortedPostcodes(byPostcodeTest);
+      result.checksByStreet = sortedStreets(byStreet);
+      result.checksByStreetTest = sortedStreets(byStreetTest);
       return result;
     },
   };

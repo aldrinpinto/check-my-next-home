@@ -81,6 +81,10 @@ export interface DeliverReportInput {
   homeTitle: string;
   homeAddressLine: string;
   orderRef?: string | null;
+  // The test-data label, inherited from the claim the
+  // delivery fulfils (migration 0053): the delivery
+  // and any gift it issues carry the claim's tag.
+  isTest?: boolean;
   // The public origin the emailed links are built on
   // (lib/server/public-url.ts's publicOriginOf).
   origin: string;
@@ -155,6 +159,7 @@ export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDel
           ? await deps.gifts.issue({
               buyerEmail: input.email,
               orderRef: input.orderRef ?? null,
+              isTest: input.isTest,
               now,
             })
           : null;
@@ -167,6 +172,7 @@ export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDel
         homeAddressLine: input.homeAddressLine,
         gift,
         orderRef: input.orderRef ?? null,
+        isTest: input.isTest,
         now,
       });
       const { token } = deps.signer.mint(delivery.id, now);

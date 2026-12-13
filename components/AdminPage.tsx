@@ -20,6 +20,7 @@ import {
   ADMIN_STATUS_TONES,
   adminTimeLabel,
   formatCount,
+  formatMoney,
   funnelDrop,
   type AdminDemand,
   type AdminDetailLine,
@@ -33,6 +34,7 @@ import {
   type AdminOrderStatusKey,
   type AdminPageError,
   type AdminRangeKey,
+  type AdminTestCounts,
 } from "../lib/admin";
 import { AdminResendButton } from "./AdminResendButton";
 
@@ -52,6 +54,11 @@ export interface AdminPageModel {
   caption: string;
   filters: AdminFilters;
   glance: AdminGlanceCard[];
+  // The period's test-data figures (migration 0053),
+  // shown beside the real ones so the founder can
+  // still see his own testing while the real view
+  // excludes it.
+  testCounts: AdminTestCounts;
   funnel: AdminFunnel;
   orderRows: AdminOrderRow[];
   ordersTotal: number;
@@ -219,6 +226,19 @@ export function AdminPage({ model }: { model: AdminPageModel }) {
                 </div>
               ))}
             </div>
+            <p className="adm-note-text">
+              Test data in this period: {formatCount(model.testCounts.orders)}{" "}
+              {model.testCounts.orders === 1 ? "order" : "orders"} ·{" "}
+              {formatMoney(model.testCounts.revenue, "gbp")} revenue ·{" "}
+              {formatCount(model.testCounts.delivered)} delivered ·{" "}
+              {formatCount(model.testCounts.failedPayments)} failed{" "}
+              {model.testCounts.failedPayments === 1 ? "payment" : "payments"}.{" "}
+              {model.filters.testExcluded ? (
+                <a href={adminHref(filters, { testExcluded: false })}>Show test rows</a>
+              ) : (
+                "Test rows are included above."
+              )}
+            </p>
           </section>
 
           <section className="adm-section" aria-labelledby="adm-funnel-h">
@@ -337,7 +357,7 @@ export function AdminPage({ model }: { model: AdminPageModel }) {
                     <td data-label="Delivered?">{row.deliveredLabel}</td>
                     <td data-label="Gift">{row.giftLabel}</td>
                     <td data-label="Test">
-                      {row.testOrder ? <span className="adm-test">TEST</span> : "—"}
+                      {row.isTest ? <span className="adm-test">TEST</span> : "—"}
                     </td>
                   </tr>
                 ))}

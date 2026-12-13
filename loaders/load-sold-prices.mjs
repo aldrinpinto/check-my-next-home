@@ -143,6 +143,7 @@ import {
 } from "./progress.mjs";
 import { createLoaderResume, writeCheckpoint } from "./loader-resume.mjs";
 import { checkDiskGate, DISK_GATE_REFUSAL_EXIT_CODE, isDiskGateRefusal } from "./disk-gate.mjs";
+import { markRetainedLanded, retainLiveTable, retainRows } from "./retain-swap.mjs";
 import { refreshDistrictSummariesBestEffort } from "./district-summaries.mjs";
 import { refreshFiledCountiesBestEffort } from "./filed-counties.mjs";
 import { isTransientFetchError, TRANSIENT_RETRY_BUDGET_MS } from "./flood-resume.mjs";
@@ -153,6 +154,44 @@ const FULL_FILE_URL =
 const UPDATE_FILE_URL =
   "http://prod.publicdata.landregistry.gov.uk.s3-website-eu-west-1.amazonaws.com/pp-monthly-update-new-version.csv";
 const SOURCE_NAME = "HM Land Registry Price Paid (full file + monthly update)";
+const LIVE_TABLE = "price_paid";
+
+// The retain step's log: the progress logger's
+// warning where one is attached, else stderr. The
+// retain's warnings are the floor's early drops and
+// the skipped-retention case — the run must carry
+// them, never swallow them silently.
+function retainLog(progress) {
+  return (line) => {
+    if (progress?.warning) progress.warning({ what: "retained copy", value: line });
+    else console.warn(line);
+  };
+}
+
+// The copy's hold guards the new register only once
+// the filing has landed. A marking failure must never
+// fail a filing that is already live — it is a loud
+// warning instead, and the flip-back refuses the copy
+// until the registry row is fixed by hand.
+async function markLandedBestEffort(client, retainedName, progress) {
+  if (!retainedName) return;
+  try {
+    await markRetainedLanded(client, retainedName);
+  } catch (error) {
+    retainLog(progress)(
+      `the retained copy ${retainedName} could not be marked landed (${error.message}) — the filing stands, but flip-back will refuse it until the registry row is fixed by hand`,
+    );
+  }
+}
+
+// The run summary's retained-copy line.
+function retainedNote(retained) {
+  if (!retained) return "";
+  if (retained.skipped) return " · old register NOT retained (the disk floor left no room)";
+  if (retained.retainedName)
+    return ` · old register kept as ${retained.retainedName} (${retained.rowCount.toLocaleString("en-GB")} rows)`;
+  return "";
+}
 
 // The eight transactions the approved Birkdale report counts for its
 // street median (Section 2, "Every sale counted"), by Registry id.
@@ -1205,7 +1244,24 @@ export async function runNational(
       stats,
       updateRows: updateRecords.length,
       stamped: 0,
+      retainedName: null,
     };
+  }
+
+  // The retain (the safety build, 13 Dec 2026): the
+  // old register is kept under a dated name BEFORE
+  // the swap — and before the disk gate, so the gate
+  // measures free space with the copy already on disk.
+  // A held copy blocks the next load of the same table
+  // until a person clears it (flip-back or drop).
+  progress?.stage("retaining the old register before the swap");
+  const retained = await retainLiveTable(client, LIVE_TABLE, {
+    edition: sourceDate,
+    reason: "load-sold-prices national pass",
+    log: retainLog(progress),
+  });
+  if (retained.retainedName) {
+    progress?.stage(`old register kept as ${retained.retainedName}`);
   }
 
   // 6 — the swap: one transaction. Serving reads see the old
@@ -1252,6 +1308,9 @@ export async function runNational(
       filed[pc] = await filedRowsFor(client, "price_paid", pc);
     checkGolden((pc) => filed[pc] ?? null, "the filed rows");
     await client.query("COMMIT");
+    // The filing landed: the copy's hold now guards
+    // the new register.
+    await markLandedBestEffort(client, retained.retainedName, progress);
   } catch (error) {
     // BUG-248: the swap files everything or nothing — on a
     // rollback nothing is filed, and the re-run starts over.
@@ -1298,12 +1357,13 @@ export async function runNational(
   else await client.query(`DROP TABLE IF EXISTS ${STAGE_TABLE}`);
   return {
     edition: sourceDate,
-    logLine: summary(stamped),
+    logLine: `${summary(stamped)}${retainedNote(retained)}`,
     total,
     linesRead,
     stats,
     updateRows: updateRecords.length,
     stamped,
+    retainedName: retained.retainedName ?? null,
   };
 }
 
@@ -1835,6 +1895,21 @@ export async function runLegacy(
   // whole, proved by a read-back before commit. A failed load
   // files nothing and the previous data keeps serving.
   progress?.stage(`filing ${formatCount(targets.size)} postcode sets — swap and proof`);
+  // The retain (the safety build): the target postcodes'
+  // pre-existing rows, kept under a dated name before the
+  // filing — the legacy merge keys on postcode, so the
+  // retain keys on postcode too.
+  progress?.stage("retaining the target postcodes' rows before the filing");
+  const retained = await retainRows(client, LIVE_TABLE, {
+    keyColumn: "postcode",
+    keyValues: [...targets],
+    edition: sourceDate,
+    reason: "load-sold-prices legacy load",
+    log: retainLog(progress),
+  });
+  if (retained.retainedName) {
+    progress?.stage(`target rows kept as ${retained.retainedName}`);
+  }
   // BUG-412: the pre-filing disk gate — measure what
   // this filing will cost against the disk before the
   // swap starts. A refusal throws DiskGateRefusal and
@@ -1885,6 +1960,9 @@ export async function runLegacy(
     }
     checkGolden((pc) => (targets.has(pc) ? filed.get(pc) : null), "the filed rows");
     await client.query("COMMIT");
+    // The filing landed: the copy's hold now guards
+    // the new rows.
+    await markLandedBestEffort(client, retained.retainedName, progress);
   } catch (error) {
     progress?.failed({
       stage: "filing",
@@ -1902,11 +1980,12 @@ export async function runLegacy(
   else await client.query(`DROP TABLE IF EXISTS ${LEGACY_STAGE_TABLE}`);
   return {
     edition: sourceDate,
-    logLine: `${summary()} · golden homes OK · ${Math.round((Date.now() - startedAt) / 1000)}s`,
+    logLine: `${summary()} · golden homes OK · ${Math.round((Date.now() - startedAt) / 1000)}s${retainedNote(retained)}`,
     total,
     linesRead,
     stats,
     updateRows: updateRecords.length,
+    retainedName: retained.retainedName ?? null,
   };
 }
 
@@ -1944,6 +2023,7 @@ export async function runUpdate(
       applied: 0,
       deleted: 0,
       stats,
+      retainedName: null,
     };
   }
 
@@ -1969,7 +2049,25 @@ export async function runUpdate(
       deleted: 0,
       stats,
       noop: true,
+      retainedName: null,
     };
+  }
+
+  // The retain (the safety build): the update file's
+  // guids' pre-existing rows, kept under a dated name
+  // before the merge — the merge deletes by guids, so
+  // the retain keys on transaction_id.
+  const guids = [...new Set(records.map((r) => r.transactionId))];
+  progress?.stage("retaining the affected rows before the merge");
+  const retained = await retainRows(client, LIVE_TABLE, {
+    keyColumn: "transaction_id",
+    keyValues: guids,
+    edition,
+    reason: "load-sold-prices monthly update",
+    log: retainLog(progress),
+  });
+  if (retained.retainedName) {
+    progress?.stage(`affected rows kept as ${retained.retainedName}`);
   }
 
   // The merge is one transaction: the register never shows a
@@ -1982,6 +2080,9 @@ export async function runUpdate(
     await client.query("BEGIN");
     merged = await mergeUpdateRecords(client, "price_paid", records, edition);
     await client.query("COMMIT");
+    // The merge landed: the copy's hold now guards
+    // the new rows.
+    await markLandedBestEffort(client, retained.retainedName, progress);
   } catch (error) {
     // BUG-248: the merge files everything or nothing — on a
     // rollback nothing is filed, and the re-run starts over.
@@ -2007,10 +2108,11 @@ export async function runUpdate(
   await refreshFiledCountiesBestEffort(client, { progress });
   return {
     edition,
-    logLine: `load-sold-prices · edition ${edition} · monthly update · ${formatCount(merged.upserted)} sales added or corrected · ${formatCount(merged.deleted)} deleted · ${formatCount(stats.malformed)} malformed skipped · ${formatCount(stats.emptyPostcode)} empty-postcode rows skipped · ${uncoveredSkipSegment(stats)} · ${seconds()}s`,
+    logLine: `load-sold-prices · edition ${edition} · monthly update · ${formatCount(merged.upserted)} sales added or corrected · ${formatCount(merged.deleted)} deleted · ${formatCount(stats.malformed)} malformed skipped · ${formatCount(stats.emptyPostcode)} empty-postcode rows skipped · ${uncoveredSkipSegment(stats)} · ${seconds()}s${retainedNote(retained)}`,
     applied: merged.upserted,
     deleted: merged.deleted,
     stats,
+    retainedName: retained.retainedName ?? null,
   };
 }
 

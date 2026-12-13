@@ -13,6 +13,7 @@ import {
   writeRunStamp,
 } from "../loaders/load-sold-prices.mjs";
 import { createProgressLogger } from "../loaders/progress.mjs";
+import { dropRetained } from "../loaders/retain-swap.mjs";
 
 // Guards the sold-prices loader's NATIONAL mode and monthly
 // UPDATE mode (Price Paid national step, adopted prep gaps
@@ -68,6 +69,10 @@ class FakeClient {
   cache = new Map<string, { answers: Record<string, unknown> }>();
   runs: Row[] = [];
   items: Row[] = [];
+  // The retain helper's stand-ins: the dated copies and
+  // the held-copies registry.
+  retained = new Map<string, Row[]>();
+  registry: Row[] = [];
   failOnSwapInsert = false;
   failOnMergeInsert = false;
   failStamp = false;
@@ -344,7 +349,102 @@ class FakeClient {
       return { rows: [] };
     }
     if (/pg_total_relation_size/.test(sql)) {
-      return { rows: [{ bytes: (this.stage ?? []).length * 1024 }] };
+      // The disk gate reads `bytes`; the retain helper
+      // reads `n` — both name the same size, for the
+      // table the caller names.
+      const table = params[0] as string;
+      const count =
+        table === "price_paid_stage"
+          ? (this.stage ?? []).length
+          : table === "price_paid"
+            ? this.live.length
+            : (this.retained.get(table) ?? []).length;
+      return { rows: [{ bytes: count * 1024, n: count * 1024 }] };
+    }
+    // The retain helper (the safety build): the live
+    // table's tablespace, the held-copies registry, the
+    // dated copy itself, and the hold's clearing.
+    if (sql.includes("FROM pg_class c LEFT JOIN pg_tablespace")) {
+      return { rows: [{ tablespace: null, location: null }] };
+    }
+    if (
+      sql.startsWith(
+        "SELECT live_table, retained_name, kind, edition, landed, created_at FROM retained_tables",
+      )
+    ) {
+      const held = this.registry.filter((r) => r.status === "held");
+      const rows = sql.includes("AND live_table = $1")
+        ? held.filter((r) => r.live_table === params[0])
+        : held;
+      return { rows: structuredClone(rows) };
+    }
+    if (sql.startsWith("CREATE TABLE ") && sql.includes(" AS SELECT * FROM price_paid")) {
+      const name = sql.slice("CREATE TABLE ".length, sql.indexOf(" AS SELECT"));
+      const where = /WHERE (\w+) = ANY\(\$1\)/.exec(sql);
+      const rows = where
+        ? this.live.filter((r) => (params[0] as unknown[]).includes(r[where[1]]))
+        : structuredClone(this.live);
+      this.retained.set(name, rows);
+      return { rows: [] };
+    }
+    if (sql.startsWith("SELECT count(*)::bigint AS n FROM ")) {
+      const name = sql.slice("SELECT count(*)::bigint AS n FROM ".length);
+      return { rows: [{ n: (this.retained.get(name) ?? []).length }] };
+    }
+    if (sql.startsWith("INSERT INTO retained_tables")) {
+      const [live_table, retained_name, kind, key_column, key_values, edition, reason] = params as [
+        string,
+        string,
+        string,
+        string | null,
+        string[] | null,
+        string | null,
+        string,
+      ];
+      this.registry.push({
+        live_table,
+        retained_name,
+        kind,
+        key_column,
+        key_values,
+        edition,
+        reason,
+        landed: false,
+        status: "held",
+        created_at: new Date(),
+        cleared_at: null,
+        cleared_by: null,
+      });
+      return { rows: [] };
+    }
+    if (sql.startsWith("UPDATE retained_tables SET landed = true")) {
+      const row = this.registry.find((r) => r.retained_name === params[0] && r.status === "held");
+      if (!row) return { rows: [], rowCount: 0 };
+      row.landed = true;
+      return { rows: [], rowCount: 1 };
+    }
+    if (
+      sql.startsWith(
+        "SELECT live_table, retained_name, kind, key_column, key_values, edition, landed, status FROM retained_tables WHERE retained_name = $1",
+      )
+    ) {
+      const row = this.registry.find((r) => r.retained_name === params[0]);
+      return { rows: row ? [structuredClone(row)] : [] };
+    }
+    if (sql.includes("FROM retained_tables ORDER BY created_at DESC")) {
+      return { rows: structuredClone(this.registry).reverse() };
+    }
+    if (sql.startsWith("DROP TABLE IF EXISTS price_paid_retained_")) {
+      this.retained.delete(sql.slice("DROP TABLE IF EXISTS ".length));
+      return { rows: [] };
+    }
+    if (sql.startsWith("UPDATE retained_tables") && sql.includes("SET status = $3")) {
+      const row = this.registry.find((r) => r.retained_name === params[0]);
+      if (!row) return { rows: [], rowCount: 0 };
+      row.status = params[2];
+      row.cleared_at = new Date();
+      row.cleared_by = params[1];
+      return { rows: [], rowCount: 1 };
     }
     // BUG-177: the national pass refreshes the district
     // summaries at the end (the read's fast path). The
@@ -568,6 +668,22 @@ describe("runNational — the whole register in one pass", () => {
     expect(result.logLine).toContain(
       `load-sold-prices · edition ${EDITION} · national pass · 39 sales filed`,
     );
+    // The retain (the safety build): the old register — empty
+    // here, the pass ran on a fresh client — is kept under a
+    // dated name, landed once the swap committed, and the
+    // summary names it.
+    expect(result.retainedName).toMatch(/^price_paid_retained_\d{8}_\d{6}_[0-9a-f]{4}$/);
+    expect(result.logLine).toContain(`old register kept as ${result.retainedName} (0 rows)`);
+    expect(client.registry).toHaveLength(1);
+    expect(client.registry[0]).toMatchObject({
+      live_table: "price_paid",
+      retained_name: result.retainedName,
+      kind: "whole",
+      edition: EDITION,
+      landed: true,
+      status: "held",
+    });
+    expect(client.retained.get(result.retainedName as string)).toEqual([]);
   });
 
   it("emits progress lines through the pass and the summary line is unchanged (BUG-204)", async () => {
@@ -851,6 +967,9 @@ describe("runNational — the whole register in one pass", () => {
     expect(result.stamped).toBe(0);
     expect(client.live).toEqual([{ transaction_id: "SENTINEL" }]);
     expect(client.cache.get("CM3 2AA")?.answers.soldPricesLoad).toBeUndefined();
+    // Verify-only files nothing — and retains nothing.
+    expect(result.retainedName).toBeNull();
+    expect(client.registry).toEqual([]);
   });
 });
 
@@ -958,7 +1077,14 @@ describe("nationalFileSources — the --file branch streams its local copy (BUG-
 
 describe("runUpdate — one monthly file, edition-gated", () => {
   async function seededClient() {
-    const { client } = await nationalClient();
+    const { client, result } = await nationalClient();
+    // The national pass retains the old register; the
+    // person clears the hold once the new register has
+    // proved good — the monthly update runs after that,
+    // never against a standing hold.
+    if (result.retainedName) {
+      await dropRetained(client as never, result.retainedName, { clearedBy: "test" });
+    }
     await writeRunStamp(client as never, {
       mode: "national",
       status: "succeeded",
@@ -1003,8 +1129,10 @@ describe("runUpdate — one monthly file, edition-gated", () => {
 
   it("applies A, C and D by transaction id, stamping the update's own edition", async () => {
     const client = await seededClient();
+    const lines = craftedUpdate(client);
+    const guids = lines.map((l) => l.match(/^"\{([^}]+)\}"/)?.[1] as string);
     const result = await runUpdate(client as never, {
-      updateLines: craftedUpdate(client),
+      updateLines: lines,
       edition: "2026-11-25",
     });
     expect(result.applied).toBe(2);
@@ -1017,6 +1145,49 @@ describe("runUpdate — one monthly file, edition-gated", () => {
     expect(amended?.price).toBe(651441);
     expect(amended?.source_date).toBe("2026-11-25");
     expect(client.live.filter((r) => r.postcode === "E16 1GN")).toHaveLength(8);
+    // The retain (the safety build): the affected rows —
+    // the two pre-existing guids, not the brand-new one —
+    // are kept under a dated name, landed once the merge
+    // committed, and the registry keeps the guids.
+    expect(result.retainedName).toMatch(/^price_paid_retained_\d{8}_\d{6}_[0-9a-f]{4}$/);
+    expect(result.logLine).toContain(`old register kept as ${result.retainedName} (2 rows)`);
+    expect(client.retained.get(result.retainedName as string)).toHaveLength(2);
+    // The registry keeps the dropped national-pass row as
+    // history; the one held copy is the update's.
+    const held = client.registry.filter((r) => r.status === "held");
+    expect(held).toHaveLength(1);
+    expect(held[0]).toMatchObject({
+      live_table: "price_paid",
+      kind: "rows",
+      key_column: "transaction_id",
+      edition: "2026-11-25",
+      landed: true,
+      status: "held",
+    });
+    expect(new Set(held[0].key_values as string[])).toEqual(new Set(guids));
+  });
+
+  it("the hold blocks the next load of the same table until a person clears it", async () => {
+    // The national pass's copy still stands — the person
+    // has not cleared it — so the monthly update refuses
+    // rather than filing over an unguarded register.
+    const { client, result: national } = await nationalClient();
+    expect(national.retainedName).not.toBeNull();
+    await expect(
+      runUpdate(client as never, {
+        updateLines: craftedUpdate(client),
+        edition: "2026-11-25",
+      }),
+    ).rejects.toThrow(/already stands for price_paid/);
+    expect(client.live).toHaveLength(39);
+    // Once the person drops the copy, the same update applies.
+    await dropRetained(client as never, national.retainedName as string, { clearedBy: "test" });
+    const result = await runUpdate(client as never, {
+      updateLines: craftedUpdate(client),
+      edition: "2026-11-25",
+    });
+    expect(result.applied).toBe(2);
+    expect(result.deleted).toBe(1);
   });
 
   it("skips and counts uncovered-area rows instead of filing them (BUG-184)", async () => {

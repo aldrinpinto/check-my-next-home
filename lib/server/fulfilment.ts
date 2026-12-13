@@ -55,6 +55,7 @@ import { REPORT_PRICE_PENCE } from "../site";
 import { getDbPool } from "./db";
 import { recordJourneyEvent } from "./journey-events";
 import type { OrderStore } from "./orders";
+import { isTestData } from "./test-environment";
 import { createDbPaymentEventLog, type PaymentEventLog } from "./payment-events";
 import {
   PAYMENT_CURRENCY,
@@ -87,6 +88,12 @@ export interface FulfilmentClaim {
   homeKey: string | null;
   giftToken: string | null;
   testOrder: boolean;
+  // The test-data label (migration 0053), stamped at the
+  // claim: a paid claim stamps from the environment, a
+  // gifted claim inherits its gift's standing, a free
+  // claim stamps from the environment. The delivery
+  // inherits it from the claim.
+  isTest: boolean;
   status: FulfilmentStatus;
   deliveryId: string | null;
   mailSent: boolean | null;
@@ -104,6 +111,11 @@ export interface ClaimInput {
   homeKey: string | null;
   giftToken?: string | null;
   testOrder?: boolean;
+  // The test-data label, where the caller knows it (a
+  // gifted claim inherits its gift's standing). Where
+  // it is absent the store stamps it from the
+  // environment (migration 0053's rule).
+  isTest?: boolean;
   now?: Date;
 }
 
@@ -174,6 +186,7 @@ interface ClaimRow {
   home_key: string | null;
   gift_token: string | null;
   test_order: boolean;
+  is_test: boolean;
   status: FulfilmentStatus;
   delivery_id: string | null;
   mail_sent: boolean | null;
@@ -192,6 +205,7 @@ function toClaim(row: ClaimRow): FulfilmentClaim {
     homeKey: row.home_key,
     giftToken: row.gift_token,
     testOrder: row.test_order,
+    isTest: row.is_test,
     status: row.status,
     deliveryId: row.delivery_id,
     mailSent: row.mail_sent,
@@ -204,7 +218,7 @@ function toClaim(row: ClaimRow): FulfilmentClaim {
 
 const CLAIM_COLUMNS = `ref, kind, email, postcode, home_key, gift_token,
   test_order, status, delivery_id, mail_sent, last_error, attempts,
-  claimed_at, fulfilled_at`;
+  claimed_at, fulfilled_at, is_test`;
 
 export function createDbFulfilmentClaimStore(db: {
   query(text: string, params?: readonly unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
@@ -213,7 +227,7 @@ export function createDbFulfilmentClaimStore(db: {
     async claim(input) {
       const { rows } = await db.query(
         `INSERT INTO fulfilment_claims (${CLAIM_COLUMNS})
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'claimed', NULL, NULL, NULL, 0, $8, NULL)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'claimed', NULL, NULL, NULL, 0, $8, NULL, $9)
          ON CONFLICT (ref) DO NOTHING
          RETURNING ref`,
         [
@@ -225,6 +239,7 @@ export function createDbFulfilmentClaimStore(db: {
           input.giftToken ?? null,
           input.testOrder ?? false,
           input.now ?? new Date(),
+          input.isTest ?? isTestData(),
         ],
       );
       return rows.length > 0;
@@ -328,6 +343,7 @@ export function createMemoryFulfilmentClaimStore(): FulfilmentClaimStore & {
         homeKey: input.homeKey,
         giftToken: input.giftToken ?? null,
         testOrder: input.testOrder ?? false,
+        isTest: input.isTest ?? isTestData(),
         status: "claimed",
         deliveryId: null,
         mailSent: null,
@@ -541,6 +557,10 @@ export async function processWebhookEvent(
       // stands; else the event's mode (a test-mode
       // refund is a test order's refund).
       testOrder: orderClaim?.testOrder ?? verdict.livemode === false,
+      // The refund's test-data label rides on its
+      // order's claim where it stands (migration 0053);
+      // else the environment stamps it at the write.
+      isTest: orderClaim?.isTest,
       now,
     };
     await deps.refunds.handleRefundEvent(refundInput);
@@ -736,6 +756,10 @@ export interface FulfilmentDeps {
         homeAddressLine: string;
         orderRef: string;
         origin: string;
+        // The test-data label, inherited from the
+        // claim (migration 0053): the delivery and
+        // any gift it issues carry the claim's tag.
+        isTest: boolean;
       }) => Promise<DeliverReportOutcome>)
     | null;
   // Consume a gift at delivery (gifted claims only) —
@@ -838,6 +862,7 @@ export function createFulfilmentService(deps: FulfilmentDeps) {
         homeAddressLine: pdf.homeAddressLine,
         orderRef: claim.ref,
         origin: deps.origin,
+        isTest: claim.isTest,
       });
       // Consumption at delivery, not before (the gift
       // lifecycle's rule): the gifted delivery and the

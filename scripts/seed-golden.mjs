@@ -346,8 +346,8 @@ try {
     const issuedAt = new Date(NOW.getTime() - issuedAgo * DAY_MS);
     await pool.query(
       `INSERT INTO gift_tokens
-         (token, buyer_email, claimant_email, status, order_ref, issued_at, expires_at, claimed_at, redeemed_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         (token, buyer_email, claimant_email, status, order_ref, issued_at, expires_at, claimed_at, redeemed_at, is_test)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)
        ON CONFLICT (token) DO NOTHING`,
       [
         token,
