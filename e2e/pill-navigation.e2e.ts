@@ -10,13 +10,14 @@ import { expect, test } from "./fixtures";
 // pill_clicked journey event (factor, tab, section).
 //
 // Birkdale (CM3 2JT, 19 Birkdale Rise) is the golden home:
-// its strip carries Flood, Air quality and Schools among
-// its pills, spanning three of the four tabs. The mapping for
-// all twelve D75 factors is pinned in tests/results.test.ts;
-// this spec proves the live behaviour — switch, scroll,
-// flash, count — on the served page, at desktop and phone
-// widths (the strip is one horizontally scrollable row on
-// a phone, BUG-369, and the tap must not fight the scroll).
+// its strip carries Flood, Air quality, Primary and
+// Secondary among its pills, spanning three of the four
+// tabs. The mapping for all twelve D75 factors is pinned
+// in tests/results.test.ts; this spec proves the live
+// behaviour — switch, scroll, flash, count — on the
+// served page, at desktop and phone widths (the strip is
+// one horizontally scrollable row on a phone, BUG-369,
+// and the tap must not fight the scroll).
 
 async function reachBirkdaleResults(page: Page) {
   await page.goto("/");
@@ -83,14 +84,22 @@ test.describe("clickable summary pills — regression", () => {
       );
       await expect(page.locator("#section-air-noise .results-section__heading")).toBeVisible();
 
-      // Schools lives on Family Checks — back to the first tab.
-      await page.getByRole("button", { name: "See the Schools section" }).click();
+      // Primary and Secondary live on Family Checks —
+      // back to the first tab. The split (founder ruling,
+      // 13 Dec 2026) gives each its own pill and its own
+      // section: Primary lands on Primary schools,
+      // Secondary on Secondary schools.
+      await page.getByRole("button", { name: "See the Primary section" }).click();
       await expect(page.getByRole("tab", { name: "Family Checks" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
       await expect(
         page.locator("#section-schools-primary .results-section__heading"),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "See the Secondary section" }).click();
+      await expect(
+        page.locator("#section-schools-secondary .results-section__heading"),
       ).toBeVisible();
 
       // The taps were counted: one pill_clicked per tap,
@@ -123,7 +132,27 @@ test.describe("clickable summary pills — regression", () => {
         tab: "neighbourhood",
         section: "air-noise",
       });
-      expect(posts.filter((post) => post.event === "pill_clicked").length).toBe(3);
+      const primaryPost = posts.find(
+        (post) =>
+          post.event === "pill_clicked" &&
+          (post.details as { pill?: string } | undefined)?.pill === "Primary",
+      );
+      expect(primaryPost?.details).toEqual({
+        pill: "Primary",
+        tab: "family",
+        section: "schools-primary",
+      });
+      const secondaryPost = posts.find(
+        (post) =>
+          post.event === "pill_clicked" &&
+          (post.details as { pill?: string } | undefined)?.pill === "Secondary",
+      );
+      expect(secondaryPost?.details).toEqual({
+        pill: "Secondary",
+        tab: "family",
+        section: "schools-secondary",
+      });
+      expect(posts.filter((post) => post.event === "pill_clicked").length).toBe(4);
     },
   );
 
