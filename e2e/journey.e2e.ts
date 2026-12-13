@@ -833,16 +833,27 @@ test.describe("checker journey — regression", () => {
       await expect(page.locator(".results-head h1")).toHaveText("19 Birkdale Rise, CM3 2JT");
       expect(page.url()).not.toContain("/search/failed");
       const pills = page.locator(".results-strip .pill--summary");
-      // Flood is unavailable here (forced 500), so the
-      // strip fills from the good facts in D75 order —
-      // Air, Noise, then the split Schools slot (primary
-      // 0.3 mi green, secondary 1.9 mi green under the
-      // 13 Dec 2026 lines), Deprivation, EPC.
-      await expect(pills.nth(0)).toContainText("Air quality");
-      await expect(pills.nth(2)).toContainText("Primary");
-      await expect(pills.nth(2).locator(".pill__figure")).toHaveText("0.3 mi");
-      await expect(pills.nth(3)).toContainText("Secondary");
-      await expect(pills.nth(3).locator(".pill__figure")).toHaveText("1.9 mi");
+      // BUG-484 (13 Dec 2026): the forced 500 only hides
+      // the flood part from the checking screen — the
+      // results page is rendered on the server straight
+      // from the database, so the real Flood pill is
+      // served here. The strip is therefore the genuine
+      // Birkdale strip in D75 order — Flood, Crime, Air
+      // quality, Noise, then the split Schools slot
+      // (primary 0.3 mi, secondary 1.9 mi, both green
+      // under the 13 Dec 2026 lines) — five slots, six
+      // pills, all green; A&E, Deprivation and EPC are
+      // cut by the five-slot cap.
+      await expect(pills).toHaveCount(6);
+      await expect(pills.nth(0)).toContainText("Flood");
+      await expect(pills.nth(0).locator(".pill__figure")).toHaveText("Very low");
+      await expect(pills.nth(1)).toContainText("Crime");
+      await expect(pills.nth(2)).toContainText("Air quality");
+      await expect(pills.nth(3)).toContainText("Noise");
+      await expect(pills.nth(4)).toContainText("Primary");
+      await expect(pills.nth(4).locator(".pill__figure")).toHaveText("0.3 mi");
+      await expect(pills.nth(5)).toContainText("Secondary");
+      await expect(pills.nth(5).locator(".pill__figure")).toHaveText("1.9 mi");
     },
   );
 });
