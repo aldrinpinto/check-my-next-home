@@ -2,18 +2,16 @@
 
 This is the "what to do when the site gets busy" page. It covers two moves
 and nothing else. It is for the **production server**, which runs on
-**OVHcloud** — not Hetzner. (The plan step that asked for this page says
-"Hetzner"; that is wrong. The project is on OVH. This page is written for
-OVH, and the plan step should be corrected to match.)
+**OVHcloud** — not Hetzner.
 
 No code changes are needed for either move.
 
 ## The two moves, in short
 
-| Problem            | Move                                | Time                                      | Cost                  |
-| ------------------ | ----------------------------------- | ----------------------------------------- | --------------------- |
-| The site gets slow | Move up one OVH VPS tier            | About 15 minutes                          | About £4 a month more |
-| Reports queue up   | Move the database to its own server | A maintenance window — **not** 15 minutes | A second server       |
+| Problem            | Move                                     | Time                                                                            | Cost                  |
+| ------------------ | ---------------------------------------- | ------------------------------------------------------------------------------- | --------------------- |
+| The site gets slow | Move up one OVH VPS tier (VPS-1 → VPS-2) | 15 minutes if the panel offers the upgrade; an evening if it needs a new server | About £4 a month more |
+| Reports queue up   | Move the database to its own server      | A maintenance window — **not** 15 minutes                                       | A second server       |
 
 ## Triggers — when to act
 
@@ -141,43 +139,55 @@ test activity.
 
 ## Move 1 — move up one OVH VPS tier (site slow)
 
-**Current tier.** The play server measures 4 vCPU, 8 GB RAM, 75 GB disk,
-which matches OVH's **VPS-2** (2027 range: 4 vCores, 8 GB RAM, 75 GB).
-The next tier up is **VPS-3** (6 vCores, 12 GB RAM, 100 GB).
+**Current tier.** The production server already exists: **OVHcloud VPS-1
+2027** — 2 vCPU, 4 GB RAM, 40 GB NVMe, in Gravelines — bought 17 Nov 2026
+(order 263748335, £4.68 a month). What remains is provisioning it, not
+buying it. The next tier up is **VPS-2 2027** — 4 vCores, 8 GB RAM, 75 GB
+NVMe. OVH lists VPS-1 from $4.54 a month and VPS-2 from $8.50 a month
+(checked 13 Dec 2026) — about $3.96 a month more, roughly £3–4, matching
+the step's "~£4 a month more".
 
-> **TODO — fill in at provisioning.** The production server does not exist
-> yet. When it is built, write its exact tier here, and the next tier up
-> after it. The move is always "one tier up from whatever production is
-> on" — the step names are the same either way.
+**Watch out — OVH's own pages disagree about whether this upgrade is
+possible.** OVH's documentation FAQ says you can upgrade from the Control
+Panel without migrating data. But the FAQ on OVH's VPS product page says
+the one-click upgrade is for VPS in US regions only, and that "VPS ordered
+in data centers outside the United States cannot be modified or upgraded
+after delivery". Gravelines is outside the US. So do not assume the
+15-minute upgrade — check the Control Panel first, and expect the
+new-server path:
 
-**Price.** OVH lists VPS-2 from $8.50 a month and VPS-3 from $12.32 a month
-(checked 13 Dec 2026) — about $3.82 a month more, roughly £3–4. Confirm
-the exact price in the Control Panel at the time; OVH prices vary by region
-and commitment.
+**Branch A — the panel offers the upgrade.** Take it: one click, no data
+migration, your data and IP address stay put. The new size applies after a
+quick reboot — the site is briefly down while the server restarts. About
+15 minutes end to end. Then verify below.
 
-**Steps** (verified against OVH's current documentation, 13 Dec 2026):
+**Branch B — the panel offers no upgrade (expected for Gravelines).**
+Order a new VPS-2 in Gravelines, move the app and the database across,
+point the domain at the new server, and cancel the VPS-1. This is a
+migration, not a 15-minute job — plan an evening, and measure the copy
+speed first. The steps are the same shape as Move 2's steps 2–7, minus the
+split.
 
-1. Open the OVHcloud Control Panel and select the production server.
-2. Use the one-click upgrade to the next tier up. OVH: "You can upgrade
-   your configuration from the OVHcloud Control Panel, without manually
-   migrating your data." Your data and IP address stay put.
-3. The new size applies after a quick reboot — the site is briefly down
-   while the server restarts. That is the downtime for this move.
-4. Wait for the server to come back, then check the site answers and run
+**The database does not fit on the system disk.** The database is 90 GB
+(measured live 13 Dec 2026). The play server holds it on a 200 GB
+additional disk — its 75 GB system disk could not hold it either. VPS-1's
+40 GB disk and VPS-2's 75 GB disk both cannot hold a 90 GB database, so at
+provisioning the production database needs an additional disk, like play's.
+Whichever branch Move 1 takes, the additional disk's contents move with
+the database — do not leave them behind.
+
+**Verify after either branch:**
+
+1. Wait for the server to come back, then check the site answers and run
    the robot check by hand (`~/workspace/qa-cmnh/scaling-check.sh`) to
    confirm searches and reports are fast again.
-5. If the numbers are still over the line after the upgrade, the server was
-   not the bottleneck — do not upgrade again. Go back to "check the server
+2. If the numbers are still over the line after the move, the server was
+   not the bottleneck — do not move up again. Go back to "check the server
    is the problem" above.
 
-About 15 minutes end to end. If the Control Panel offers no upgrade for the
-server (OVH says the options depend on the range, model and datacentre),
-fall back to ordering a new, larger VPS, moving the app and database across,
-pointing the domain at it, and cancelling the old one — the same move as
-below, minus the database split.
-
-**Who decides:** the founder. The move spends money and briefly takes the
-site down, so it is never automatic.
+**Who decides:** the founder. The move spends money and takes the site
+down (briefly for Branch A, longer for Branch B), so it is never
+automatic.
 
 ## Move 2 — split the database to its own server (reports queue up)
 
@@ -189,8 +199,11 @@ measure the copy speed first.
 **Steps:**
 
 1. Order a second OVH VPS. Size it with headroom above the database's
-   current size — re-measure the database first, and do not order a disk
-   the database barely fits on.
+   current size — the database is 90 GB (measured live 13 Dec 2026), so
+   the database server needs well over 100 GB of disk. A VPS-2's 75 GB
+   disk alone would not hold it: order VPS-3 or above, or add an
+   additional disk as the play server does. Re-measure the database
+   before ordering.
 2. On the new server, install PostgreSQL with PostGIS, matching the
    versions in the repo's `docker-compose.yml`.
 3. Copy the database across (`pg_dump` / `pg_restore`, or replication).
