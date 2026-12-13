@@ -858,6 +858,17 @@ export class FakePickingDb {
     if (sql.includes("INSERT INTO district_summaries")) {
       return { rows: [{ upserted: 0, removed: 0 }] };
     }
+    // BUG-489: the rebuild sets the 10x statistics sample
+    // on the build table's postcode column, so every
+    // rebuild keeps the planner's LIKE-prefix estimate
+    // honest. A no-op here — the fake holds no planner
+    // statistics; the statement is recorded like the
+    // others, and the swap test pins it.
+    if (
+      sql.startsWith("ALTER TABLE picking_index_build ALTER COLUMN postcode SET STATISTICS")
+    ) {
+      return { rows: [] };
+    }
     throw new Error(`fake picking db: unrecognised statement: ${sql}`);
   }
 }

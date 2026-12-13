@@ -71,6 +71,7 @@ const SWAP_TAGS: [string, string][] = [
   ["ALTER TABLE picking_index_build ADD PRIMARY KEY", "build-primary-key"],
   ["CREATE INDEX picking_index_build_postcode_idx", "build-postcode-index"],
   ["CREATE INDEX picking_index_build_postcode_prefix_idx", "build-prefix-index"],
+  ["CREATE INDEX picking_index_build_covering_idx", "build-covering-index"],
   ["ALTER TABLE picking_index RENAME TO picking_index_retired", "retire-served"],
   ["ALTER TABLE picking_index_build RENAME TO picking_index", "promote-build"],
   ["DROP TABLE picking_index_retired", "drop-retired"],
@@ -82,6 +83,10 @@ const SWAP_TAGS: [string, string][] = [
   [
     "ALTER INDEX picking_index_build_postcode_prefix_idx RENAME TO picking_index_postcode_prefix_idx",
     "rename-prefix-index",
+  ],
+  [
+    "ALTER INDEX picking_index_build_covering_idx RENAME TO picking_index_covering_idx",
+    "rename-covering-index",
   ],
 ];
 
@@ -116,6 +121,15 @@ describe("the union rebuild — build under a fresh name, swap by rename", () =>
     await fileSalesPass(db);
     expect(swapShape(db.statements)).toEqual(EXPECTED_SWAP_SHAPE);
     expect(db.statements).not.toContain("DELETE FROM picking_index");
+    // BUG-489: the build table carries the 10x statistics
+    // sample on postcode, so every rebuild keeps the
+    // planner's LIKE-prefix estimate honest and the
+    // covering index chosen.
+    expect(
+      db.statements.some((sql) =>
+        sql.startsWith("ALTER TABLE picking_index_build ALTER COLUMN postcode SET STATISTICS 1000"),
+      ),
+    ).toBe(true);
     expect(db.statements.some((sql) => sql.startsWith("INSERT INTO picking_index (postcode"))).toBe(
       false,
     );

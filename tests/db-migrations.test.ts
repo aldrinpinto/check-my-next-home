@@ -61,6 +61,37 @@ describe("database migrations", () => {
     expect(sql).toContain("ON price_paid (postcode text_pattern_ops)");
   });
 
+  it("migration 0055 gives the district reads their covering indexes (BUG-489)", () => {
+    // The tablespace move put the search tables on the
+    // slow additional disk with a cold cache, and a cold
+    // district read fetched ~6,000 scattered heap pages
+    // per table — 75 s against the suggest's 3 s timeout.
+    // Each covering index carries every column the
+    // district read selects or filters on, so the read is
+    // answered index-only from a few hundred contiguous
+    // index pages. The migration is the two indexes, in
+    // the house form — plain CREATE INDEX inside the
+    // runner's transaction, as 0035 and 0045 wrote
+    // theirs. postcode_cache needs none (2.9 ms).
+    const file = files.find((candidate) => candidate.startsWith("0055_"));
+    expect(file).toBeDefined();
+    const sql = readFileSync(join(migrationsDir, file!), "utf8");
+    expect(sql).toContain("CREATE INDEX IF NOT EXISTS picking_index_covering_idx");
+    expect(sql).toContain("ON picking_index (postcode text_pattern_ops, street, paon, saon, town)");
+    expect(sql).toContain("CREATE INDEX IF NOT EXISTS price_paid_covering_idx");
+    expect(sql).toContain(
+      "ON price_paid (postcode text_pattern_ops, street, paon, saon, locality, town)",
+    );
+    // The covering index alone was not enough for
+    // price_paid: the planner's LIKE-prefix estimate was
+    // 10x low, so it kept the narrow prefix index. The
+    // 10x statistics sample fixes the estimate (CM3:
+    // 26,422 estimated against 31,270 real) and the
+    // planner picks the covering index.
+    expect(sql).toContain("ALTER TABLE price_paid ALTER COLUMN postcode SET STATISTICS 1000");
+    expect(sql).toContain("ALTER TABLE picking_index ALTER COLUMN postcode SET STATISTICS 1000");
+  });
+
   it("migration 0001 enables PostGIS and creates all 20 shelves", () => {
     const first = files.find((file) => file.startsWith("0001_"));
     expect(first).toBeDefined();

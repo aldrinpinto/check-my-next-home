@@ -494,6 +494,19 @@ export async function rebuildPickingIndex(client, { includeEpc = true, progress 
        epc_edition text
      )`,
   );
+  // BUG-489: the district read's LIKE-prefix row estimate
+  // needs a 10x bigger statistics sample (default target
+  // 100 estimates CM3 at 3,174 rows against 31,270 real,
+  // so the planner picks the narrow prefix index and its
+  // heap fetches over the covering index). Set on the
+  // build table so every rebuild carries it; the served
+  // table inherits it at the swap. price_paid's matching
+  // target lives in migration 0055 (its loader keeps the
+  // table, so the setting survives reloads). No ANALYZE
+  // here — it cannot run inside this transaction;
+  // autovacuum analyzes the swapped-in table within
+  // minutes of the filing.
+  await client.query(`ALTER TABLE ${UNION_BUILD_TABLE} ALTER COLUMN postcode SET STATISTICS 1000`);
   // BUG-204: the rebuild's long steps are single
   // statements a log cannot see inside — stage markers
   // with the counts the statements return, so the log
@@ -567,6 +580,19 @@ export async function rebuildPickingIndex(client, { includeEpc = true, progress 
     `CREATE INDEX ${UNION_BUILD_TABLE}_postcode_prefix_idx
        ON ${UNION_BUILD_TABLE} (postcode text_pattern_ops)`,
   );
+  // BUG-489 (13 Dec 2026): the district suggest read is
+  // answered index-only from this covering index — every
+  // column it selects or filters on — so a cold read on
+  // the slow additional disk costs a few hundred
+  // contiguous index pages instead of ~6,000 scattered
+  // heap pages. Built on the build table like the other
+  // two, and renamed in the swap below, so every rebuild
+  // carries it: a migration alone would not survive the
+  // swap (the old table, with its indexes, is dropped).
+  await client.query(
+    `CREATE INDEX ${UNION_BUILD_TABLE}_covering_idx
+       ON ${UNION_BUILD_TABLE} (postcode text_pattern_ops, street, paon, saon, town)`,
+  );
   progress?.heartbeat({ stage: "rebuild", done: 2, total: 4, every: 1 });
   // THE SWAP: the served name moves to the retired
   // table, the build takes the served name, the
@@ -586,6 +612,10 @@ export async function rebuildPickingIndex(client, { includeEpc = true, progress 
   await client.query(
     `ALTER INDEX ${UNION_BUILD_TABLE}_postcode_prefix_idx
        RENAME TO picking_index_postcode_prefix_idx`,
+  );
+  await client.query(
+    `ALTER INDEX ${UNION_BUILD_TABLE}_covering_idx
+       RENAME TO picking_index_covering_idx`,
   );
   progress?.heartbeat({ stage: "rebuild", done: 3, total: 4, every: 1 });
   progress?.stage("rebuilding the streets and places tables");
