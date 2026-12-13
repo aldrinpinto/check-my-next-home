@@ -41,7 +41,7 @@ interface SentEmail {
   email: ComposedEmail;
 }
 
-function harness() {
+function harness(claimIdentity: { postcode: string; homeKey: string | null } | null = null) {
   const sent: SentEmail[] = [];
   const mailer: ReportMailer = {
     sendDeliveryEmail: async ({ to, email }) => {
@@ -69,6 +69,7 @@ function harness() {
     gifts: countingGifts,
     mailer,
     signer,
+    claims: { getByRef: async () => claimIdentity },
   });
   return { service, sent, gifts, deliveries, signer, issueCalls: () => issueCalls };
 }
@@ -162,6 +163,72 @@ describe("the D21 tests — the gift block is the only paid-only part", () => {
     const freeMail = free.sent.find((m) => m.kind === "delivery")!;
     expect(freeMail.email.text).not.toContain("Order order-fixture-1");
     expect(freeMail.email.text).not.toContain("paid.");
+  });
+});
+
+describe("BUG-324 — the delivery email carries the on-screen view's link", () => {
+  const IDENTITY = { postcode: "CM3 2JT", homeKey: "19||BIRKDALE RISE" };
+
+  it("the first delivery email carries a view link over the same token", async () => {
+    const h = harness(IDENTITY);
+    const outcome = await h.service.deliverReport({
+      ...deliverInput("paid"),
+      postcode: IDENTITY.postcode,
+      homeKey: IDENTITY.homeKey,
+    });
+    // The view link rides the report view route, over
+    // the same token as the download link.
+    expect(outcome.viewUrl).toContain("/report/view?postcode=CM3+2JT");
+    expect(outcome.viewUrl).toContain("home=19%7C%7CBIRKDALE+RISE");
+    const downloadToken = outcome.downloadUrl.split("/report/download/")[1]!;
+    expect(outcome.viewUrl).toContain(`token=${downloadToken}`);
+    expect(h.signer.verify(downloadToken, DOWNLOAD_NOW).kind).toBe("ok");
+    const mail = h.sent.find((m) => m.kind === "delivery")!;
+    expect(mail.email.text).toContain(`View your report online: ${outcome.viewUrl}`);
+    // In the HTML the & separators are escaped, as
+    // every other link in the shell is.
+    expect(mail.email.html).toContain(`href="${outcome.viewUrl!.replaceAll("&", "&amp;")}"`);
+  });
+
+  it("no view link where the identity is unknown — the email carries the download alone", async () => {
+    const h = harness();
+    const outcome = await h.service.deliverReport(deliverInput("paid"));
+    expect(outcome.viewUrl).toBeNull();
+    const mail = h.sent.find((m) => m.kind === "delivery")!;
+    expect(mail.email.text).not.toContain("View your report online");
+    expect(mail.email.html).not.toContain("View your report online");
+  });
+
+  it("the re-issue and re-send emails carry the view link from the claim", async () => {
+    const h = harness(IDENTITY);
+    const outcome = await h.service.deliverReport({
+      ...deliverInput("paid"),
+      postcode: IDENTITY.postcode,
+      homeKey: IDENTITY.homeKey,
+    });
+    const token = outcome.downloadUrl.split("/report/download/")[1]!;
+    const reissued = await h.service.reissueDownloadLink({
+      token,
+      email: DOWNLOAD_BUYER,
+      origin: DOWNLOAD_ORIGIN,
+      now: DOWNLOAD_NOW,
+    });
+    expect(reissued).toEqual({ kind: "answered", sent: true });
+    const reissueMail = h.sent.find((m) => m.kind === "reissue")!;
+    expect(reissueMail.email.text).toContain("View your report online: ");
+    expect(reissueMail.email.text).toContain("/report/view?postcode=CM3+2JT");
+    expect(reissueMail.email.html).toContain("/report/view?postcode=CM3+2JT");
+
+    const resent = await h.service.resendDeliveryEmail({
+      deliveryId: outcome.delivery.id,
+      origin: DOWNLOAD_ORIGIN,
+      now: DOWNLOAD_NOW,
+    });
+    expect(resent?.sent).toBe(true);
+    const resentMail = h.sent.filter((m) => m.kind === "delivery").at(-1)!;
+    expect(resentMail.email.text).toContain("View your report online: ");
+    expect(resentMail.email.text).toContain("/report/view?postcode=CM3+2JT");
+    expect(resentMail.email.html).toContain("/report/view?postcode=CM3+2JT");
   });
 });
 

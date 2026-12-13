@@ -756,6 +756,11 @@ export interface FulfilmentDeps {
         homeAddressLine: string;
         orderRef: string;
         origin: string;
+        // BUG-324: the identity the delivery email's
+        // on-screen view link is built over — the
+        // claim's postcode and home key.
+        postcode: string;
+        homeKey: string | null;
         // The test-data label, inherited from the
         // claim (migration 0053): the delivery and
         // any gift it issues carry the claim's tag.
@@ -862,6 +867,8 @@ export function createFulfilmentService(deps: FulfilmentDeps) {
         homeAddressLine: pdf.homeAddressLine,
         orderRef: claim.ref,
         origin: deps.origin,
+        postcode: claim.postcode,
+        homeKey: claim.homeKey,
         isTest: claim.isTest,
       });
       // Consumption at delivery, not before (the gift

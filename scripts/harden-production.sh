@@ -191,11 +191,16 @@ sudo systemctl enable --now unattended-upgrades
 say "unattended-upgrades enabled"
 
 # ---------- 4 + 5a. .dockerignore: never bake secrets into the image ----------
-# The repo has no .dockerignore, and the play image contains /app/.env.local
-# (BUG-482). This server-local file keeps the keys out of the image; the
-# running containers still get their settings from the compose environment,
-# which reads .env.local on the host.
-cat > "$TMPDIR_WORK/.dockerignore" <<'EOF'
+# BUG-482: the repo now carries a .dockerignore (this fix), and the play
+# image no longer contains /app/.env.local. This server-local write stays
+# as the fallback for a checkout without one — it writes the same list,
+# and where the repo file already stands it leaves it alone. The running
+# containers still get their settings from the compose environment, which
+# reads .env.local on the host.
+if [ -f .dockerignore ] && grep -q "^\.env\.local$" .dockerignore; then
+  say ".dockerignore already present — leaving it"
+else
+  cat > "$TMPDIR_WORK/.dockerignore" <<'EOF'
 # Server-local, written by scripts/harden-production.sh (M11.4). Never commit.
 # Keeps host secrets out of the built image; runtime settings still arrive
 # through the compose environment, which reads .env.local on the host.
@@ -210,7 +215,8 @@ test-results
 *.log
 *.swp
 EOF
-write_file_if_changed .dockerignore "$TMPDIR_WORK/.dockerignore"
+  write_file_if_changed .dockerignore "$TMPDIR_WORK/.dockerignore"
+fi
 
 # ---------- 5b. Server-local compose override: non-root containers ----------
 # The image ships no non-root default for the app (node:22-alpine has a

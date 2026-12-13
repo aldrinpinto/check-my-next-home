@@ -3,7 +3,7 @@
 // the full page load after "check this home", waiting
 // on the address resolution in the database — the
 // visitor sees the home checking screen's frame at
-// rest: the heading, the intro, the starting ticker,
+// rest: the heading, the starting ticker,
 // the seal unshaded under its caption, the progress
 // bar empty, and the five groups waiting. The live
 // screen (components/CheckingScreen.tsx) takes over
@@ -22,12 +22,13 @@
 // from its own first paint. The dress is the
 // finalised design's (Sample 7, Final Sample Master
 // view 2) and the shared .checking styles; the
-// markup mirrors the live screen's at-rest state
-// exactly, including the seal's geometry
-// (components/CheckingScreen.tsx's SEAL_ROTATIONS,
-// r=66 on a 160 viewBox) and the closing line held
-// invisible until the seal stamps, so the layout
-// never shifts at the reveal.
+// markup mirrors the live screen's at-rest state,
+// except the intro line (BUG-485 below) — the seal's
+// geometry included (components/CheckingScreen.tsx's
+// SEAL_ROTATIONS, r=66 on a 160 viewBox) and the
+// closing line held invisible until the seal stamps,
+// so the layout barely shifts at the reveal: only the
+// intro line appears, when the live screen mounts.
 //
 // BUG-358 (25 Nov 2026): the rows deliberately carry
 // NO data-row / data-state hooks — a static
@@ -54,6 +55,17 @@
 // keeps the name. The heading text is untouched —
 // only the label is gone.
 //
+// BUG-485 (13 Dec 2026): the frame carries NO intro
+// line either — same collision, same fix. The live
+// screen renders <p className="checking__intro">, and
+// while the resolution streams the fallback and the
+// live screen share the DOM, so an intro on the frame
+// meant two elements under the test's locator and a
+// strict-mode violation (regression run #50's flake).
+// The live screen keeps the intro; the frame shows
+// the heading and the starting ticker meanwhile, and
+// the intro appears the moment the live screen mounts.
+//
 // Scope: this boundary wraps the /search/home route
 // only. The district route keeps its own interim
 // (app/search/loading.tsx) and the failed route keeps
@@ -64,7 +76,6 @@
 import {
   CHECKING_FINAL_LINE,
   CHECKING_HEADING,
-  CHECKING_INTRO,
   CHECKING_ROWS,
   CHECKING_SEAL_CAPTION,
   CHECKING_START_LINE,
@@ -83,7 +94,6 @@ export default function HomeLoading() {
     <main className="journey-page main--wide">
       <section className="checking">
         <h1 className="page-title">{CHECKING_HEADING}</h1>
-        <p className="checking__intro">{CHECKING_INTRO}</p>
         <p className="checking__ticker">
           <span className="checking__ticker-text">
             <span className="checking__ticker-dot" aria-hidden="true" />

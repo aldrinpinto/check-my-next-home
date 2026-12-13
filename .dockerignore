@@ -1,0 +1,16 @@
+# Kept out of the Docker build context so host secrets never bake into the
+# image (BUG-482). This list mirrors the server-local file
+# scripts/harden-production.sh writes at go-live; the two are kept identical,
+# so the script's write is a no-op where this file already stands.
+# Runtime settings still arrive through the compose environment, which reads
+# .env.local on the host.
+.env.local
+.env*.local
+.git
+.github
+node_modules
+.next
+out
+test-results
+*.log
+*.swp

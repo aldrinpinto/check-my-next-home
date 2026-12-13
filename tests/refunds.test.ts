@@ -244,6 +244,7 @@ function deliveryService(h: ReturnType<typeof books>) {
     gifts: h.gifts,
     mailer,
     signer,
+    claims: { getByRef: async () => null },
   });
   return { service, signer, sent };
 }

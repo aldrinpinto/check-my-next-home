@@ -127,6 +127,7 @@ describe("is_test — the gift chain inherits the label", () => {
         mint: () => ({ token: "tok", deliveryId: "d1", expiresAt: NOW }),
         verify: () => ({ kind: "invalid" as const }),
       },
+      claims: { getByRef: async () => null },
     });
     const outcome = await service.deliverReport({
       email: "buyer@example.co.uk",
@@ -206,6 +207,8 @@ describe("is_test — the gift chain inherits the label", () => {
             withdrawnRefundId: null,
           } as DeliveryRecord,
           downloadUrl: "https://play.checkmynexthome.co.uk/download/tok",
+          // BUG-324: the stub delivers no view link.
+          viewUrl: null,
           mail: { sent: true },
         };
       },

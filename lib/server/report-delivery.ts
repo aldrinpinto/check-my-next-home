@@ -58,8 +58,10 @@ import {
   type DeliveryRecord,
 } from "../download";
 import { giftClaimPath, normaliseEmail } from "../gift";
+import { reportViewRoute } from "../report";
 import { getDbPool } from "./db";
 import { getDownloadSigner, type DownloadSigner } from "./download-links";
+import { createDbFulfilmentClaimStore } from "./fulfilment";
 import { createDbGiftStore, type GiftStore } from "./gifts";
 import { createDbDeliveryStore, type DeliveryStore } from "./report-deliveries";
 import { getReportMailer, type ReportMailResult, type ReportMailer } from "./report-mailer";
@@ -69,6 +71,16 @@ export interface ReportDeliveryDeps {
   gifts: GiftStore;
   mailer: ReportMailer;
   signer: DownloadSigner;
+  // BUG-324: the claim lookup, read-only and narrow —
+  // the re-send and re-issue paths build the on-screen
+  // view's link from the delivery's order, and the
+  // claim is where that order's postcode and home
+  // key live. Only getByRef is needed, so fakes stay
+  // one method; production passes the full claim
+  // store, whose claims carry both fields.
+  claims: {
+    getByRef(ref: string): Promise<{ postcode: string; homeKey: string | null } | null>;
+  };
 }
 
 export interface DeliverReportInput {
@@ -81,6 +93,13 @@ export interface DeliverReportInput {
   homeTitle: string;
   homeAddressLine: string;
   orderRef?: string | null;
+  // BUG-324: the identity the on-screen view's link
+  // is built over — the claim's postcode and home
+  // key, threaded in by the fulfilment service that
+  // holds the claim. Absent on older callers, and the
+  // email then carries the download link alone.
+  postcode?: string;
+  homeKey?: string | null;
   // The test-data label, inherited from the claim the
   // delivery fulfils (migration 0053): the delivery
   // and any gift it issues carry the claim's tag.
@@ -94,6 +113,10 @@ export interface DeliverReportInput {
 export interface DeliverReportOutcome {
   delivery: DeliveryRecord;
   downloadUrl: string;
+  // BUG-324: the on-screen view's link, over the same
+  // token as the download — null where the identity
+  // was unknown.
+  viewUrl: string | null;
   mail: ReportMailResult;
 }
 
@@ -146,6 +169,38 @@ export interface ReportDeliveryService {
   }): Promise<ReportMailResult | null>;
 }
 
+// BUG-324: the on-screen view's link, built over the
+// same freshly minted token as the download link —
+// null where the identity is unknown, and the email
+// then carries the download link alone. The token
+// carries the delivery id and its seven days; the
+// identity rides in the URL's own postcode and home
+// key, which the view route's gate verifies the
+// token against.
+function viewUrlFor(
+  origin: string,
+  postcode: string | null | undefined,
+  homeKey: string | null | undefined,
+  token: string,
+): string | null {
+  if (!postcode) return null;
+  return `${origin}${reportViewRoute(postcode, homeKey ?? null, token)}`;
+}
+
+// BUG-324: the identity behind a delivery's order —
+// read through the claim store, fail-soft: no order,
+// no claim, or an unreadable shelf means no view
+// link, never a broken one.
+async function identityForOrderRef(
+  claims: ReportDeliveryDeps["claims"],
+  orderRef: string | null | undefined,
+): Promise<{ postcode: string; homeKey: string | null } | null> {
+  if (!orderRef) return null;
+  const claim = await claims.getByRef(orderRef).catch(() => null);
+  if (!claim) return null;
+  return { postcode: claim.postcode, homeKey: claim.homeKey };
+}
+
 export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDeliveryService {
   return {
     async deliverReport(input) {
@@ -177,10 +232,12 @@ export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDel
       });
       const { token } = deps.signer.mint(delivery.id, now);
       const downloadUrl = `${input.origin}${downloadPath(token)}`;
+      const viewUrl = viewUrlFor(input.origin, input.postcode, input.homeKey, token);
       const email = deliveryEmail({
         homeTitle: delivery.homeTitle,
         homeAddressLine: delivery.homeAddressLine,
         downloadUrl,
+        viewUrl,
         giftClaimUrl: gift ? `${input.origin}${giftClaimPath(gift.token)}` : null,
         // BUG-337: the receipt rides the delivery email
         // for a PAID delivery — the order reference
@@ -192,7 +249,7 @@ export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDel
           input.kind === "paid" && delivery.orderRef ? { orderRef: delivery.orderRef } : null,
       });
       const mail = await deps.mailer.sendDeliveryEmail({ to: delivery.email, email });
-      return { delivery, downloadUrl, mail };
+      return { delivery, downloadUrl, viewUrl, mail };
     },
 
     async reissueDownloadLink(input) {
@@ -210,10 +267,12 @@ export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDel
       // never expires, so a delivery of any age can be
       // re-issued, any number of times.
       const { token } = deps.signer.mint(delivery.id, now);
+      const identity = await identityForOrderRef(deps.claims, delivery.orderRef);
       const email = reissueEmail({
         homeTitle: delivery.homeTitle,
         homeAddressLine: delivery.homeAddressLine,
         downloadUrl: `${input.origin}${downloadPath(token)}`,
+        viewUrl: viewUrlFor(input.origin, identity?.postcode, identity?.homeKey, token),
       });
       const mail = await deps.mailer.sendReissueEmail({ to: delivery.email, email });
       return { kind: "answered", sent: mail.sent };
@@ -227,10 +286,12 @@ export function createReportDeliveryService(deps: ReportDeliveryDeps): ReportDel
       // order's delivery is never re-sent.
       if (delivery.withdrawnAt) return null;
       const { token } = deps.signer.mint(delivery.id, now);
+      const identity = await identityForOrderRef(deps.claims, delivery.orderRef);
       const email = deliveryEmail({
         homeTitle: delivery.homeTitle,
         homeAddressLine: delivery.homeAddressLine,
         downloadUrl: `${input.origin}${downloadPath(token)}`,
+        viewUrl: viewUrlFor(input.origin, identity?.postcode, identity?.homeKey, token),
         giftClaimUrl: delivery.giftToken
           ? `${input.origin}${giftClaimPath(delivery.giftToken)}`
           : null,
@@ -259,5 +320,6 @@ export function getReportDeliveryService(): ReportDeliveryService | null {
     gifts: createDbGiftStore(pool),
     mailer: getReportMailer(),
     signer,
+    claims: createDbFulfilmentClaimStore(pool),
   });
 }

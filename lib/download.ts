@@ -299,6 +299,7 @@ export const DOWNLOAD_REFUNDED_BODY =
 // The two emails' shared furniture (views 11 and 34).
 export const DOWNLOAD_EMAIL_GREETING = "Hello,";
 export const DOWNLOAD_EMAIL_LINK_LINE = "Read your report (PDF)";
+export const DOWNLOAD_EMAIL_VIEW_LINE = "View your report online";
 export const DOWNLOAD_EMAIL_OPENS_LINE =
   "It opens as a PDF in your browser — you can save or print it from there.";
 export const DOWNLOAD_EMAIL_SIGN_OFF = "Happy Home Hunting,";
@@ -371,6 +372,14 @@ export function deliveryEmail(input: {
   homeAddressLine: string;
   downloadUrl: string;
   giftClaimUrl: string | null;
+  // BUG-324 (13 Dec 2026): the on-screen view's link —
+  // the same signed token as the download, carried as
+  // ?token= on the report view route, so the email
+  // opens the report on screen as well as the PDF.
+  // Absent where the caller holds no identity to
+  // build it from, and the email then carries the
+  // download link alone.
+  viewUrl?: string | null;
   // BUG-337 (25 Nov 2026): the receipt, repeated from
   // the success page — the order reference alone.
   // Paid deliveries only (the delivery service passes
@@ -409,6 +418,11 @@ export function deliveryEmail(input: {
     "",
     afterLink,
   ];
+  // BUG-324: the on-screen view's link, under the
+  // download line — same token, same seven days.
+  if (input.viewUrl) {
+    textParts.push("", `${DOWNLOAD_EMAIL_VIEW_LINE}: ${input.viewUrl}`);
+  }
   // BUG-337: the receipt line stands under the link
   // note, in both bodies — the buyer's something to
   // quote if the report goes missing.
@@ -429,6 +443,14 @@ export function deliveryEmail(input: {
     `<a href="${escapeHtml(input.downloadUrl)}" style="display:block;text-align:center;background-color:#C29A3B;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:16.5px;padding:15px 20px;border-radius:11px;margin:20px 0 14px;">${DOWNLOAD_EMAIL_LINK_LINE}</a>`,
     `<p style="font-size:13.5px;color:#4A5548;line-height:1.6;text-align:center;margin:10px 0 4px;">${escapeHtml(afterLink)}</p>`,
   ];
+  // BUG-324: the on-screen view's link, a centred text
+  // link under the button's note — same token as the
+  // download, so it shares the seven days.
+  if (input.viewUrl) {
+    contentHtml.push(
+      `<p style="font-size:14px;line-height:1.6;text-align:center;margin:10px 0 4px;"><a href="${escapeHtml(input.viewUrl)}" style="color:#2F5D3E;font-weight:600;">${DOWNLOAD_EMAIL_VIEW_LINE}</a></p>`,
+    );
+  }
   // BUG-337: the receipt line, under the link note, in
   // the HTML body too.
   if (receiptLine) {
@@ -495,18 +517,24 @@ export function reissueEmail(input: {
   homeTitle: string;
   homeAddressLine: string;
   downloadUrl: string;
+  // BUG-324 (13 Dec 2026): the on-screen view's link —
+  // the same signed token as the fresh download link.
+  viewUrl?: string | null;
 }): ComposedEmail {
   const subject = `Your new download link for ${input.homeTitle}`;
   const intro = `Here's a fresh link to your detailed report for ${input.homeAddressLine}.`;
   const linkLife =
     "This link is just for you, and it works for 7 days from today. " +
     "If it ever expires, you can ask for another — your report never expires.";
-  const text = [
+  const textParts = [
     DOWNLOAD_EMAIL_GREETING,
     "",
     intro,
     "",
     `${DOWNLOAD_EMAIL_LINK_LINE}: ${input.downloadUrl}`,
+    // BUG-324: the on-screen view's link, under the
+    // download line — same token, same seven days.
+    ...(input.viewUrl ? ["", `${DOWNLOAD_EMAIL_VIEW_LINE}: ${input.viewUrl}`] : []),
     "",
     DOWNLOAD_EMAIL_OPENS_LINE,
     "",
@@ -518,7 +546,8 @@ export function reissueEmail(input: {
     DOWNLOAD_EMAIL_QUESTIONS_LINE,
     "",
     DOWNLOAD_EMAIL_FOOTER_LINE,
-  ].join("\n");
+  ];
+  const text = textParts.join("\n");
   // View 34 draws this email in its own lighter dress
   // — not view 11's band and brass: a white sheet in a
   // bordered frame, the wordmark as a serif line over
@@ -527,7 +556,7 @@ export function reissueEmail(input: {
   // as small print, then the sign-off and the same
   // hairline footer (BUG-134 follows the sample).
   const bodyP = `font-size:16px;line-height:1.65;color:#4A5546;margin:0 0 16px;`;
-  const html = [
+  const htmlParts = [
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0;padding:0;background-color:#FFFFFF;">`,
     `<tr><td align="center" style="padding:10px 12px 18px;">`,
     `<table role="presentation" width="660" cellpadding="0" cellspacing="0" style="width:100%;max-width:660px;background-color:#FFFFFF;border:1px solid #E3DCC4;border-radius:16px;font-family:${EMAIL_SANS};color:#22301F;">`,
@@ -536,6 +565,13 @@ export function reissueEmail(input: {
     `<p style="${bodyP}">${DOWNLOAD_EMAIL_GREETING}</p>`,
     `<p style="${bodyP}">${escapeHtml(intro)}</p>`,
     `<a href="${escapeHtml(input.downloadUrl)}" style="display:inline-block;background-color:#2F5D3E;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:15.5px;border-radius:12px;padding:13px 22px;margin:2px 0 8px;">${DOWNLOAD_EMAIL_LINK_LINE}</a>`,
+    // BUG-324: the on-screen view's link, under the
+    // button — same token, same seven days.
+    ...(input.viewUrl
+      ? [
+          `<p style="font-size:14px;line-height:1.65;margin:0 0 16px;"><a href="${escapeHtml(input.viewUrl)}" style="color:#2F5D3E;font-weight:600;">${DOWNLOAD_EMAIL_VIEW_LINE}</a></p>`,
+        ]
+      : []),
     `<p style="font-size:14px;color:#7A7E6E;line-height:1.65;margin:0 0 16px;">${DOWNLOAD_EMAIL_OPENS_LINE}</p>`,
     `<p style="${bodyP}">${escapeHtml(linkLife)}</p>`,
     `<p style="font-size:16px;line-height:1.6;color:#4A5546;margin:20px 0 0;">${DOWNLOAD_EMAIL_SIGN_OFF}<br><strong>${DOWNLOAD_EMAIL_TEAM_LINE}</strong></p>`,
@@ -547,6 +583,7 @@ export function reissueEmail(input: {
     `</table>`,
     `</td></tr>`,
     `</table>`,
-  ].join("\n");
+  ];
+  const html = htmlParts.join("\n");
   return { subject, text, html };
 }

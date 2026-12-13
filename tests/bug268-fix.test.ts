@@ -19,11 +19,15 @@ import HomeLoading from "../app/search/home/loading";
 // the resolution streams the fallback can never
 // collide with the live screen's locators (CI #356's
 // strict-mode violation on data-row="costs").
+// BUG-485 (13 Dec 2026): the frame carries NO intro
+// line either, same collision, same fix — the live
+// screen keeps the intro (regression run #50's flake
+// on .checking__intro).
 
 const HTML = renderToStaticMarkup(createElement(HomeLoading));
 
 describe("BUG-268 — the home loading boundary renders the checking frame at rest", () => {
-  it("carries the heading, intro and starting ticker, dot inside the text span", () => {
+  it("carries the heading and starting ticker, dot inside the text span", () => {
     // BUG-472 (11 Dec 2026): the frame's section carries
     // NO aria-label — the live screen's section is
     // aria-labelled with the heading, and while the
@@ -32,12 +36,16 @@ describe("BUG-268 — the home loading boundary renders the checking frame at re
     // under one locator (the district frame's
     // regression-run-#43 strict-mode violation). The
     // heading text itself is untouched.
+    // BUG-485 (13 Dec 2026): the frame carries NO intro
+    // line either — same collision, same fix. The live
+    // screen renders the intro, and while the resolution
+    // streams the fallback and the live screen share the
+    // DOM, so an intro here meant two elements under the
+    // test's locator (regression run #50's flake).
     expect(HTML).toContain('<section class="checking">');
     expect(HTML).not.toContain('aria-label="Your check is under way"');
     expect(HTML).toContain('<h1 class="page-title">Your check is under way</h1>');
-    expect(HTML).toContain(
-      '<p class="checking__intro">We present the facts — the decision is yours.</p>',
-    );
+    expect(HTML).not.toContain('class="checking__intro"');
     expect(HTML).toContain("Starting your check…");
     expect(HTML).toContain('<span class="checking__ticker-dot" aria-hidden="true"></span>');
   });

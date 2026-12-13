@@ -57,11 +57,12 @@ worked.
   See measure 1 above. The play server is not changed by this build;
   the exposure there stands until go-live or a separate one-line fix.
 - **BUG-482 — the site's keys are baked into the play server's image.**
-  The project has no `.dockerignore`, so the build copies `.env.local`
-  into the image. The script writes a server-local `.dockerignore` that
-  keeps secrets out of the image, and then checks the built image has no
-  `.env.local` in it. The site still gets its settings the normal way,
-  from the compose file reading `.env.local` on the host.
+  Fixed in the repo (13 Dec 2026): the project now carries a `.dockerignore`
+  that keeps `.env.local` (and its swap files) out of the image. The script
+  still writes its server-local `.dockerignore` where a checkout has none,
+  and leaves the repo file alone where it stands — the two lists are kept
+  identical. The site still gets its settings the normal way, from the
+  compose file reading `.env.local` on the host.
 
 ## What the script does not do
 

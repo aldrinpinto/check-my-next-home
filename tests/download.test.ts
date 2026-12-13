@@ -243,6 +243,22 @@ describe("the delivery email (view 11)", () => {
     expect(email.text).not.toContain("paid.");
     expect(email.html).not.toContain("paid.");
   });
+
+  it("carries the on-screen view's link when a view URL is passed (BUG-324)", () => {
+    const viewUrl =
+      "https://play.checkmynexthome.co.uk/report/view?postcode=MB3+4QX&home=12%7C%7CWILLOW+CLOSE&token=some-token";
+    const email = deliveryEmail({ ...base, giftClaimUrl: null, viewUrl });
+    expect(email.text).toContain(`View your report online: ${viewUrl}`);
+    // In the HTML the & separators are escaped, as
+    // every other link in the shell is.
+    expect(email.html).toContain(`href="${viewUrl.replaceAll("&", "&amp;")}"`);
+    expect(email.html).toContain(">View your report online</a>");
+    // Without one, the email carries the download link
+    // alone — the view line never appears.
+    const without = deliveryEmail({ ...base, giftClaimUrl: null });
+    expect(without.text).not.toContain("View your report online");
+    expect(without.html).not.toContain("View your report online");
+  });
 });
 
 describe("the re-issue email (view 34)", () => {
@@ -287,5 +303,26 @@ describe("the re-issue email (view 34)", () => {
     expect(email.html).toContain("border-top:1px solid #E3DCC4");
     expect(email.html).toContain(`href="mailto:contact@checkmynexthome.co.uk"`);
     expect(email.html).toContain("Check My Next Home · checkmynexthome.co.uk");
+  });
+
+  it("carries the on-screen view's link when a view URL is passed (BUG-324)", () => {
+    const viewUrl =
+      "https://play.checkmynexthome.co.uk/report/view?postcode=MB3+4QX&home=12%7C%7CWILLOW+CLOSE&token=some-token";
+    const email = reissueEmail({
+      homeTitle: DOWNLOAD_HOME_TITLE,
+      homeAddressLine: DOWNLOAD_HOME_ADDRESS_LINE,
+      downloadUrl: DOWNLOAD_URL,
+      viewUrl,
+    });
+    expect(email.text).toContain(`View your report online: ${viewUrl}`);
+    expect(email.html).toContain(`href="${viewUrl.replaceAll("&", "&amp;")}"`);
+    expect(email.html).toContain(">View your report online</a>");
+    const without = reissueEmail({
+      homeTitle: DOWNLOAD_HOME_TITLE,
+      homeAddressLine: DOWNLOAD_HOME_ADDRESS_LINE,
+      downloadUrl: DOWNLOAD_URL,
+    });
+    expect(without.text).not.toContain("View your report online");
+    expect(without.html).not.toContain("View your report online");
   });
 });
