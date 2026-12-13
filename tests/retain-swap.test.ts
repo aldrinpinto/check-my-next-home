@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -554,5 +557,22 @@ describe("the CMNH_NO_RETAIN opt-out (BUG-487)", () => {
         log: () => {},
       }),
     ).rejects.toThrow(/already stands for price_paid/);
+  });
+
+  it("the golden replay spawns its loaders with the opt-out set (BUG-487 follow-up, CI #484)", async () => {
+    // The replay's beforeAll spawns load-sold-prices.mjs as a
+    // bare child process — the one direct loader invocation
+    // the first fix-up missed. Without the flag in the env it
+    // builds, the replay trips on the M4.2 fixture step's
+    // landed retained copy, exactly as CI #484 did. This test
+    // guards the wiring itself: no database is involved, so
+    // it reads the replay file and asserts the flag rides the
+    // env every loader spawn in it inherits.
+    const source = await readFile(
+      join(dirname(fileURLToPath(import.meta.url)), "golden-replay.test.ts"),
+      "utf8",
+    );
+    expect(source).toContain('const env = { ...process.env, CMNH_NO_RETAIN: "1" };');
+    expect(source).not.toMatch(/const env = \{ \.\.\.process\.env \};/);
   });
 });

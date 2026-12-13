@@ -135,7 +135,16 @@ describe.skipIf(!RUN)("golden replay — every golden home through every brain (
   const brains = new Map<string, Brains>();
 
   beforeAll(async () => {
-    const env = { ...process.env };
+    // The fixture opt-out (BUG-487 follow-up, CI #484): the
+    // replay is a fixture load in the throwaway CI database,
+    // and every loader it spawns inherits this env. The M4.2
+    // fixture step already left a landed retained copy
+    // standing for price_paid, so the replay's sold-prices
+    // load must skip retention rather than trip on it — the
+    // same opt-out the runner fixture pass and the seed set.
+    // Real loads never set it, so the hold still blocks a
+    // real next load until a person clears it.
+    const env = { ...process.env, CMNH_NO_RETAIN: "1" };
     const rows = JSON.parse(
       await readFile(join(REPO, "tests/fixtures/replay/directory-rows.json"), "utf8"),
     ) as {
