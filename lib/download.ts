@@ -368,24 +368,23 @@ export function deliveryEmail(input: {
   downloadUrl: string;
   giftClaimUrl: string | null;
   // BUG-337 (25 Nov 2026): the receipt, repeated from
-  // the success page — the order reference and the
-  // amount paid. Paid deliveries only (the delivery
-  // service passes it for kind "paid"); the card line
-  // is page-only, because the delivery service never
-  // sees the card. NEW WORDING, not a sample's: view 11
-  // draws no receipt, so the Master is conformed in
-  // this stack. It mirrors the success page's receipt
-  // line (lib/report-success.ts's formatReceiptLine)
-  // with the card clause left off — a shared import
-  // would cycle (that module imports this one's
-  // DeliveryKind), so the two wordings are pinned
-  // equal by tests/download.test.ts and
+  // the success page — the order reference alone.
+  // Paid deliveries only (the delivery service passes
+  // it for kind "paid"). The line is the number alone
+  // — "Order Number: <id>", no amount, no card
+  // (founder ruling, 13 Dec 2026 — the number is the
+  // reference buyers quote to support). NEW WORDING,
+  // not a sample's: view 11 draws no receipt, so the
+  // Master is conformed in this stack. It mirrors the
+  // success page's receipt line
+  // (lib/report-success.ts's formatReceiptLine) — a
+  // shared import would cycle (that module imports
+  // this one's DeliveryKind), so the two wordings are
+  // pinned equal by tests/download.test.ts and
   // tests/report-success.test.ts.
-  receipt?: { orderRef: string; amountPence: number } | null;
+  receipt?: { orderRef: string } | null;
 }): ComposedEmail {
-  const receiptLine = input.receipt
-    ? `Order ${input.receipt.orderRef} — £${(input.receipt.amountPence / 100).toFixed(2)} paid.`
-    : null;
+  const receiptLine = input.receipt ? `Order Number: ${input.receipt.orderRef}` : null;
   const subject = `Your detailed report for ${input.homeTitle}`;
   const heading = `Your report for ${input.homeTitle} is ready`;
   const intro =

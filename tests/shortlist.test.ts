@@ -1451,6 +1451,14 @@ describe("the comparison's colour coding (BUG-163)", () => {
     // Primary by the school band: 0.42 mi is inside the
     // green mile.
     expect(comparisonCellBand("primary", "school", distance(0.42))).toBe("green");
+    // Secondary by the secondary band (founder ruling,
+    // 13 Dec 2026): 1.9 mi is green within two miles,
+    // 2.4 mi orange to three, 3.5 mi red beyond — where
+    // the shared school band would have called 1.9 mi
+    // orange and 2.4 mi red.
+    expect(comparisonCellBand("secondary", "school-secondary", distance(1.9))).toBe("green");
+    expect(comparisonCellBand("secondary", "school-secondary", distance(2.4))).toBe("orange");
+    expect(comparisonCellBand("secondary", "school-secondary", distance(3.5))).toBe("red");
     // Station and vet by the everyday band: 0.6 mi and
     // 1.2 mi both stand past the green half-mile, inside
     // the orange mile-and-a-half.
@@ -1461,10 +1469,11 @@ describe("the comparison's colour coding (BUG-163)", () => {
     expect(comparisonCellBand("ae", "hospital", distance(5.9))).toBe("orange");
     // Nursery by the school band, past two miles: red.
     expect(comparisonCellBand("nursery", "school", distance(2.4))).toBe("red");
-    // Grammar by the school band (BUG-365): 0.4 mi is
-    // inside the green mile, 6.1 mi past two miles is red.
-    expect(comparisonCellBand("grammar", "school", distance(0.4))).toBe("green");
-    expect(comparisonCellBand("grammar", "school", distance(6.1))).toBe("red");
+    // Grammar by the secondary band (BUG-365, founder
+    // ruling 13 Dec 2026): 0.4 mi is inside the green
+    // two miles, 6.1 mi past three miles is red.
+    expect(comparisonCellBand("grammar", "school-secondary", distance(0.4))).toBe("green");
+    expect(comparisonCellBand("grammar", "school-secondary", distance(6.1))).toBe("red");
   });
 
   it("leaves the never-coloured facts plain", () => {

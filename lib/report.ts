@@ -824,7 +824,8 @@ function category(bundle: NearbyBundle, key: NearbyCategory): CategoryAnswer | n
 // their own unit — the report's pills add theirs here).
 // The pill also carries its colour band (print-check
 // item 8): the results page's own distanceBand rules for
-// the row's family — schools 1/2 miles, hospitals 5/10,
+// the row's family — schools 1/2 miles (primary) and
+// 2/3 miles (secondary), hospitals 5/10,
 // everything else 0.5/1.5 — computed here from the filed
 // miles, so the web report and the PDF colour the chip
 // exactly as the results page colours its own.
@@ -2118,13 +2119,20 @@ function schoolGroup(
   answer: CategoryAnswer | null,
   facts?: (place: NearbyPlace) => { bullets: string[]; notes: string[] },
   decorate?: (row: ReportRow, place: NearbyPlace) => ReportRow,
+  // The distance family the rows colour by (founder
+  // ruling, 13 Dec 2026): primary, sixth forms and
+  // nurseries colour on the "school" lines (1/2 miles);
+  // secondary rows colour on the "school-secondary"
+  // lines (2/3 miles) — the same lines the split
+  // Schools pills colour by.
+  family: DistanceFamily = "school",
 ) {
   blocks.push({ type: "sub", text: heading });
   if (!answer) return;
   if (answer.places.length > 0) {
-    // School rows take the results page's school distance
-    // bands (1/2 miles — item 8).
-    let rows = placeRows(answer, undefined, "school");
+    // School rows take the results page's distance
+    // bands for the group's family (item 8).
+    let rows = placeRows(answer, undefined, family);
     if (facts) rows = rows.map((row, index) => ({ ...row, ...facts(answer.places[index]) }));
     if (decorate) rows = rows.map((row, index) => decorate(row, answer.places[index]));
     blocks.push({ type: "rows", rows });
@@ -2182,6 +2190,7 @@ function section3(input: ReportInput): ReportSectionView {
             bullets: ["Entry by test.", ...(row.bullets ?? [])],
           }
         : row,
+    "school-secondary",
   );
   // The nearest selective school as a full entry
   // (BUG-070): where it stands beyond the listed schools
@@ -2220,7 +2229,7 @@ function section3(input: ReportInput): ReportSectionView {
         tag: "Grammar school",
         tagStar: true,
         dist: `${formatMiles(selective.miles)} mi`,
-        distBand: distanceBand("school", selective.miles),
+        distBand: distanceBand("school-secondary", selective.miles),
         extra: [],
         bullets: ["Entry by test."],
       })),

@@ -2759,14 +2759,19 @@ describe("report — the print-check batch (founder's PDF print check, 21 Nov 20
     expect(grammar.tagStar).toBe(true);
     // Facts stand as bullets under the row (BUG-070).
     expect(grammar.bullets?.[0]).toBe("Entry by test.");
-    // 6.1 miles on the school bands (1/2) is beyond: red.
+    // 6.1 miles on the secondary lines (2/3) is beyond: red.
     expect(grammar.distBand).toBe("red");
-    // The base view's own rows: primary at 0.3 (green),
-    // secondary at 1.8 (orange), on the school bands.
+    // The base view's own rows: primary at 0.3 (green on
+    // the primary lines), secondary at 1.8 (green on the
+    // new secondary lines — the old shared school bands
+    // called it orange), sixth form at 2.4 (red on the
+    // school bands).
     const baseRows = view.sections[2].blocks.filter((b) => b.type === "rows");
-    const bands = baseRows.flatMap((b) => (b.type === "rows" ? b.rows : [])).map((r) => r.distBand);
+    const allRows = baseRows.flatMap((b) => (b.type === "rows" ? b.rows : []));
+    const bands = allRows.map((r) => r.distBand);
+    expect(allRows.find((r) => r.name === "Maltings Academy")?.distBand).toBe("green");
     expect(bands).toContain("green");
-    expect(bands).toContain("orange");
+    expect(bands).toContain("red");
     // Health: the A&E beyond row takes the hospital bands
     // (5/10) — 5.9 miles is orange there, where the
     // everyday bands would call it red.

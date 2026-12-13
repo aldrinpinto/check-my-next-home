@@ -40,12 +40,13 @@ export default function ReportSuccessPage({ view }: { view: ReportSuccessView })
       </p>
       <p className="type-lead report-payment__lede">{view.lede}</p>
 
-      {/* BUG-337 (25 Nov 2026): the ready paid state's
-          receipt line — order reference, amount, card —
-          under the lede. Ready + paid only; the builder
-          nulls it everywhere else. NEW WORDING: Sample
-          10 draws no receipt, so the Master is conformed
-          in this stack. */}
+      {/* BUG-337 (25 Nov 2026): the receipt line — the
+          order number alone — under the lede. Paid only,
+          from the moment payment succeeds: ready and
+          preparing both carry it (founder ruling,
+          13 Dec 2026). The builder nulls it everywhere
+          else. NEW WORDING: Sample 10 draws no receipt,
+          so the Master is conformed in this stack. */}
       {view.receiptLine && <p className="report-success__receipt">{view.receiptLine}</p>}
 
       {/* BUG-260 (24 Nov 2026): the preparing state's
@@ -81,15 +82,15 @@ export default function ReportSuccessPage({ view }: { view: ReportSuccessView })
               <p className="report-success__sections">{view.sectionsLine}</p>
               <p className="journey-actions">
                 {/* BUG-271 (25 Nov 2026, founder ruling):
-                    the report opens in a new tab, with
-                    the small hint under the button so it
-                    is never a surprise. Same button, same
-                    copy, same destination. */}
+                    the report opens in a new tab. Same
+                    button, same copy, same destination.
+                    The small hint under the button was
+                    removed by founder direction
+                    (13 Dec 2026). */}
                 <a className="btn btn--forest" href={view.viewHref} target="_blank" rel="noopener">
                   {view.viewLabel}
                 </a>
               </p>
-              <p className="report-success__new-tab">Opens in a new tab.</p>
             </div>
           </div>
         </section>

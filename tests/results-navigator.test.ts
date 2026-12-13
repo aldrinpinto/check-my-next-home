@@ -72,7 +72,8 @@ function tabsWithFlood(): TabItem[] {
 }
 
 const pills = [
-  { label: "Schools", figure: "0.3 / 0.9 mi", band: "green" as const },
+  { label: "Primary", figure: "0.3 mi", band: "green" as const },
+  { label: "Secondary", figure: "0.9 mi", band: "green" as const },
   { label: "Flood", figure: "Very low", band: "green" as const },
 ];
 
@@ -161,7 +162,7 @@ describe("results navigator — pill taps", () => {
   it("a pill on the already-open tab scrolls straight to its section", async () => {
     await render(tabsWithFlood());
     await act(async () => {
-      pillButton("Schools").click();
+      pillButton("Primary").click();
     });
 
     expect(tabButton("Family Checks").getAttribute("aria-selected")).toBe("true");

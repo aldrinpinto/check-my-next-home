@@ -229,6 +229,28 @@ const baseNearby = nearbyWith({
   }),
 });
 
+const baseNearbyDistances = baseNearby as Extract<NearbyBundle, { kind: "distances" }>;
+
+// A Birkdale-shaped bundle whose secondary stands far
+// enough to read concerning under the split lines
+// (secondary red past 3 mi) — for the tests whose
+// premise needs a concerning Schools slot: the
+// Birkdale secondary at 1.87 mi reads green on the
+// new secondary lines, so it can no longer carry one.
+const baseNearbyFarSecondary = {
+  ...baseNearbyDistances,
+  categories: baseNearbyDistances.categories.map((category) =>
+    category.category === "schools-secondary"
+      ? {
+          ...category,
+          places: category.places.map((place, index) =>
+            index === 0 ? { ...place, miles: 3.5 } : place,
+          ),
+        }
+      : category,
+  ),
+};
+
 function floodLayer(
   layer: FloodLayerType,
   pointState: FloodPointState,
@@ -586,6 +608,15 @@ describe("results — formatters and distance bands", () => {
     expect(distanceBand("school", 1)).toBe("green");
     expect(distanceBand("school", 1.5)).toBe("orange");
     expect(distanceBand("school", 2.5)).toBe("red");
+    // The secondary lines (founder ruling, 13 Dec
+    // 2026): green within two miles, orange to three,
+    // red beyond — the split Secondary pill and the
+    // secondary detail rows colour by these, where the
+    // shared school lines would have called 1.8 mi
+    // orange and 2.5 mi red.
+    expect(distanceBand("school-secondary", 2)).toBe("green");
+    expect(distanceBand("school-secondary", 2.5)).toBe("orange");
+    expect(distanceBand("school-secondary", 3.5)).toBe("red");
     expect(distanceBand("everyday", 0.5)).toBe("green");
     expect(distanceBand("everyday", 1.5)).toBe("orange");
     expect(distanceBand("everyday", 1.6)).toBe("red");
@@ -730,7 +761,7 @@ describe("results — place groups", () => {
         heading: "Secondary schools",
         groupLabel: "secondary schools",
         display: 2,
-        family: "school",
+        family: "school-secondary",
       },
       true,
     );
@@ -744,6 +775,14 @@ describe("results — place groups", () => {
     expect(group.rows[1].detail).toBe("Sixth form: not recorded");
     expect(group.grammar?.name).toBe("Grammar School");
     expect(group.grammar?.milesText).toBe("1.2 mi");
+    // The rows colour on the secondary lines (founder
+    // ruling, 13 Dec 2026): 1.87 and 1.95 mi are green
+    // within two miles, and the grammar row at 1.2 mi
+    // is green too — the old shared school lines would
+    // have called them orange.
+    expect(group.rows[0].band).toBe("green");
+    expect(group.rows[1].band).toBe("green");
+    expect(group.grammar?.band).toBe("green");
     // Destinations are report depth: the row model carries
     // no destinations field at all.
     expect(JSON.stringify(group)).not.toContain("destinations");
@@ -919,7 +958,7 @@ describe("results — pill logic D75 (fold-in)", () => {
       },
     }) as unknown as AreaBundle;
 
-  it("the Birkdale worked example: only Schools is concerning — the strip reads Schools · Flood · Crime · Air · Noise", () => {
+  it("the Birkdale worked example: Schools is good under the split — the strip reads Flood · Crime · Air · Noise · Primary · Secondary", () => {
     const nearby = nearbyWith({
       "schools-primary": primaryNear,
       "schools-secondary": category({
@@ -976,11 +1015,12 @@ describe("results — pill logic D75 (fold-in)", () => {
       area: d75Area(),
     });
     expect(pills?.map(pillText)).toEqual([
-      "Schools · 0.4 / 1.9 mi",
       "Flood · Very low",
       "Crime · Below England average",
       "Air quality · Well within UK legal limits",
       "Noise · Quiet",
+      "Primary · 0.4 mi",
+      "Secondary · 1.9 mi",
     ]);
   });
 
@@ -988,7 +1028,8 @@ describe("results — pill logic D75 (fold-in)", () => {
     // Exeter's real pair: 122.5 per 1,000 here against
     // England's 94.5. Crime is concerning, and D75 priority
     // (Flood, Crime, Schools…) puts it ahead of the
-    // concerning Schools pill.
+    // Schools slot — good under the split, both schools
+    // green on their own lines.
     const pills = summaryPills({
       nearby: nearbyWith({
         "schools-primary": primaryNear,
@@ -1018,15 +1059,16 @@ describe("results — pill logic D75 (fold-in)", () => {
     // line — so the graduated band speaks "Well above
     // England average" (red), where the pre-graduation
     // pill said "Above England average" at any margin.
-    // Air (green, good) takes the fourth slot under the
+    // Air (green, good) takes the third slot under the
     // UK-limit-only rule (founder ruling, 25 Nov 2026);
     // Deprivation is displaced out of the strip.
     expect(pills?.map(pillText)).toEqual([
       "Crime · Well above England average",
-      "Schools · 0.4 / 1.9 mi",
       "Flood · Very low",
       "Air quality · Well within UK legal limits",
       "Noise · Quiet",
+      "Primary · 0.4 mi",
+      "Secondary · 1.9 mi",
     ]);
   });
 
@@ -1103,7 +1145,8 @@ describe("results — pill logic D75 (fold-in)", () => {
       "Crime · Below England average",
       "Air quality · Well within UK legal limits",
       "Noise · Quiet",
-      "Schools · 0.4 / 0.9 mi",
+      "Primary · 0.4 mi",
+      "Secondary · 0.9 mi",
     ]);
     // Air's colour is the BUG-151 air band's good dress.
     expect(pills?.[2].band).toBe("green");
@@ -1113,12 +1156,13 @@ describe("results — pill logic D75 (fold-in)", () => {
     // Noise moves from sixth to fourth in the D75 order
     // (founder ruling, 28 Nov 2026): below Air quality,
     // above Schools. A loud road band (day 65–69 dB)
-    // makes Noise concerning; the secondary at 1.87 mi
-    // makes Schools concerning. Concerning-first in the
+    // makes Noise concerning; the secondary at 3.5 mi
+    // reads red past the secondary 3-mile line, so
+    // Schools is concerning too. Concerning-first in the
     // new order puts Noise ahead of Schools; Flood,
     // Crime and Air fill behind them as good.
     const pills = summaryPills({
-      nearby: baseNearby as Extract<NearbyBundle, { kind: "distances" }>,
+      nearby: baseNearbyFarSecondary,
       flood: floodBundle(noWarnings),
       crime: crimeBundle(0.5),
       sections: shortSections(),
@@ -1156,7 +1200,8 @@ describe("results — pill logic D75 (fold-in)", () => {
     });
     expect(pills?.map(pillText)).toEqual([
       "Noise · Noisy",
-      "Schools · 0.4 / 1.9 mi",
+      "Primary · 0.4 mi",
+      "Secondary · 3.5 mi",
       "Flood · Very low",
       "Crime · Below England average",
       "Air quality · Well within UK legal limits",
@@ -1167,7 +1212,9 @@ describe("results — pill logic D75 (fold-in)", () => {
   it("BUG-403: Noise takes the third concerning slot ahead of Schools — the cap is three", () => {
     // The "concerning facts come first" shape, with the
     // noise override loud: four concerning facts (Flood,
-    // Crime, Noise, Schools) plus EPC D concerning. The
+    // Crime, Noise, Schools — the far secondary at 3.5 mi
+    // reads red on the secondary lines) plus EPC D
+    // concerning. The
     // cap takes the first three in priority order —
     // Flood, Crime, Noise — and Schools is capped out
     // with EPC. Good fill behind them: Air quality,
@@ -1196,7 +1243,7 @@ describe("results — pill logic D75 (fold-in)", () => {
       },
     } as unknown as CrimeBundle;
     const pills = summaryPills({
-      nearby: baseNearby as Extract<NearbyBundle, { kind: "distances" }>,
+      nearby: baseNearbyFarSecondary,
       flood: floodBundle(noWarnings),
       crime: crimeHigh,
       sections,
@@ -1331,7 +1378,8 @@ describe("results — pill logic D75 (fold-in)", () => {
     // a good fact there — but under the UK-limit-only
     // air rule (founder ruling, 25 Nov 2026) Air (green,
     // good) fills ahead of it, so EPC is sixth and drops
-    // out of the strip. The strip still fills to five,
+    // out of the strip. The strip still fills to five
+    // slots (six chips — the Schools slot carries two),
     // which is the CI #221 count diagnosis this pin
     // keeps executable at unit level.
     const pills = summaryPills({
@@ -1366,10 +1414,11 @@ describe("results — pill logic D75 (fold-in)", () => {
       area: d75Area(),
     });
     expect(pills?.map(pillText)).toEqual([
-      "Schools · 0.4 / 1.9 mi",
       "Flood · Very low",
       "Air quality · Well within UK legal limits",
       "Noise · Quiet",
+      "Primary · 0.4 mi",
+      "Secondary · 1.9 mi",
       "Deprivation · 8 of 10",
     ]);
   });
@@ -1498,20 +1547,23 @@ describe("results — pill logic D75 (fold-in)", () => {
       area: d75Area(),
     });
     // The Flood pill is present with the Very low figure,
-    // sitting in the good fill behind the one concerning
-    // fact (Schools) — and under the UK-limit-only air
-    // rule (founder ruling, 25 Nov 2026) the Air pill
-    // (green, good) takes the fourth slot and Deprivation
-    // is displaced, so the worked-example strip reads
-    // Schools · Flood · Crime · Air · Noise.
+    // sitting in the good fill beside the Schools slot —
+    // both schools green under the split, so Schools
+    // fills as good behind Flood — and under the
+    // UK-limit-only air rule (founder ruling, 25 Nov
+    // 2026) the Air pill (green, good) takes the fourth
+    // slot and Deprivation is displaced, so the
+    // worked-example strip reads Flood · Crime · Air ·
+    // Noise · Primary · Secondary.
     const floodPill = pills?.find((pill) => pill.label === "Flood");
     expect(floodPill?.figure).toBe("Very low");
     expect(pills?.map(pillText)).toEqual([
-      "Schools · 0.4 / 1.9 mi",
       "Flood · Very low",
       "Crime · Below England average",
       "Air quality · Well within UK legal limits",
       "Noise · Quiet",
+      "Primary · 0.4 mi",
+      "Secondary · 1.9 mi",
     ]);
   });
 
@@ -1617,16 +1669,17 @@ describe("results — pill logic D75 (fold-in)", () => {
     // and under the UK-limit-only air rule (founder
     // ruling, 25 Nov 2026) the Air pill (green, good)
     // takes the fourth slot and Deprivation is displaced,
-    // so the worked-example strip reads Schools · Flood ·
-    // Crime · Air · Noise.
+    // so the worked-example strip reads Flood · Crime ·
+    // Air · Noise · Primary · Secondary.
     const noisePill = pills?.find((pill) => pill.label === "Noise");
     expect(noisePill?.figure).toBe("Quiet");
     expect(pills?.map(pillText)).toEqual([
-      "Schools · 0.4 / 1.9 mi",
       "Flood · Very low",
       "Crime · Below England average",
       "Air quality · Well within UK legal limits",
       "Noise · Quiet",
+      "Primary · 0.4 mi",
+      "Secondary · 1.9 mi",
     ]);
   });
 
@@ -1863,15 +1916,17 @@ describe("results — pill logic D75 (fold-in)", () => {
       sections,
       area: d75Area(),
     });
-    // Concerning in priority order: Flood, Crime, Schools
-    // (A&E at 4.21 mi is good, EPC D concerning but fourth —
+    // Concerning in priority order: Flood, Crime, EPC
+    // (Schools is good under the split — primary 0.4
+    // and secondary 1.87 both green — and A&E at 4.21 mi
+    // is good, so EPC D takes the third concerning slot;
     // the cap is three). Good fill: Air quality, Noise
     // (BUG-403: Noise is fourth and takes the fifth slot;
-    // A&E drops out).
+    // Schools and A&E drop out).
     expect(pills?.map((pill) => pill.label)).toEqual([
       "Flood",
       "Crime",
-      "Schools",
+      "EPC",
       "Air quality",
       "Noise",
     ]);
@@ -1930,7 +1985,7 @@ describe("results — pill logic D75 (fold-in)", () => {
     expect(labels).not.toContain("Air quality");
   });
 
-  it("the merged Schools rule: good only when primary <=0.5 AND secondary <=1; grammar distance is never a pill", () => {
+  it("the split Schools rule: each pill colours on its own lines; grammar distance is never a pill", () => {
     const nearby = nearbyWith({
       "schools-primary": category({
         category: "schools-primary",
@@ -1962,9 +2017,46 @@ describe("results — pill logic D75 (fold-in)", () => {
       crime: crimeBundle(0.5),
       sections: shortSections(),
     });
-    expect(pills?.map((pill) => pill.label)).toContain("Schools");
+    expect(pills?.map((pill) => pill.label)).toContain("Primary");
+    expect(pills?.map((pill) => pill.label)).toContain("Secondary");
+    expect(pills?.map((pill) => pill.label)).not.toContain("Schools");
     expect(pills?.map((pill) => pill.label)).not.toContain("Grammar school");
-    expect(pills?.find((pill) => pill.label === "Schools")?.figure).toBe("0.4 / 0.9 mi");
+    expect(pills?.find((pill) => pill.label === "Primary")?.figure).toBe("0.4 mi");
+    expect(pills?.find((pill) => pill.label === "Secondary")?.figure).toBe("0.9 mi");
+    expect(pills?.find((pill) => pill.label === "Primary")?.band).toBe("green");
+    expect(pills?.find((pill) => pill.label === "Secondary")?.band).toBe("green");
+    // The founder's example home (13 Dec 2026): a good
+    // primary beside an amber secondary — the two pills
+    // sit adjacent under the slot's one concerning
+    // verdict, each coloured on its own lines.
+    const mixed = summaryPills({
+      nearby: nearbyWith({
+        "schools-primary": category({
+          category: "schools-primary",
+          state: "within",
+          places: [{ latitude: 51.7, longitude: 0.6, name: "Primary", miles: 0.7, detail: null }],
+          countWithin: 1,
+        }),
+        "schools-secondary": category({
+          category: "schools-secondary",
+          state: "within",
+          places: [{ latitude: 51.7, longitude: 0.6, name: "Secondary", miles: 2.2, detail: null }],
+          countWithin: 1,
+          nearestSelective: null,
+          nearestSelectiveLine: null,
+        }),
+      }) as Extract<NearbyBundle, { kind: "distances" }>,
+      flood: floodBundle(noWarnings),
+      crime: crimeBundle(0.5),
+      sections: shortSections(),
+    });
+    const mixedLabels = mixed?.map((pill) => pill.label) ?? [];
+    expect(mixedLabels.indexOf("Primary")).toBeGreaterThan(-1);
+    expect(mixedLabels.indexOf("Secondary")).toBe(mixedLabels.indexOf("Primary") + 1);
+    expect(mixed?.find((pill) => pill.label === "Primary")?.figure).toBe("0.7 mi");
+    expect(mixed?.find((pill) => pill.label === "Primary")?.band).toBe("green");
+    expect(mixed?.find((pill) => pill.label === "Secondary")?.figure).toBe("2.2 mi");
+    expect(mixed?.find((pill) => pill.label === "Secondary")?.band).toBe("orange");
   });
 
   it("fewer qualifying facts means fewer pills", () => {
@@ -2097,7 +2189,7 @@ describe("results — pill logic D75 (fold-in)", () => {
     // slot and pushed EPC off the strip. The input below
     // is the Birkdale worked example's, plus the widened
     // vets list in its served form: the strip must read
-    // exactly as the worked example's — no Vet pill.
+    // exactly as the worked example's under the split — no Vet pill.
     const nearby = nearbyWith({
       "schools-primary": primaryNear,
       "schools-secondary": category({
@@ -2163,11 +2255,12 @@ describe("results — pill logic D75 (fold-in)", () => {
       area: d75Area(),
     });
     expect(pills?.map(pillText)).toEqual([
-      "Schools · 0.4 / 1.9 mi",
       "Flood · Very low",
       "Crime · Below England average",
       "Air quality · Well within UK legal limits",
       "Noise · Quiet",
+      "Primary · 0.4 mi",
+      "Secondary · 1.9 mi",
     ]);
     expect(pills?.some((pill) => pill.label === "Vet")).toBe(false);
   });
@@ -2237,10 +2330,11 @@ describe("results — pill logic D75 (fold-in)", () => {
       }),
     });
     expect(pills?.map(pillText)).toEqual([
-      "Schools · 0.4 / 1.9 mi",
       "Flood · Very low",
       "Crime · Below England average",
       "Noise · Quiet",
+      "Primary · 0.4 mi",
+      "Secondary · 1.9 mi",
       "Vet · 1.2 mi",
     ]);
   });
@@ -2252,7 +2346,8 @@ describe("results — clickable pills (founder direction, 9 Dec 2026)", () => {
     "Crime",
     "Air quality",
     "Noise",
-    "Schools",
+    "Primary",
+    "Secondary",
     "A&E",
     "Deprivation",
     "EPC",
@@ -3228,6 +3323,8 @@ describe("results — nation gating (Scotland/NI gap check, fold-in workstream 6
     );
     const pillLabels = view.pills?.map((pill) => pill.label) ?? [];
     expect(pillLabels).not.toContain("Schools");
+    expect(pillLabels).not.toContain("Primary");
+    expect(pillLabels).not.toContain("Secondary");
     expect(allText(view.pills ?? [])).not.toMatch(/\d{3}\.\d+ mi/);
   });
 
@@ -4101,7 +4198,7 @@ describe("results — M7.11 figures in place (D-1/D-2/O-3)", () => {
         heading: "Secondary schools",
         groupLabel: "secondary schools",
         display: 2,
-        family: "school",
+        family: "school-secondary",
       },
       true,
     );

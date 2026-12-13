@@ -242,12 +242,9 @@ describe("buildReportSuccessView — the failed state and the email truth (M9.7)
 describe("the success surface — the receipt line (BUG-337)", () => {
   const RECEIPT = {
     orderRef: "pi_3Ufl8WQ0IvxPpfqF2uaVmCv3",
-    amountPence: 499,
-    cardBrand: "visa",
-    cardLast4: "4242",
   };
 
-  it("a ready PAID view with a receipt quotes the order, the amount and the card", () => {
+  it("a ready PAID view with a receipt quotes the order number alone", () => {
     const view = buildReportSuccessView({
       state: "ready",
       kind: "paid",
@@ -255,23 +252,24 @@ describe("the success surface — the receipt line (BUG-337)", () => {
       email: EMAIL,
       receipt: RECEIPT,
     });
-    expect(view.receiptLine).toBe(
-      "Order pi_3Ufl8WQ0IvxPpfqF2uaVmCv3 — £4.99 paid with Visa ending in 4242.",
-    );
+    expect(view.receiptLine).toBe("Order Number: pi_3Ufl8WQ0IvxPpfqF2uaVmCv3");
   });
 
-  it("a receipt with no card quotes the order and the amount alone — never a guessed card", () => {
+  it("the line carries nothing after the id — no amount, no card", () => {
     const view = buildReportSuccessView({
       state: "ready",
       kind: "paid",
       identity: HOME,
       email: EMAIL,
-      receipt: { ...RECEIPT, cardBrand: null, cardLast4: null },
+      receipt: RECEIPT,
     });
-    expect(view.receiptLine).toBe("Order pi_3Ufl8WQ0IvxPpfqF2uaVmCv3 — £4.99 paid.");
+    expect(view.receiptLine).not.toContain("£");
+    expect(view.receiptLine).not.toContain("paid");
+    expect(view.receiptLine).not.toContain("Visa");
+    expect(view.receiptLine).not.toContain("ending in");
   });
 
-  it("the receipt is ready + paid only: no line while preparing, failed, or for a free or gifted claim", () => {
+  it("the receipt shows from payment on: preparing and ready paid views carry it; failed, free and gifted carry none", () => {
     const preparing = buildReportSuccessView({
       state: "preparing",
       kind: "paid",
@@ -279,7 +277,7 @@ describe("the success surface — the receipt line (BUG-337)", () => {
       email: EMAIL,
       receipt: RECEIPT,
     });
-    expect(preparing.receiptLine).toBeNull();
+    expect(preparing.receiptLine).toBe("Order Number: pi_3Ufl8WQ0IvxPpfqF2uaVmCv3");
     const failed = buildReportSuccessView({
       state: "failed",
       kind: "paid",
@@ -324,13 +322,35 @@ describe("the success surface — the receipt line (BUG-337)", () => {
         }),
       ),
     );
-    expect(html).toContain(
-      "Order pi_3Ufl8WQ0IvxPpfqF2uaVmCv3 — £4.99 paid with Visa ending in 4242.",
-    );
+    expect(html).toContain("Order Number: pi_3Ufl8WQ0IvxPpfqF2uaVmCv3");
     expect(html).toContain('class="report-success__receipt"');
+    expect(html).not.toContain("£4.99");
+    expect(html).not.toContain("Visa");
+    expect(html).not.toContain("ending in");
   });
 
-  it("the preparing page shows the honest wait line (BUG-345) — and no receipt", () => {
+  it("the receipt renders on the preparing page too, under the lede", () => {
+    const html = text(
+      renderToStaticMarkup(
+        createElement(ReportSuccessPage, {
+          view: buildReportSuccessView({
+            state: "preparing",
+            kind: "paid",
+            identity: HOME,
+            email: EMAIL,
+            receipt: RECEIPT,
+          }),
+        }),
+      ),
+    );
+    expect(html).toContain("Order Number: pi_3Ufl8WQ0IvxPpfqF2uaVmCv3");
+    expect(html).toContain('class="report-success__receipt"');
+    expect(html).not.toContain("£4.99");
+    expect(html).not.toContain("Visa");
+    expect(html).not.toContain("ending in");
+  });
+
+  it("the preparing page shows the honest wait line (BUG-345) — and no receipt line where none was passed", () => {
     const html = text(
       renderToStaticMarkup(
         createElement(ReportSuccessPage, {
@@ -385,12 +405,13 @@ describe("the success surface — viewing only (named test (k))", () => {
     );
     expect(html).toContain("View your report");
     expect(html).toContain("/report/view?postcode=CM3+2JT&home=19%7C%7CBIRKDALE+RISE");
-    // BUG-271: the report opens in a new tab, with the
-    // small hint under the button so it is never a
-    // surprise. Same button, same copy, same destination.
+    // BUG-271: the report opens in a new tab. Same
+    // button, same copy, same destination — the small
+    // hint under the button was removed by founder
+    // direction (13 Dec 2026).
     expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noopener"');
-    expect(html).toContain("Opens in a new tab.");
+    expect(html).not.toContain("Opens in a new tab.");
     expect(html).toContain("Payment received — thank you");
     expect(html).toContain(SUCCESS_MYSTERY_LINE);
   });

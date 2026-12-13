@@ -97,10 +97,19 @@ export function reportRoute(postcode: string, homeKey?: string | null): string {
 // ------------------------------------------------------------------
 
 export type DistanceBand = "green" | "orange" | "red";
-export type DistanceFamily = "school" | "everyday" | "hospital" | "ev" | "concern";
+export type DistanceFamily =
+  "school" | "school-secondary" | "everyday" | "hospital" | "ev" | "concern";
 
 export function distanceBand(family: DistanceFamily, miles: number): DistanceBand {
   if (family === "school") return miles <= 1 ? "green" : miles <= 2 ? "orange" : "red";
+  // The secondary-school family (founder ruling,
+  // 13 Dec 2026): the split Schools pill colours the
+  // secondary on its own lines — green within two
+  // miles, orange to three, red beyond — and the
+  // detail rows colour by the same lines, so a pill
+  // and its row never disagree. The "school" family
+  // is the primary lines.
+  if (family === "school-secondary") return miles <= 2 ? "green" : miles <= 3 ? "orange" : "red";
   if (family === "hospital") return miles <= 5 ? "green" : miles <= 10 ? "orange" : "red";
   // The EV family (BUG-123, founder ruling 22 Nov 2026):
   // a public charger's usefulness is a driver's reach —
@@ -619,7 +628,7 @@ export const FAMILY_CATEGORIES: Record<string, CategoryPresentation> = {
     heading: "Secondary schools",
     groupLabel: "secondary schools",
     display: 2,
-    family: "school",
+    family: "school-secondary",
   },
   "sixth-forms": {
     heading: "Sixth forms and colleges",
@@ -859,13 +868,13 @@ export function placeGroupView(
         ? {
             name: category.nearestSelective.name,
             milesText: `${formatMiles(category.nearestSelective.miles)} mi`,
-            band: distanceBand("school", category.nearestSelective.miles),
+            band: distanceBand("school-secondary", category.nearestSelective.miles),
           }
         : null,
     grammarSchools: selectiveSet.slice(0, SELECTIVE_LIST_SIZE).map((school) => ({
       name: school.name,
       milesText: `${formatMiles(school.miles)} mi`,
-      band: distanceBand("school", school.miles),
+      band: distanceBand("school-secondary", school.miles),
     })),
     grammarCountLine,
   };
@@ -1222,8 +1231,10 @@ export const RESULTS_TABS: { id: string; label: string; sections: string[] }[] =
 // a dead end. Where two factors share one section (Air
 // quality and Noise share "Air quality & noise"; EPC and
 // Broadband share "Costs") they land on the same section.
-// Schools is the merged primary + secondary pill, so it
-// lands on the first schools section, Primary schools.
+// Schools is split (founder ruling, 13 Dec 2026):
+// the Primary pill lands on the first schools
+// section, Primary schools, and the Secondary pill
+// on Secondary schools.
 // ------------------------------------------------------------------
 
 export interface PillTarget {
@@ -1236,7 +1247,8 @@ export const PILL_TARGETS: Record<string, PillTarget> = {
   Crime: { tab: "neighbourhood", section: "crime" },
   "Air quality": { tab: "neighbourhood", section: "air-noise" },
   Noise: { tab: "neighbourhood", section: "air-noise" },
-  Schools: { tab: "family", section: "schools-primary" },
+  Primary: { tab: "family", section: "schools-primary" },
+  Secondary: { tab: "family", section: "schools-secondary" },
   "A&E": { tab: "nearby", section: "hospitals" },
   Deprivation: { tab: "neighbourhood", section: "census" },
   EPC: { tab: "home", section: "costs" },
@@ -1316,7 +1328,7 @@ export function pillText(pill: SummaryPill): string {
   if (!pill.figure) return pill.label;
   // The Master's one-pill form (parity fix batch, item
   // 7): label and figure joined by " · " inside the one
-  // white pill — "Schools · 0.3 / 1.8 mi".
+  // white pill — "Primary · 0.3 mi".
   return `${pill.label} · ${pill.figure}${pill.mark ? ` ${pill.mark}` : ""}`;
 }
 
@@ -1442,8 +1454,10 @@ export function airPillBand(air: {
 // pills; a fact is concerning/good only across its real
 // threshold, and "neither" facts never take a pill. The
 // twelve factors in priority order: Flood, Crime, Air
-// quality, Noise, Schools (merged), A&E, Deprivation,
-// EPC, Vet, Broadband, Train station, Nurseries.
+// quality, Noise, Schools (split: Primary, Secondary),
+// A&E, Deprivation, EPC, Vet, Broadband, Train station,
+// Nurseries. The Schools slot carries two pills, so the
+// strip can hold six chips across its five slots.
 // (BUG-164, founder ruling 22 Nov 2026: Air quality's
 // rank moves to immediately after Crime; it stood fifth,
 // after A&E, until then. BUG-403, founder ruling
@@ -1453,7 +1467,13 @@ export function airPillBand(air: {
 // leisure/parks/shops are NOT pill-eligible.
 type PillVerdict = "concerning" | "good" | "neither";
 interface PillFactor {
-  pill: SummaryPill;
+  // One factor, one slot — but a factor may carry more
+  // than one pill: the Schools slot carries Primary and
+  // Secondary side by side (founder ruling, 13 Dec
+  // 2026). The pills travel together under the slot's
+  // one verdict, so the concerning-first selection
+  // never separates them.
+  pills: SummaryPill[];
   verdict: PillVerdict;
 }
 
@@ -1562,8 +1582,8 @@ export function summaryPills(input: SummaryPillsInput): SummaryPill[] | null {
   const { nearby, crime, sections, area } = input;
   const areaSections = area && area.kind === "area-bundle" ? area.sections : null;
   const factors: PillFactor[] = [];
-  const add = (verdict: PillVerdict, pill: SummaryPill) => {
-    if (verdict !== "neither") factors.push({ pill, verdict });
+  const add = (verdict: PillVerdict, ...pills: SummaryPill[]) => {
+    if (verdict !== "neither") factors.push({ pills, verdict });
   };
 
   // 1 Flood — concerning if either check (rivers & sea,
@@ -1656,7 +1676,7 @@ export function summaryPills(input: SummaryPillsInput): SummaryPill[] | null {
   // silent — and green is good. BUG-164 (founder ruling,
   // 22 Nov 2026): Air's priority rank moves to
   // immediately after Crime — it fills ahead of the
-  // merged Schools pill, A&E and everything below
+  // the Schools pills, A&E and everything below
   // Crime; the concerning-first selection is unchanged,
   // and the band is airPillBand's, the one computation
   // the shortlist table also colours by.
@@ -1708,29 +1728,42 @@ export function summaryPills(input: SummaryPillsInput): SummaryPill[] | null {
     }
   }
 
-  // 5 Schools (primary + secondary MERGED) — concerning if
-  // nearest primary >1 mi OR nearest secondary >1.5 mi;
-  // good only if primary <=0.5 AND secondary <=1.
+  // 5 Schools — SPLIT (founder ruling, 13 Dec 2026):
+  // two pills in the Schools slot, Primary then
+  // Secondary, each coloured on its own distance lines
+  // — primary green <=1 mi, amber 1–2, red >2;
+  // secondary green <=2 mi, amber 2–3, red >3 — the
+  // same lines the detail rows colour by, so a pill
+  // and its row never disagree. The slot's verdict is
+  // the worst of the two: red or amber is concerning
+  // (the pill convention everywhere else — Crime, Air,
+  // Noise, Deprivation — treats amber as a flagged
+  // fact, never silent), all green is good. Both pills
+  // travel under the one verdict, so the
+  // concerning-first selection never separates them.
+  // The single-school case (only a primary or only a
+  // secondary exists) uses the same per-school lines.
   {
     const primary = nearestOf(categoryOf(nearby, "schools-primary"));
     const secondary = nearestOf(categoryOf(nearby, "schools-secondary"));
-    if (primary && secondary) {
-      const concerning = primary.miles > 1 || secondary.miles > 1.5;
-      const good = !concerning && primary.miles <= 0.5 && secondary.miles <= 1;
-      add(concerning ? "concerning" : good ? "good" : "neither", {
-        label: "Schools",
-        figure: `${formatMiles(primary.miles)} / ${formatMiles(secondary.miles)} mi`,
-        band: concerning ? "red" : good ? "green" : "orange",
+    const pills: SummaryPill[] = [];
+    if (primary)
+      pills.push({
+        label: "Primary",
+        figure: `${formatMiles(primary.miles)} mi`,
+        band: distanceBand("school", primary.miles),
       });
-    } else if (primary || secondary) {
-      const only = (primary ?? secondary) as { miles: number };
-      const breach = primary ? only.miles > 1 : only.miles > 1.5;
-      if (breach)
-        add("concerning", {
-          label: "Schools",
-          figure: `${formatMiles(only.miles)} mi`,
-          band: "red",
-        });
+    if (secondary)
+      pills.push({
+        label: "Secondary",
+        figure: `${formatMiles(secondary.miles)} mi`,
+        band: distanceBand("school-secondary", secondary.miles),
+      });
+    if (pills.length > 0) {
+      const verdict: PillVerdict = pills.some((pill) => pill.band !== "green")
+        ? "concerning"
+        : "good";
+      add(verdict, ...pills);
     }
   }
 
@@ -1847,7 +1880,7 @@ export function summaryPills(input: SummaryPillsInput): SummaryPill[] | null {
 
   const concerning = factors.filter((f) => f.verdict === "concerning").slice(0, 3);
   const good = factors.filter((f) => f.verdict === "good");
-  const pills = [...concerning, ...good].slice(0, 5).map((f) => f.pill);
+  const pills = [...concerning, ...good].slice(0, 5).flatMap((f) => f.pills);
   return pills.length > 0 ? pills : null;
 }
 

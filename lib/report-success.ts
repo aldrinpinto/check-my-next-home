@@ -132,14 +132,17 @@ export interface ReportSuccessView {
   mysteryLine: string | null;
   // Gifted-only: the gift-applied banner's line.
   giftBannerLine: string | null;
-  // BUG-337 (25 Nov 2026): the ready state's receipt
-  // line — the order reference, the amount paid and
-  // the card used, so the buyer has something to quote
-  // if the report or the email goes missing. Ready +
-  // paid only: a gifted or free claim paid nothing, and
-  // no other state has a payment to receipt. Null
-  // everywhere else, including a ready paid view whose
-  // receipt was never passed in.
+  // BUG-337 (25 Nov 2026): the receipt line — the order
+  // reference alone, so the buyer has something to quote
+  // if the report or the email goes missing. Paid only,
+  // from the moment payment succeeds: ready and preparing
+  // both carry it (founder ruling, 13 Dec 2026 — the
+  // number is the reference buyers quote to support, so
+  // it is labelled "Order Number:" and shown early, with
+  // no amount or card after it). A gifted or free claim
+  // paid nothing, and no other state has a payment to
+  // receipt. Null everywhere else, including a paid view
+  // whose receipt was never passed in.
   receiptLine: string | null;
   shortlistHref: string;
   shortlistLabel: string;
@@ -227,42 +230,21 @@ export const SUCCESS_MYSTERY_LINE = "There's a little extra waiting in that emai
 export const GIFT_APPLIED_BANNER_LINE =
   "Your free report gift has been applied — there's nothing to pay for this report.";
 
-// BUG-337 (25 Nov 2026): the receipt — what the ready
-// paid view quotes back. The order reference is the
-// payment's own reference; the amount is the one price
-// in pence; the card is the brand and last 4 digits
-// read back from the payment (lib/server/payments.ts's
-// intentStatus card), null where the payment carries
-// no card to name (a wallet payment, or a read-back
-// that could not reach the card) — the line then quotes
-// the reference and the amount alone, never a guessed
-// card. NEW WORDING, not a sample's: Sample 10 draws
-// no receipt, so the Master is conformed in this
-// stack.
+// BUG-337 (25 Nov 2026): the receipt — what the paid
+// view quotes back, from the moment payment succeeds
+// (ready and preparing). The order reference is the
+// payment's own reference. The line is the number
+// alone — "Order Number: <id>", no amount, no card
+// (founder ruling, 13 Dec 2026): the number is the
+// reference buyers quote to support. NEW WORDING, not
+// a sample's: Sample 10 draws no receipt, so the
+// Master is conformed in this stack.
 export interface ReportReceipt {
   orderRef: string;
-  amountPence: number;
-  cardBrand: string | null;
-  cardLast4: string | null;
 }
 
-const RECEIPT_CARD_BRAND_NAMES: Record<string, string> = {
-  visa: "Visa",
-  mastercard: "Mastercard",
-  amex: "Amex",
-  discover: "Discover",
-  diners: "Diners Club",
-  jcb: "JCB",
-  unionpay: "UnionPay",
-};
-
 export function formatReceiptLine(receipt: ReportReceipt): string {
-  const amount = `£${(receipt.amountPence / 100).toFixed(2)}`;
-  const card =
-    receipt.cardBrand && receipt.cardLast4
-      ? ` with ${RECEIPT_CARD_BRAND_NAMES[receipt.cardBrand.toLowerCase()] ?? receipt.cardBrand.charAt(0).toUpperCase() + receipt.cardBrand.slice(1)} ending in ${receipt.cardLast4}`
-      : "";
-  return `Order ${receipt.orderRef} — ${amount} paid${card}.`;
+  return `Order Number: ${receipt.orderRef}`;
 }
 
 export const SUCCESS_SHORTLIST_LABEL = "See your shortlist";
@@ -301,6 +283,7 @@ export function buildReportSuccessView(input: {
   receipt?: ReportReceipt | null;
 }): ReportSuccessView {
   const ready = input.state === "ready";
+  const preparing = input.state === "preparing";
   const failed = input.state === "failed";
   const refunded = input.state === "refunded";
   const identity = input.identity;
@@ -374,7 +357,9 @@ export function buildReportSuccessView(input: {
     giftBannerLine:
       !failed && !refunded && input.kind === "gifted" ? GIFT_APPLIED_BANNER_LINE : null,
     receiptLine:
-      ready && input.kind === "paid" && input.receipt ? formatReceiptLine(input.receipt) : null,
+      (ready || preparing) && input.kind === "paid" && input.receipt
+        ? formatReceiptLine(input.receipt)
+        : null,
     shortlistHref: "/shortlist",
     shortlistLabel: SUCCESS_SHORTLIST_LABEL,
   };

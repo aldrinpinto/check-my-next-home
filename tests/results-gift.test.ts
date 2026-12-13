@@ -29,7 +29,7 @@ import { REPORT_PRICE_LABEL } from "../lib/site";
 const REPORT_HREF = "/report?postcode=CM3%202JT&home=19%7C%7CBIRKDALE%20RISE";
 
 const VIEW: ResultsView = {
-  pills: [{ label: "Schools", figure: "0.3 mi", band: "green" }],
+  pills: [{ label: "Primary", figure: "0.3 mi", band: "green" }],
   reportHref: REPORT_HREF,
   buyBar: {
     heading: BUY_BAR_HEADING,

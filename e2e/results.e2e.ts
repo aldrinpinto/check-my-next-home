@@ -76,45 +76,52 @@ test.describe("results page — smoke", () => {
       await searchFromHome(page, "CM3 2JT");
       await reachResults(page, "CM3 2JT", "19 Birkdale Rise");
 
-      // The D75 summary strip on the served corpus: the
-      // only concerning fact is Schools (secondary 1.9 mi).
-      // On a full England base the strip reads Schools ·
-      // Flood · Crime · Noise · Deprivation (the sample's
-      // worked example) — but this seeded corpus's England
+      // The D75 summary strip on the served corpus: no
+      // fact is concerning here — under the split Schools
+      // lines (founder ruling, 13 Dec 2026) the primary
+      // at 0.3 mi and the secondary at 1.9 mi are both
+      // green, so the Schools slot is good, not
+      // concerning. On a full England base the strip
+      // reads Flood · Crime · Air quality · Noise ·
+      // Primary · Secondary (the sample's worked
+      // example) — but this seeded corpus's England
       // base is thin, so the item-9 guard (parity fix
       // batch) withholds the England figure, and with no
       // England figure no Crime pill serves at all (item
       // 8's unit pins). The good facts then fill in D75
       // priority order — Flood, Air quality, Noise,
-      // Deprivation, and EPC: this home's matched
-      // certificate is band B, which is a good fact (the
-      // unit suite's pill fixtures carry headlineBand C,
-      // a "neither", which is why the unit pins never show
-      // the EPC pill; the seeded corpus's band is B). The
-      // air pill sits immediately after Crime in D75
-      // priority order (founder ruling 25 Nov 2026,
-      // UK-limit-only), so with Crime absent it follows
-      // Flood — and the strip holds five, so EPC is
-      // displaced. The strip here is therefore five pills:
-      // Schools · Flood · Air quality · Noise ·
-      // Deprivation. (CI #220 never observed the
-      // count — it failed at nth(2) on the absent Crime
-      // pill; the four-pill form pinned in the #220 fix
-      // round was an inference from those unit fixtures,
-      // corrected at CI #221 — the strip was five in both
-      // runs, deterministically: every input is filed by
-      // the seed before the server starts.)
+      // Schools, Deprivation, and EPC: this home's
+      // matched certificate is band B, which is a good
+      // fact (the unit suite's pill fixtures carry
+      // headlineBand C, a "neither", which is why the
+      // unit pins never show the EPC pill; the seeded
+      // corpus's band is B). The air pill sits
+      // immediately after Crime in D75 priority order
+      // (founder ruling 25 Nov 2026, UK-limit-only), so
+      // with Crime absent it follows Flood — and the
+      // strip holds five slots, so EPC is displaced. The
+      // strip here is therefore five slots, six chips:
+      // Flood · Air quality · Noise · Primary ·
+      // Secondary · Deprivation. (CI #220 never observed
+      // the count — it failed at nth(2) on the absent
+      // Crime pill; the four-pill form pinned in the #220
+      // fix round was an inference from those unit
+      // fixtures, corrected at CI #221 — the strip was
+      // five in both runs, deterministically: every input
+      // is filed by the seed before the server starts.)
       const pills = page.locator(".results-strip .pill--summary");
-      await expect(pills).toHaveCount(5);
-      await expect(pills.nth(0)).toContainText("Schools");
-      await expect(pills.nth(0).locator(".pill__figure")).toHaveText("0.3 / 1.9 mi");
-      await expect(pills.nth(1)).toContainText("Flood");
-      await expect(pills.nth(1)).toContainText("Very low");
-      await expect(pills.nth(2)).toContainText("Air quality");
-      await expect(pills.nth(2).locator(".pill__figure")).toHaveText("Well within UK legal limits");
-      await expect(pills.nth(3)).toContainText("Noise");
-      await expect(pills.nth(4)).toContainText("Deprivation");
-      await expect(pills.nth(4)).toContainText("8 of 10");
+      await expect(pills).toHaveCount(6);
+      await expect(pills.nth(0)).toContainText("Flood");
+      await expect(pills.nth(0)).toContainText("Very low");
+      await expect(pills.nth(1)).toContainText("Air quality");
+      await expect(pills.nth(1).locator(".pill__figure")).toHaveText("Well within UK legal limits");
+      await expect(pills.nth(2)).toContainText("Noise");
+      await expect(pills.nth(3)).toContainText("Primary");
+      await expect(pills.nth(3).locator(".pill__figure")).toHaveText("0.3 mi");
+      await expect(pills.nth(4)).toContainText("Secondary");
+      await expect(pills.nth(4).locator(".pill__figure")).toHaveText("1.9 mi");
+      await expect(pills.nth(5)).toContainText("Deprivation");
+      await expect(pills.nth(5)).toContainText("8 of 10");
       await expect(page.locator(".results-strip .place-row__miles")).toHaveCount(0);
 
       // The D9 short form, verbatim, at the foot in

@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import ReportSuccessPage from "../../../components/ReportSuccessPage";
 import { buildReportSuccessView } from "../../../lib/report-success";
 import { pageMetadata } from "../../../lib/seo";
-import { REPORT_PRICE_PENCE } from "../../../lib/site";
 import { getDbPool } from "../../../lib/server/db";
 import { createDbFulfilmentClaimStore } from "../../../lib/server/fulfilment";
 import { createDbGiftStore } from "../../../lib/server/gifts";
@@ -141,29 +140,17 @@ export default async function ReportSuccessRoute({
     // the emailed link still opens the report).
     const viewToken =
       claim.status === "fulfilled" ? await reportViewTokenForOrder(ref).catch(() => null) : null;
-    // BUG-337: the receipt for a ready PAID claim — the
-    // order reference, the one price, and the card off
-    // the payment's intent status. The reference and the
-    // amount are known even where the status read fails
-    // or names no card, so the line still quotes those
-    // two; only the card clause drops. Gifted and free
-    // claims paid nothing and get no receipt.
+    // BUG-337: the receipt for a ready or preparing
+    // PAID claim — the order reference alone, "Order
+    // Number: <id>" with nothing after it (founder
+    // ruling, 13 Dec 2026). The reference is the
+    // payment's own id, so no payment read is needed.
+    // Gifted and free claims paid nothing and get no
+    // receipt; failed and refunded claims get none
+    // either, their states carry their own words.
     const receipt =
-      claim.status === "fulfilled" && claim.kind === "paid"
-        ? await payments
-            .intentStatus(ref)
-            .then((status) => ({
-              orderRef: ref,
-              amountPence: REPORT_PRICE_PENCE,
-              cardBrand: status.ok ? (status.card?.brand ?? null) : null,
-              cardLast4: status.ok ? (status.card?.last4 ?? null) : null,
-            }))
-            .catch(() => ({
-              orderRef: ref,
-              amountPence: REPORT_PRICE_PENCE,
-              cardBrand: null,
-              cardLast4: null,
-            }))
+      claim.kind === "paid" && (claim.status === "fulfilled" || claim.status === "claimed")
+        ? { orderRef: ref }
         : null;
     const view = buildReportSuccessView({
       state:
@@ -187,12 +174,18 @@ export default async function ReportSuccessRoute({
 
   if (reading.kind === "payment" && reading.state === "preparing") {
     const identity = await identityForOrder(reading.postcode, reading.homeKey);
+    // BUG-337: a payment with no claim yet is still a
+    // paid buyer looking at the payment-confirmation
+    // screen — the receipt rides here too, so the order
+    // number is visible from the moment payment succeeds
+    // (founder ruling, 13 Dec 2026).
     const view = buildReportSuccessView({
       state: "preparing",
       kind: "paid",
       identity,
       email: reading.email,
       orderRef: ref,
+      receipt: { orderRef: ref },
     });
     return <ReportSuccessPage view={view} />;
   }

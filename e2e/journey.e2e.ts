@@ -833,8 +833,16 @@ test.describe("checker journey — regression", () => {
       await expect(page.locator(".results-head h1")).toHaveText("19 Birkdale Rise, CM3 2JT");
       expect(page.url()).not.toContain("/search/failed");
       const pills = page.locator(".results-strip .pill--summary");
-      await expect(pills.nth(0)).toContainText("Schools");
-      await expect(pills.nth(0).locator(".pill__figure")).toHaveText("0.3 / 1.9 mi");
+      // Flood is unavailable here (forced 500), so the
+      // strip fills from the good facts in D75 order —
+      // Air, Noise, then the split Schools slot (primary
+      // 0.3 mi green, secondary 1.9 mi green under the
+      // 13 Dec 2026 lines), Deprivation, EPC.
+      await expect(pills.nth(0)).toContainText("Air quality");
+      await expect(pills.nth(2)).toContainText("Primary");
+      await expect(pills.nth(2).locator(".pill__figure")).toHaveText("0.3 mi");
+      await expect(pills.nth(3)).toContainText("Secondary");
+      await expect(pills.nth(3).locator(".pill__figure")).toHaveText("1.9 mi");
     },
   );
 });

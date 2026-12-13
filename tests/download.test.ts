@@ -224,13 +224,14 @@ describe("the delivery email (view 11)", () => {
     expect(without.html).not.toContain("/gift/");
   });
 
-  it("repeats the receipt — order reference and amount, no card — when one is passed (BUG-337)", () => {
-    const receipt = { orderRef: "pi_3Ufl8WQ0IvxPpfqF2uaVmCv3", amountPence: 499 };
+  it("repeats the receipt — the order number alone — when one is passed (BUG-337)", () => {
+    const receipt = { orderRef: "pi_3Ufl8WQ0IvxPpfqF2uaVmCv3" };
     const email = deliveryEmail({ ...base, giftClaimUrl: null, receipt });
-    expect(email.text).toContain("Order pi_3Ufl8WQ0IvxPpfqF2uaVmCv3 — £4.99 paid.");
-    expect(email.html).toContain("Order pi_3Ufl8WQ0IvxPpfqF2uaVmCv3 — £4.99 paid.");
-    // The card line is page-only: the delivery service
-    // never sees the card, so no card words ride here.
+    expect(email.text).toContain("Order Number: pi_3Ufl8WQ0IvxPpfqF2uaVmCv3");
+    expect(email.html).toContain("Order Number: pi_3Ufl8WQ0IvxPpfqF2uaVmCv3");
+    // No amount or card words ride here: the line is
+    // the bare order number.
+    expect(email.text).not.toContain("£4.99");
     expect(email.text).not.toContain("Visa");
     expect(email.text).not.toContain("ending in");
     expect(email.html).not.toContain("ending in");

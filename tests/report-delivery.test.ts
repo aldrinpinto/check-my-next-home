@@ -150,10 +150,11 @@ describe("the D21 tests — the gift block is the only paid-only part", () => {
     const paid = harness();
     await paid.service.deliverReport(deliverInput("paid"));
     const paidMail = paid.sent.find((m) => m.kind === "delivery")!;
-    expect(paidMail.email.text).toContain("Order order-fixture-1 — £4.99 paid.");
-    expect(paidMail.email.html).toContain("Order order-fixture-1 — £4.99 paid.");
-    // No card words: the delivery service never sees
-    // the card, so the card line is page-only.
+    expect(paidMail.email.text).toContain("Order Number: order-fixture-1");
+    expect(paidMail.email.html).toContain("Order Number: order-fixture-1");
+    // No amount or card words: the line is the bare
+    // order number.
+    expect(paidMail.email.text).not.toContain("£4.99");
     expect(paidMail.email.text).not.toContain("ending in");
 
     const free = harness();

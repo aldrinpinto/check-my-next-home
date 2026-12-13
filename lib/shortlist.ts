@@ -176,8 +176,13 @@ export const COMPARISON_ROWS: {
   // after Air quality, ahead of the schools.
   { key: "noise", label: "Noise", family: null },
   { key: "primary", label: "Nearest primary", family: "school" },
-  { key: "secondary", label: "Nearest secondary", family: "school" },
-  { key: "grammar", label: "Selective schools", family: "school" },
+  // Secondary and grammar rows colour on the
+  // secondary lines (founder ruling, 13 Dec 2026):
+  // green within two miles, orange to three, red
+  // beyond — the same lines the split Secondary pill
+  // colours by, so the table and the pill agree.
+  { key: "secondary", label: "Nearest secondary", family: "school-secondary" },
+  { key: "grammar", label: "Selective schools", family: "school-secondary" },
   { key: "ae", label: "Hospital with A&E", family: "hospital" },
   { key: "gp", label: "GP", family: "everyday" },
   { key: "vet", label: "Nearest vet", family: "everyday" },
