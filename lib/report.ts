@@ -4003,7 +4003,7 @@ function section7(input: ReportInput): ReportSectionView {
           name: finding.label,
           detail: finding.text,
           tag: finding.tag,
-          dist: finding.miles !== null ? `${formatMiles(finding.miles)} mi` : null,
+          dist: finding.miles !== null ? `nearest ${formatMiles(finding.miles)} mi` : null,
           distBand: finding.miles !== null ? distanceBand("concern", finding.miles) : undefined,
           extra: [],
         })),

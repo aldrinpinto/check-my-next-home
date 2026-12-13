@@ -3297,7 +3297,7 @@ export function buildResultsView(input: ResultsInput): ResultsView {
             miles:
               finding.miles !== null
                 ? {
-                    text: `${formatMiles(finding.miles)} mi`,
+                    text: `nearest ${formatMiles(finding.miles)} mi`,
                     band: distanceBand("concern", finding.miles),
                   }
                 : undefined,

@@ -3151,7 +3151,7 @@ describe("results — planning constraints grouping (BUG-212)", () => {
     ]);
     expect(conservation.tag).toBe("Clear");
     expect(conservation.tagTone).toBe("g");
-    expect(conservation.miles).toEqual({ text: "1.5 mi", band: "orange" });
+    expect(conservation.miles).toEqual({ text: "nearest 1.5 mi", band: "orange" });
     const greenBelt = blocks[3];
     if (greenBelt?.type !== "tagged-line") throw new Error("expected the green belt row");
     expect(greenBelt.lead).toBe("Green belt");
@@ -3159,7 +3159,7 @@ describe("results — planning constraints grouping (BUG-212)", () => {
       "Not in the green belt, and none within 2 miles — the nearest green belt is London.",
     ]);
     expect(greenBelt.tag).toBe("Clear");
-    expect(greenBelt.miles).toEqual({ text: "5.8 mi", band: "green" });
+    expect(greenBelt.miles).toEqual({ text: "nearest 5.8 mi", band: "green" });
     const builtUp = blocks[4];
     if (builtUp?.type !== "tagged-line") throw new Error("expected the built-up row");
     expect(builtUp.lead).toBe("Built-up area");

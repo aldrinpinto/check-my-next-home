@@ -640,7 +640,7 @@ describe("report — Section 7 additions (M8.10): brownfield & built-up area in 
       "Outside any built-up area, and none within 2 miles — the nearest built-up area is Newham.",
     );
     expect(builtUp.tag).toBe("Clear");
-    expect(builtUp.dist).toBe("3.1 mi");
+    expect(builtUp.dist).toBe("nearest 3.1 mi");
     const text = sectionText(built, 7);
     expect(text).not.toContain("straight-line distance");
     expect(text).toContain("2 recorded brownfield sites within 2 miles of the postcode point.");
@@ -758,14 +758,14 @@ describe("report — Section 7 additions (M8.10): planning constraints grouping 
       "Not in a conservation area — the nearest conservation area is Chelmer and Blackwater Navigation.",
     );
     expect(rows.rows[0].tag).toBe("Clear");
-    expect(rows.rows[0].dist).toBe("1.5 mi");
+    expect(rows.rows[0].dist).toBe("nearest 1.5 mi");
     expect(rows.rows[0].distBand).toBe("orange");
     expect(rows.rows[1].name).toBe("Green belt");
     expect(rows.rows[1].detail).toBe(
       "Not in the green belt, and none within 2 miles — the nearest green belt is London.",
     );
     expect(rows.rows[1].tag).toBe("Clear");
-    expect(rows.rows[1].dist).toBe("5.8 mi");
+    expect(rows.rows[1].dist).toBe("nearest 5.8 mi");
     expect(rows.rows[1].distBand).toBe("green");
     expect(rows.rows[2].name).toBe("Built-up area");
     expect(rows.rows[2].detail).toBe("Inside the Hatfield Peverel built-up area.");
