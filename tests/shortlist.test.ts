@@ -26,6 +26,7 @@ import {
   SHORTLIST_UNAVAILABLE_LINE,
   SHORTLIST_UPDATED_EVENT,
   addCardToRecord,
+  applyRefreshedCard,
   buildComparison,
   cardLastSaleLine,
   clearShortlistFullNotice,
@@ -434,6 +435,96 @@ describe("record logic", () => {
     expect(removeCardFromRecord(record, "zzz").cards).toHaveLength(2);
     expect(isCardSaved(record, "a")).toBe(true);
     expect(isCardSaved(record, "b")).toBe(false);
+  });
+});
+
+describe("BUG-486: the same-home guard on the BUG-309 refresh", () => {
+  // The observed swap: the /shortlist page showed 14 Exeter
+  // Close, CM3 2JT on one visit and 6 Exeter Road, E16 1GN
+  // on the next, same slot, count still 3 — a re-derived
+  // card for a different home written over the saved slot.
+  const exeterClose = "r1:CM3 2JT:14||EXETER CLOSE";
+  const exeterRoad = "r1:E16 1GN:6||EXETER ROAD";
+
+  function recordOfThree(): ReturnType<typeof emptyShortlistRecord> {
+    let record = emptyShortlistRecord();
+    record = addCardToRecord(
+      record,
+      makeCard("r1:CM3 2JT:19||BIRKDALE RISE", {
+        postcode: "CM3 2JT",
+        homeKey: "19||BIRKDALE RISE",
+      }),
+    ).record;
+    record = addCardToRecord(
+      record,
+      makeCard(exeterClose, {
+        postcode: "CM3 2JT",
+        homeKey: "14||EXETER CLOSE",
+        scopeLabel: "14 Exeter Close, CM3 2JT",
+        addressLine: "14 Exeter Close, CM3 2JT",
+      }),
+    ).record;
+    record = addCardToRecord(
+      record,
+      makeCard("r1:KT17 1FH:FLAT 1||JUPITER HOUSE", {
+        postcode: "KT17 1FH",
+        homeKey: "FLAT 1||JUPITER HOUSE",
+      }),
+    ).record;
+    return record;
+  }
+
+  it("a refreshed card for a different home is rejected and the saved home is kept", () => {
+    const record = recordOfThree();
+    const otherHome = makeCard(exeterRoad, {
+      postcode: "E16 1GN",
+      homeKey: "6||EXETER ROAD",
+      scopeLabel: "6 Exeter Road, E16 1GN",
+      addressLine: "6 Exeter Road, E16 1GN",
+    });
+    const next = applyRefreshedCard(record, exeterClose, otherHome);
+    expect(next).toBe(record);
+    expect(next.cards.map((card) => card.id)).toEqual([
+      "r1:CM3 2JT:19||BIRKDALE RISE",
+      exeterClose,
+      "r1:KT17 1FH:FLAT 1||JUPITER HOUSE",
+    ]);
+    expect(next.cards[1]?.scopeLabel).toBe("14 Exeter Close, CM3 2JT");
+    expect(next.cards[1]?.savedAt).toBe("2026-11-17T08:00:00.000Z");
+  });
+
+  it("a refreshed card for the same home goes through in place, keeping the saved time", () => {
+    const record = recordOfThree();
+    const fresh = makeCard(exeterClose, {
+      postcode: "CM3 2JT",
+      homeKey: "14||EXETER CLOSE",
+      factsLine: "refreshed facts",
+      lastSale: {
+        price: 430000,
+        date: "2024-02-01",
+        typeLabel: "Semi-detached",
+        tenureLabel: "Freehold",
+      },
+      savedAt: "2026-12-13T08:00:00.000Z",
+    });
+    const next = applyRefreshedCard(record, exeterClose, fresh);
+    expect(next).not.toBe(record);
+    expect(next.cards.map((card) => card.id)).toEqual([
+      "r1:CM3 2JT:19||BIRKDALE RISE",
+      exeterClose,
+      "r1:KT17 1FH:FLAT 1||JUPITER HOUSE",
+    ]);
+    expect(next.cards[1]?.factsLine).toBe("refreshed facts");
+    expect(next.cards[1]?.lastSale?.price).toBe(430000);
+    expect(next.cards[1]?.savedAt).toBe("2026-11-17T08:00:00.000Z");
+    expect(next.cards[0]).toBe(record.cards[0]);
+    expect(next.cards[2]).toBe(record.cards[2]);
+  });
+
+  it("a refresh for an unknown stale id is a no-op", () => {
+    const record = recordOfThree();
+    const next = applyRefreshedCard(record, "r1:CM3 2JT:99||NOWHERE", makeCard("a"));
+    expect(next).toBe(record);
   });
 });
 

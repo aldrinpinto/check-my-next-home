@@ -12,6 +12,7 @@ import {
   SHORTLIST_LEAD_LINE,
   SHORTLIST_UNAVAILABLE_LINE,
   SEE_THIS_HOMES_CHECK,
+  applyRefreshedCard,
   buildComparison,
   cardLastSaleLine,
   comparisonCellBand,
@@ -382,7 +383,7 @@ export default function ShortlistPage() {
             if (!response.ok) return;
             const data = (await response.json()) as { card?: unknown };
             if (!isShortlistCard(data.card)) return;
-            fresh.set(card.id, { ...data.card, savedAt: card.savedAt });
+            fresh.set(card.id, data.card);
           } catch {
             // Keep the stored card — see above.
           }
@@ -392,12 +393,18 @@ export default function ShortlistPage() {
       // Re-read the record fresh — a removal elsewhere
       // may have changed it while the fetches were out —
       // and replace only the cards that refreshed, in place.
+      // BUG-486: a refreshed card replaces its slot only
+      // when it is the same home — applyRefreshedCard keeps
+      // the saved home untouched on an id mismatch, and
+      // keeps the stored savedAt on a match. When nothing
+      // was accepted there is nothing to save.
       const load = loadShortlist();
       if (load.status !== "ok") return;
-      const next: ShortlistRecord = {
-        v: 1,
-        cards: load.record.cards.map((card) => fresh.get(card.id) ?? card),
-      };
+      let next = load.record;
+      for (const [staleId, freshCard] of fresh) {
+        next = applyRefreshedCard(next, staleId, freshCard);
+      }
+      if (next === load.record) return;
       if (saveShortlist(next)) {
         setState({ kind: "ready", record: next });
         notifyShortlistChanged();

@@ -551,6 +551,35 @@ export function isCardSaved(record: ShortlistRecord, id: string): boolean {
   return record.cards.some((card) => card.id === id);
 }
 
+// BUG-486 — the same-home guard on the BUG-309 refresh.
+// A re-derived card replaces its stale slot only when it
+// is the SAME home. The card id carries the whole identity
+// (rung, postcode, home key — shortlistCardId), so an id
+// mismatch is a different home: a re-resolution that lands
+// elsewhere must never silently swap a saved home for
+// another in its slot. On mismatch the record is returned
+// unchanged — the saved home is kept, stale facts and all:
+// a stale card that renders incompletely is better than a
+// different home in its place. On a match the fresh facts
+// replace the stale ones in place — same order, same
+// savedAt; the refresh updates facts, never the save time.
+// An unknown stale id is a no-op.
+export function applyRefreshedCard(
+  record: ShortlistRecord,
+  staleId: string,
+  fresh: ShortlistCard,
+): ShortlistRecord {
+  const stale = record.cards.find((card) => card.id === staleId);
+  if (!stale) return record;
+  if (fresh.id !== stale.id) return record;
+  return {
+    v: 1,
+    cards: record.cards.map((card) =>
+      card.id === staleId ? { ...fresh, savedAt: stale.savedAt } : card,
+    ),
+  };
+}
+
 // ------------------------------------------------------------------
 // Serialisation. Parsing is tolerant in exactly one
 // direction: a record from another version, or no record at
