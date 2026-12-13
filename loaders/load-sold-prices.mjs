@@ -187,7 +187,10 @@ async function markLandedBestEffort(client, retainedName, progress) {
 // The run summary's retained-copy line.
 function retainedNote(retained) {
   if (!retained) return "";
-  if (retained.skipped) return " · old register NOT retained (the disk floor left no room)";
+  if (retained.skipped)
+    return retained.skipReason === "no-retain"
+      ? " · old register NOT retained (fixture/seed load — CMNH_NO_RETAIN is set)"
+      : " · old register NOT retained (the disk floor left no room)";
   if (retained.retainedName)
     return ` · old register kept as ${retained.retainedName} (${retained.rowCount.toLocaleString("en-GB")} rows)`;
   return "";

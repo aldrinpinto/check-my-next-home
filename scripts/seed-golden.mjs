@@ -80,6 +80,17 @@ if (!process.env.DATABASE_URL) {
   process.exit(1);
 }
 
+// The retain opt-out (BUG-487, 13 Dec 2026): this script
+// loads sold prices four times over the same database —
+// the fixture step, the runner fixture pass, the assembled
+// dir for all golden postcodes, and the CM0 7AA witness —
+// and every load after the first would trip on the first
+// load's landed retained copy. The seeded database is
+// throwaway, so retention is skipped by design; the flag
+// rides in the environment every spawned loader inherits
+// (step() spreads process.env). Real loads never set it.
+process.env.CMNH_NO_RETAIN = "1";
+
 async function step(label, command, args, options = {}) {
   console.log(`\n=== seed: ${label}`);
   await run(command, args, {

@@ -45,6 +45,15 @@
 // WITHOUT retention and says so loudly — a filing must
 // never be blocked by its own safety copy.
 //
+// THE FIXTURE OPT-OUT (BUG-487, 13 Dec 2026): a
+// fixture or seed load sets CMNH_NO_RETAIN, and the
+// retain is skipped — loudly, before the hold is even
+// checked — so a second fixture load in the same job
+// never trips on the first load's landed copy. The
+// fixture database is throwaway; real loads never set
+// it, so the hold still blocks a real next load until
+// a person clears it.
+//
 // The flip-back is a named command (scripts/
 // retained-tables.mjs), rehearsed on a throwaway
 // database before it is ever run against a live one.
@@ -73,6 +82,19 @@ export const RETAIN_FLIP_MARGIN_BYTES = 5 * 1024 ** 3;
 export const RETAIN_ROW_BYTES_ESTIMATE = 400;
 
 const IDENT = /^[a-z_][a-z0-9_]*$/;
+
+// The fixture/seed opt-out (BUG-487): "1", "true" or
+// "yes" (any case) skip the retain; anything else —
+// including unset, "0" and "false" — retains. The env
+// rides as an option so the tests can pass a fake one
+// without touching the process environment.
+/**
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function retainSkippedByEnv(env = process.env) {
+  const value = env.CMNH_NO_RETAIN;
+  return typeof value === "string" && ["1", "true", "yes"].includes(value.toLowerCase());
+}
 
 function assertIdent(name, what) {
   if (!IDENT.test(name))
@@ -219,15 +241,37 @@ async function registerRetained(client, input) {
 /**
  * @param {any} client
  * @param {string} liveTable
- * @param {{ edition?: string | null, reason?: string, log?: (line: string) => void, freeBytes?: (dir: string) => number }} options
- * @returns {Promise<{ retainedName: string | null, rowCount: number, sizeBytes: number, droppedEarly: string[], skipped: boolean }>}
+ * @param {{ edition?: string | null, reason?: string, log?: (line: string) => void, freeBytes?: (dir: string) => number, env?: Record<string, string | undefined> }} options
+ * @returns {Promise<{ retainedName: string | null, rowCount: number, sizeBytes: number, droppedEarly: string[], skipped: boolean, skipReason: string | null }>}
  */
 export async function retainLiveTable(
   client,
   liveTable,
-  { edition = null, reason = "", log = (line) => console.warn(line), freeBytes = freeBytesOn } = {},
+  {
+    edition = null,
+    reason = "",
+    log = (line) => console.warn(line),
+    freeBytes = freeBytesOn,
+    env = process.env,
+  } = {},
 ) {
   assertIdent(liveTable, "live table");
+  // The opt-out (BUG-487) is checked FIRST, before the
+  // hold — a second fixture load in the same job must not
+  // trip on the first load's landed copy.
+  if (retainSkippedByEnv(env)) {
+    log(
+      `retain: SKIPPED for ${liveTable} — CMNH_NO_RETAIN is set (fixture or seed load; no copy retained, no hold)`,
+    );
+    return {
+      retainedName: null,
+      rowCount: 0,
+      sizeBytes: 0,
+      droppedEarly: [],
+      skipped: true,
+      skipReason: "no-retain",
+    };
+  }
   await clearUnlandedOrRefuse(client, liveTable, { log });
   const retainedName = retainedNameFor(liveTable);
   const size = await tableBytes(client, liveTable);
@@ -242,7 +286,14 @@ export async function retainLiveTable(
     log(
       `retain: SKIPPED for ${liveTable} — ${formatBytes(size)} would push ${dir} below the ${formatBytes(RETAIN_FLOOR_BYTES)} floor (${formatBytes(freeAfter)} free) and no held copy stands to drop early`,
     );
-    return { retainedName: null, rowCount: 0, sizeBytes: size, droppedEarly, skipped: true };
+    return {
+      retainedName: null,
+      rowCount: 0,
+      sizeBytes: size,
+      droppedEarly,
+      skipped: true,
+      skipReason: "floor",
+    };
   }
   const clause = await tablespaceClause(client, liveTable);
   await client.query(`CREATE TABLE ${retainedName}${clause} AS SELECT * FROM ${liveTable}`);
@@ -255,7 +306,14 @@ export async function retainLiveTable(
     edition,
     reason,
   });
-  return { retainedName, rowCount, sizeBytes: size, droppedEarly, skipped: false };
+  return {
+    retainedName,
+    rowCount,
+    sizeBytes: size,
+    droppedEarly,
+    skipped: false,
+    skipReason: null,
+  };
 }
 
 // The affected-rows retain, before a monthly-update
@@ -268,8 +326,8 @@ export async function retainLiveTable(
 /**
  * @param {any} client
  * @param {string} liveTable
- * @param {{ keyColumn: string, keyValues: unknown[], edition?: string | null, reason?: string, log?: (line: string) => void, freeBytes?: (dir: string) => number }} options
- * @returns {Promise<{ retainedName: string | null, rowCount: number, sizeBytes: number, droppedEarly: string[], skipped: boolean }>}
+ * @param {{ keyColumn: string, keyValues: unknown[], edition?: string | null, reason?: string, log?: (line: string) => void, freeBytes?: (dir: string) => number, env?: Record<string, string | undefined> }} options
+ * @returns {Promise<{ retainedName: string | null, rowCount: number, sizeBytes: number, droppedEarly: string[], skipped: boolean, skipReason: string | null }>}
  */
 export async function retainRows(
   client,
@@ -281,12 +339,29 @@ export async function retainRows(
     reason = "",
     log = (line) => console.warn(line),
     freeBytes = freeBytesOn,
+    env = process.env,
   } = {},
 ) {
   assertIdent(liveTable, "live table");
   assertIdent(keyColumn, "key column");
   if (!Array.isArray(keyValues) || keyValues.length === 0) {
     throw new Error("retain: a rows retain needs the merge's key values");
+  }
+  // The opt-out (BUG-487) is checked FIRST, before the
+  // hold — a second fixture load in the same job must not
+  // trip on the first load's landed copy.
+  if (retainSkippedByEnv(env)) {
+    log(
+      `retain: SKIPPED for ${liveTable} — CMNH_NO_RETAIN is set (fixture or seed load; no copy retained, no hold)`,
+    );
+    return {
+      retainedName: null,
+      rowCount: 0,
+      sizeBytes: 0,
+      droppedEarly: [],
+      skipped: true,
+      skipReason: "no-retain",
+    };
   }
   await clearUnlandedOrRefuse(client, liveTable, { log });
   const retainedName = retainedNameFor(liveTable);
@@ -303,7 +378,14 @@ export async function retainRows(
     log(
       `retain: SKIPPED for ${liveTable} — ~${formatBytes(estimated)} for ${affected} affected rows would push ${dir} below the ${formatBytes(RETAIN_FLOOR_BYTES)} floor (${formatBytes(freeAfter)} free) and no held copy stands to drop early`,
     );
-    return { retainedName: null, rowCount: 0, sizeBytes: estimated, droppedEarly, skipped: true };
+    return {
+      retainedName: null,
+      rowCount: 0,
+      sizeBytes: estimated,
+      droppedEarly,
+      skipped: true,
+      skipReason: "floor",
+    };
   }
   const clause = await tablespaceClause(client, liveTable);
   await client.query(
@@ -327,6 +409,7 @@ export async function retainRows(
     sizeBytes: await tableBytes(client, retainedName),
     droppedEarly,
     skipped: false,
+    skipReason: null,
   };
 }
 

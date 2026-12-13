@@ -9,6 +9,7 @@ import {
   retainedStands,
   retainLiveTable,
   retainRows,
+  retainSkippedByEnv,
   RETAIN_FLOOR_BYTES,
 } from "../loaders/retain-swap.mjs";
 
@@ -420,6 +421,7 @@ describe("the disk floor", () => {
       log: (line: string) => lines.push(line),
     });
     expect(retained.skipped).toBe(true);
+    expect(retained.skipReason).toBe("floor");
     expect(retained.retainedName).toBeNull();
     expect(await retainedStands(db as never, "price_paid")).toBe(false);
     expect(lines.some((l) => /SKIPPED/.test(l))).toBe(true);
@@ -470,5 +472,87 @@ describe("the disk floor", () => {
   it("dropOldestHeld answers null where no held copy stands", async () => {
     const db = new FakeDb();
     expect(await dropOldestHeld(db as never)).toBeNull();
+  });
+});
+
+describe("the CMNH_NO_RETAIN opt-out (BUG-487)", () => {
+  const NO_RETAIN = { CMNH_NO_RETAIN: "1" } as Record<string, string | undefined>;
+
+  it("the switch reads 1/true/yes as on and 0/false/unset as off", () => {
+    expect(retainSkippedByEnv({ CMNH_NO_RETAIN: "1" })).toBe(true);
+    expect(retainSkippedByEnv({ CMNH_NO_RETAIN: "true" })).toBe(true);
+    expect(retainSkippedByEnv({ CMNH_NO_RETAIN: "YES" })).toBe(true);
+    expect(retainSkippedByEnv({ CMNH_NO_RETAIN: "0" })).toBe(false);
+    expect(retainSkippedByEnv({ CMNH_NO_RETAIN: "false" })).toBe(false);
+    expect(retainSkippedByEnv({})).toBe(false);
+  });
+
+  it("retainLiveTable skips loudly, retains nothing and registers nothing", async () => {
+    const db = new FakeDb();
+    const lines: string[] = [];
+    const retained = await retainLiveTable(db as never, "price_paid", {
+      edition: "2026-10-28",
+      freeBytes: ROOMY,
+      env: NO_RETAIN,
+      log: (line: string) => lines.push(line),
+    });
+    expect(retained).toMatchObject({
+      skipped: true,
+      skipReason: "no-retain",
+      retainedName: null,
+      rowCount: 0,
+    });
+    expect([...db.tables.keys()]).toEqual(["price_paid"]);
+    expect(await listRetained(db as never)).toHaveLength(0);
+    expect(await retainedStands(db as never, "price_paid")).toBe(false);
+    expect(lines.some((l) => /SKIPPED for price_paid — CMNH_NO_RETAIN is set/.test(l))).toBe(true);
+  });
+
+  it("retainRows skips the same way", async () => {
+    const db = new FakeDb();
+    const lines: string[] = [];
+    const retained = await retainRows(db as never, "price_paid", {
+      keyColumn: "transaction_id",
+      keyValues: ["GUID-1"],
+      edition: "2026-11-25",
+      freeBytes: ROOMY,
+      env: NO_RETAIN,
+      log: (line: string) => lines.push(line),
+    });
+    expect(retained).toMatchObject({ skipped: true, skipReason: "no-retain", retainedName: null });
+    expect([...db.tables.keys()]).toEqual(["price_paid"]);
+    expect(await listRetained(db as never)).toHaveLength(0);
+    expect(lines.some((l) => /SKIPPED for price_paid — CMNH_NO_RETAIN is set/.test(l))).toBe(true);
+  });
+
+  it("a second fixture load does not trip on the first load's landed copy — and the hold still stands after it", async () => {
+    const db = new FakeDb();
+    const first = await retainLiveTable(db as never, "price_paid", {
+      edition: "2026-10-28",
+      freeBytes: ROOMY,
+      log: () => {},
+    });
+    await markRetainedLanded(db as never, first.retainedName as string);
+    // The second load in the same CI job: skipped, not refused.
+    const lines: string[] = [];
+    const second = await retainLiveTable(db as never, "price_paid", {
+      edition: "2026-10-28",
+      freeBytes: ROOMY,
+      env: NO_RETAIN,
+      log: (line: string) => lines.push(line),
+    });
+    expect(second.skipped).toBe(true);
+    expect(second.skipReason).toBe("no-retain");
+    expect(lines.some((l) => /SKIPPED for price_paid — CMNH_NO_RETAIN is set/.test(l))).toBe(true);
+    // The first load's hold still stands, and a real third
+    // load (no opt-out) is still refused.
+    expect(await retainedStands(db as never, "price_paid")).toBe(true);
+    await expect(
+      retainLiveTable(db as never, "price_paid", {
+        edition: "2026-11-25",
+        freeBytes: ROOMY,
+        log: () => {},
+      }),
+    ).rejects.toThrow(/already stands for price_paid/);
   });
 });

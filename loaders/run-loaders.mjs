@@ -1120,6 +1120,17 @@ async function main() {
 
   if (!canaryOnly) {
     if (fixtureRoot) {
+      // The retain opt-out (BUG-487, 13 Dec 2026): CI loads
+      // sold prices twice in one job — the M4.2 fixture step,
+      // then this runner pass — and the second load would trip
+      // on the first load's landed retained copy. The fixture
+      // database is throwaway, so retention is skipped for the
+      // whole fixture pass by design; the flag rides in the
+      // environment the spawned loaders inherit (runLoader
+      // sets no env of its own). Real loads never set it, so
+      // the hold still blocks a real next load until a person
+      // clears it.
+      process.env.CMNH_NO_RETAIN = "1";
       const fx = (name) => join(fixtureRoot, name);
       const runAndLog = async (name, loaderArgs) => {
         const outcome = await runLoader(name, loaderArgs);
