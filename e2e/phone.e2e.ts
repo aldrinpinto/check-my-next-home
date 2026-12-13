@@ -660,7 +660,7 @@ test.describe("phone-first — 360×740 (T-WEB-01)", () => {
   );
 
   test(
-    "a full shortlist: the message replaces the button in the buy bar, its link is a 44px target, nothing scrolls sideways (F1/F2)",
+    "a full shortlist: the notice box sits under the buy bar, its link is a 44px target, nothing scrolls sideways (F1/F2)",
     { tag: "@regression" },
     async ({ page }) => {
       await seedShortlist(page, [BIRKDALE_CARD, EXETER_CARD, WIDER_AREA_CARD]);
@@ -668,18 +668,20 @@ test.describe("phone-first — 360×740 (T-WEB-01)", () => {
       await pickAndReachResults(page, /Flat 4, Minerva House/);
       await page.getByRole("button", { name: "Shortlist this home" }).first().click();
 
-      // The simple message stands where the button was
-      // (founder's ruling, 17 Nov 2026) — no panel — and
-      // its link, the only way forward from that state,
-      // measures at the tap target under its kit
-      // treatment (M7.7, F2 as reconciled). Both control
-      // places carry it (item 6); the first stands for both.
-      const full = page.locator(".shortlist-full-line").first();
+      // BUG-483 Variant A (13 Dec 2026): the message left
+      // the button row for one amber box under the buy bar
+      // — no panel — and its link, the only way forward
+      // from that state, measures at the tap target under
+      // its kit treatment (M7.7, F2 as reconciled). The box
+      // is the bar's last child, below the buttons.
+      const full = page.locator(".buy-bar > .shortlist-full-box");
       await expect(full).toBeVisible();
-      await expect(full).toContainText("Your shortlist is full — it holds 3 homes.");
+      await expect(full).toContainText(
+        "Your shortlist is full — this home wasn't saved. Remove one to save it.",
+      );
       await expectTapTarget(
         full.getByRole("link", { name: "See your shortlist" }),
-        "the full message's shortlist link",
+        "the full notice's shortlist link",
       );
       await expect(page.locator(".shortlist-panel")).toHaveCount(0);
       await expectNoSidewaysScroll(page);

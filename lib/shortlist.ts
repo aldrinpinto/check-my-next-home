@@ -51,15 +51,15 @@ export const SHORTLIST_UPDATED_EVENT = "cmnh:shortlist-updated";
 
 // ------------------------------------------------------------------
 // Pinned wording. The empty state is the Final Design's
-// Section 4B standard verbatim. The full line is the
-// founder's simple-message form (17 Nov 2026): tapping add
-// with 3 saved shows this line in place of the button —
-// no panel opens. The pointer wording survives only as
-// the render for cards saved before the same evening's
-// ruling put real flood and crime figures in the cells
-// (see ShortlistCell below). The remaining lines are
-// composed at this step and pinned here so no component
-// invents its own.
+// Section 4B standard verbatim. The full line is BUG-483
+// Variant A (13 Dec 2026): tapping add with 3 saved shows
+// this line in an amber notice box under the buy bar — the
+// button is gone from its slot, nothing opens. The pointer
+// wording survives only as the render for cards saved
+// before the same evening's ruling put real flood and
+// crime figures in the cells (see ShortlistCell below).
+// The remaining lines are composed at this step and pinned
+// here so no component invents its own.
 // ------------------------------------------------------------------
 
 export const SHORTLIST_LEAD_LINE =
@@ -70,7 +70,8 @@ export const SHORTLIST_EMPTY_LINE =
 export const SHORTLIST_KEPT_LINE = "Homes you save are kept only in this browser.";
 export const SHORTLIST_UNAVAILABLE_LINE =
   "Your shortlist is kept in this browser, but this browser is not allowing storage right now — so saved homes can't be kept or shown here.";
-export const SHORTLIST_FULL_LINE = "Your shortlist is full — it holds 3 homes.";
+export const SHORTLIST_FULL_LINE =
+  "Your shortlist is full — this home wasn't saved. Remove one to save it.";
 // BUG-318: the district save's fetch failure — the
 // card could not be derived just now. The button stays
 // so the visitor can try again.
@@ -716,5 +717,47 @@ export function subscribeShortlistChanged(listener: () => void): () => void {
   return () => {
     window.removeEventListener("storage", onStorage);
     window.removeEventListener(SHORTLIST_UPDATED_EVENT, listener);
+  };
+}
+
+export const SHORTLIST_FULL_NOTICE_EVENT = "cmnh:shortlist-full-notice";
+
+// BUG-483 (13 Dec 2026, Variant A): the full notice is
+// page-level, not per-button — one amber box under the buy
+// bar, shown when a tap was refused while the list held 3.
+// The flag is transient (a fresh page load has none); it
+// clears the moment the record drops below the limit, so
+// freeing a slot brings the buttons back and hides the box.
+let shortlistFullNoticeRequested = false;
+
+export function isShortlistFullNoticeRequested(): boolean {
+  return shortlistFullNoticeRequested;
+}
+
+export function requestShortlistFullNotice(): void {
+  shortlistFullNoticeRequested = true;
+  try {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(SHORTLIST_FULL_NOTICE_EVENT));
+  } catch {
+    // As with the record announcement: a failed dispatch
+    // leaves the islands showing the state they last read.
+  }
+}
+
+export function clearShortlistFullNotice(): void {
+  if (!shortlistFullNoticeRequested) return;
+  shortlistFullNoticeRequested = false;
+  try {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(SHORTLIST_FULL_NOTICE_EVENT));
+  } catch {
+    // Same as above.
+  }
+}
+
+export function subscribeShortlistFullNotice(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(SHORTLIST_FULL_NOTICE_EVENT, listener);
+  return () => {
+    window.removeEventListener(SHORTLIST_FULL_NOTICE_EVENT, listener);
   };
 }

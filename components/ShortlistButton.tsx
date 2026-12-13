@@ -1,17 +1,17 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import {
-  SHORTLIST_FULL_LINE,
   SHORTLIST_LIMIT,
   SHORTLIST_UNAVAILABLE_LINE,
   addCardToRecord,
+  clearShortlistFullNotice,
   isCardSaved,
   loadShortlist,
   notifyShortlistChanged,
   removeCardFromRecord,
+  requestShortlistFullNotice,
   saveShortlist,
   subscribeShortlistChanged,
   type ShortlistCard,
@@ -38,12 +38,14 @@ import { fireJourneyEvent } from "./JourneyBeacon";
 // so a rung-1 results page renders two instances — they
 // stay in step through the change subscription below.
 //
-// When the list already holds 3, tapping add replaces the
-// button in place with the full line and a link to the
-// shortlist (founder's ruling, 17 Nov 2026 — a simple
-// message, no panel): nothing opens, nothing is saved, and
-// removing a home on the shortlist page brings the button
-// back. When storage itself is unavailable, the named line
+// When the list already holds 3, tapping add leaves the
+// button's slot empty and the notice box under the buy bar
+// (ShortlistFullBox) carries the message (BUG-483 Variant
+// A, 13 Dec 2026 — the founder's 17 Nov 2026 simple
+// message, moved out of the button row so it reads as a
+// notice): nothing opens, nothing is saved, and removing
+// a home on the shortlist page brings the button back.
+// When storage itself is unavailable, the named line
 // renders in place of the control — never a silent failure
 // (fold-in 5).
 
@@ -57,9 +59,14 @@ export default function ShortlistButton({ card }: { card: ShortlistCard }) {
   useEffect(() => {
     const read = () => {
       const load = loadShortlist();
-      setState(
-        load.status === "ok" ? { kind: "ready", record: load.record } : { kind: "unavailable" },
-      );
+      if (load.status === "ok") {
+        // BUG-483: a slot freed anywhere clears the notice —
+        // the box goes away and this button comes back.
+        if (load.record.cards.length < SHORTLIST_LIMIT) clearShortlistFullNotice();
+        setState({ kind: "ready", record: load.record });
+      } else {
+        setState({ kind: "unavailable" });
+      }
     };
     read();
     return subscribeShortlistChanged(read);
@@ -99,6 +106,7 @@ export default function ShortlistButton({ card }: { card: ShortlistCard }) {
     const attempt = addCardToRecord(record, { ...card, savedAt: new Date().toISOString() });
     if (attempt.outcome === "full") {
       setFullNotice(true);
+      requestShortlistFullNotice();
       return;
     }
     setFullNotice(false);
@@ -107,22 +115,15 @@ export default function ShortlistButton({ card }: { card: ShortlistCard }) {
     }
   };
 
-  // The full message stands in the button's place only
-  // while the list is in fact full: a removal elsewhere
-  // (the shortlist page, another tab) re-reads the record
-  // through the subscription and the button returns.
+  // The full message no longer stands in the button's
+  // place: the tapped instance leaves its slot empty and
+  // the notice box under the buy bar (ShortlistFullBox)
+  // carries the message while the list is in fact full. A
+  // removal elsewhere (the shortlist page, another tab)
+  // re-reads the record through the subscription and the
+  // button returns.
   if (fullNotice && record && !saved && record.cards.length >= SHORTLIST_LIMIT) {
-    return (
-      <p className="shortlist-full-line" data-shortlist-state="full">
-        {SHORTLIST_FULL_LINE}{" "}
-        {/* BUG-402: client-side, so Back restores the
-            results page from the router cache instead of
-            re-rendering it behind the fallback. */}
-        <Link href="/shortlist" prefetch={false}>
-          See your shortlist
-        </Link>
-      </p>
-    );
+    return null;
   }
 
   return (

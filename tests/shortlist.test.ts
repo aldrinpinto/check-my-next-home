@@ -19,6 +19,7 @@ import {
   SHORTLIST_EMPTY_HEADING,
   SHORTLIST_EMPTY_LINE,
   SHORTLIST_FULL_LINE,
+  SHORTLIST_FULL_NOTICE_EVENT,
   SHORTLIST_LEAD_LINE,
   SHORTLIST_LIMIT,
   SHORTLIST_STORAGE_KEY,
@@ -27,17 +28,21 @@ import {
   addCardToRecord,
   buildComparison,
   cardLastSaleLine,
+  clearShortlistFullNotice,
   comparisonCellBand,
   comparisonSaleLine,
   emptyShortlistRecord,
   isCardSaved,
+  isShortlistFullNoticeRequested,
   isStaleShortlistCard,
   loadShortlist,
   parseShortlistRecord,
   removeCardFromRecord,
+  requestShortlistFullNotice,
   saveShortlist,
   serializeShortlistRecord,
   shortlistCardId,
+  subscribeShortlistFullNotice,
   type ShortlistCard,
   type ShortlistCell,
   type StorageLike,
@@ -354,13 +359,40 @@ describe("the storage contract (fold-in 1)", () => {
       "No homes have been saved yet, so there is nothing to compare. Homes you save are kept only in this browser. Next step: check a postcode on the website, or open a listing and tap 'Shortlist this home' — saved homes will appear here.",
     );
     expect(SHORTLIST_UNAVAILABLE_LINE).toContain("not allowing storage right now");
-    expect(SHORTLIST_FULL_LINE).toBe("Your shortlist is full — it holds 3 homes.");
+    expect(SHORTLIST_FULL_LINE).toBe(
+      "Your shortlist is full — this home wasn't saved. Remove one to save it.",
+    );
     expect(SEE_THIS_HOMES_CHECK).toBe("See this home's check");
   });
 
   it("derives card identity from postcode + home key at rung 1, outward at rung 3", () => {
     expect(shortlistCardId(1, "CM3 2JT", "abc")).toBe("r1:CM3 2JT:abc");
     expect(shortlistCardId(3, "E16", null)).toBe("r3:E16");
+  });
+});
+
+describe("the full-notice signal (BUG-483)", () => {
+  it("pins the notice event name", () => {
+    expect(SHORTLIST_FULL_NOTICE_EVENT).toBe("cmnh:shortlist-full-notice");
+  });
+
+  it("is unset until a tap is refused, then clears again", () => {
+    clearShortlistFullNotice();
+    expect(isShortlistFullNoticeRequested()).toBe(false);
+    requestShortlistFullNotice();
+    expect(isShortlistFullNoticeRequested()).toBe(true);
+    requestShortlistFullNotice();
+    expect(isShortlistFullNoticeRequested()).toBe(true);
+    clearShortlistFullNotice();
+    expect(isShortlistFullNoticeRequested()).toBe(false);
+    clearShortlistFullNotice();
+    expect(isShortlistFullNoticeRequested()).toBe(false);
+  });
+
+  it("subscribe returns an unsubscribe function", () => {
+    const off = subscribeShortlistFullNotice(() => {});
+    expect(typeof off).toBe("function");
+    expect(() => off()).not.toThrow();
   });
 });
 

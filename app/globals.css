@@ -129,6 +129,10 @@
   --colour-tile-line: #e2ddd3;
   --colour-band: #fff3d6;
   --colour-band-line: #e6d9a8;
+  --colour-notice: #fbe9b7;
+  --colour-notice-line: #ddbe6e;
+  --colour-notice-text: #5f4300;
+  --colour-notice-strong: #4d3600;
   --colour-fam-bg: #fff8e1;
   --colour-selected-bg: #eef4f1;
   --colour-on-forest-soft: #dcebe6;
@@ -3765,7 +3769,7 @@ a.picker__row {
 
 /* --- Shortlist (plan step M7.5) --------------------------------------
    The add control in the results header area, the full
-   message that replaces it at the limit, the /shortlist
+   notice box under the buy bar at the limit, the /shortlist
    cards and the side-by-side comparison. Built from the
    kit's tokens only; distance colour rides on the results
    page's miles classes (.place-row__miles--*) so a figure
@@ -3787,12 +3791,6 @@ a.picker__row {
   border-left: 4px solid var(--cmnh-brass);
   padding: var(--space-2) var(--space-4);
   margin-bottom: var(--space-5);
-}
-
-/* The full message: a simple line in the button's place
-   (founder's ruling, 17 Nov 2026) — no panel, no card. */
-.shortlist-full-line {
-  margin: 0;
 }
 
 /* D8 (parity fix stack, 18 Nov 2026): the shortlist page
@@ -4083,22 +4081,31 @@ a.picker__row {
   color: var(--cmnh-forest);
 }
 
-/* The full-shortlist message (M7.5, as ruled 17 Nov 2026):
-   a sentence standing in the buy bar where the add button
-   stood, its "See your shortlist" link the only way
-   forward from that state — an action among the bar's
-   44px pills. The link keeps its text-link form (the
-   finalised sample's simple message) and takes the kit's
-   tap target as invisible height (M7.7, fold-in F2 — the
-   treatment the panel's report link was adopted for,
-   applied to the element that replaced the panel), the
-   same idiom as the nav links: the height is tappable
-   area, not visible form. */
-.shortlist-full-line {
-  margin: 0;
+/* The full-shortlist notice (BUG-483, Variant A, 13 Dec
+   2026): one amber box under the buy bar — the message
+   left the button row entirely. The box is the bar's last
+   child, so it takes its own row below the buttons
+   (flex-basis 100%) and spans the bar. Its "See your
+   shortlist" link keeps the kit's tap target as invisible
+   height (M7.7, fold-in F2 — the treatment the panel's
+   report link was adopted for), the same idiom as the nav
+   links: the height is tappable area, not visible form. */
+.shortlist-full-box {
+  flex-basis: 100%;
+  margin: 20px 0 0;
+  background: var(--colour-notice);
+  border: 1px solid var(--colour-notice-line);
+  border-radius: var(--radius-card);
+  padding: 14px 18px;
+  color: var(--colour-notice-text);
+  line-height: 1.5;
 }
 
-.shortlist-full-line a {
+.shortlist-full-box strong {
+  color: var(--colour-notice-strong);
+}
+
+.shortlist-full-box a {
   display: inline-flex;
   align-items: center;
   min-height: var(--tap-target);

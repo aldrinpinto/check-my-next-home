@@ -363,45 +363,51 @@ test.describe("shortlist — regression", () => {
   );
 
   test(
-    "at 3 saved, tapping add shows the full message in place — no panel — and freeing a slot lets the save through",
+    "at 3 saved, tapping add shows the full notice box under the buy bar — no panel — and freeing a slot lets the save through",
     { tag: "@regression" },
     async ({ page }) => {
       await seedShortlist(page, [BIRKDALE_CARD, EXETER_CARD, WIDER_AREA_CARD]);
       await reachResults(page, "KT17 1FH", "Flat 4, Minerva House, 12 Ceres Crescent");
       await page.getByRole("button", { name: "Shortlist this home" }).first().click();
 
-      // The simple message stands where the button was
-      // (founder's ruling, 17 Nov 2026): the full line, a
-      // link to the shortlist, and no panel anywhere. A
-      // rung-1 page carries TWO control instances (results
-      // head + buy bar, item 6); each carries its own
-      // notice state, so the tapped instance shows the
-      // message while the other still offers its button —
-      // and tapping that one shows the message there too,
-      // saving nothing either time.
-      const full = page.locator(".shortlist-full-line").first();
+      // BUG-483 Variant A (13 Dec 2026): the message left
+      // the button row — one amber box under the buy bar,
+      // the new wording, a link to the shortlist, and no
+      // panel anywhere. A rung-1 page carries TWO control
+      // instances (results head + buy bar, item 6); each
+      // carries its own notice state, so the tapped
+      // instance leaves its slot empty while the other
+      // still offers its button — and tapping that one
+      // empties its slot too, saving nothing either time,
+      // while the one box stays.
+      const full = page.locator(".buy-bar > .shortlist-full-box");
       await expect(full).toBeVisible();
-      await expect(full).toContainText("Your shortlist is full — it holds 3 homes.");
+      await expect(full).toContainText(
+        "Your shortlist is full — this home wasn't saved. Remove one to save it.",
+      );
       await expect(full.getByRole("link", { name: "See your shortlist" })).toHaveAttribute(
         "href",
         "/shortlist",
       );
       await expect(page.locator(".shortlist-panel")).toHaveCount(0);
+      const lastChildClass = await page.locator(".buy-bar > :last-child").getAttribute("class");
+      expect(lastChildClass).toContain("shortlist-full-box");
       const other = page.getByRole("button", { name: "Shortlist this home" });
       await expect(other).toHaveCount(1);
       await other.click();
-      await expect(page.locator(".shortlist-full-line")).toHaveCount(2);
+      await expect(page.locator(".shortlist-full-box")).toHaveCount(1);
       await expect(page.getByRole("button", { name: "Shortlist this home" })).toHaveCount(0);
       // Nothing was saved by either tap.
       await expect(page.locator(".site-nav__list .shortlist-count")).toHaveText("3");
 
-      // Free a slot on the shortlist page, via the message's
+      // Free a slot on the shortlist page, via the box's
       // own link, and the same home then saves.
       await full.getByRole("link", { name: "See your shortlist" }).click();
       await page.waitForURL(/\/shortlist$/);
       await page.getByRole("button", { name: "Remove 6 Exeter Road, E16 1GN" }).click();
       await expect(page.locator(".compare-table thead th[data-rung]")).toHaveCount(2);
       await reachResults(page, "KT17 1FH", "Flat 4, Minerva House, 12 Ceres Crescent");
+      await expect(page.locator(".shortlist-full-box")).toHaveCount(0);
       await page.getByRole("button", { name: "Shortlist this home" }).first().click();
       await expect(
         page.getByRole("button", { name: "Shortlisted — tap to remove" }).first(),

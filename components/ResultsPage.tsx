@@ -24,6 +24,7 @@ import PostcodeBox from "./PostcodeBox";
 import ReportLink from "./ReportLink";
 import ResultsNavigator from "./ResultsNavigator";
 import ShortlistButton from "./ShortlistButton";
+import ShortlistFullBox from "./ShortlistFullBox";
 
 // The free results page (plan step M7.4): a mechanical
 // renderer of lib/results.ts's view model — every decision
@@ -837,6 +838,10 @@ export default function ResultsPage({
             {shortlistCard && <ShortlistButton card={shortlistCard} />}
           </div>
           {!giftHeld && <p className="buy-bar__one-payment">{view.buyBar.onePaymentLine}</p>}
+          {/* BUG-483 (Variant A, 13 Dec 2026): the full
+              notice box is the bar's last child, so it
+              sits in its own row under the buttons. */}
+          {shortlistCard && <ShortlistFullBox card={shortlistCard} />}
         </div>
       )}
       {view.calculators && (
