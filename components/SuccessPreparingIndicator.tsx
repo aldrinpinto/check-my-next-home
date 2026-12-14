@@ -17,12 +17,13 @@
 // progress the page is not making, and their 2.4s cycle
 // drifts against the 3.8s build — BUG-260's honesty rule
 // forbids staged messages, so the house stands alone
-// under the label. A client component so the soft
-// refresh's re-render never remounts it and the build
-// runs uninterrupted until the ready flip unmounts it
-// with the refresher. role="status" announces the
-// preparing state once; the house itself is decorative
-// (aria-hidden).
+// under the label. Not a client component — this file
+// carries no "use client" directive. The house is a
+// plain CSS animation, so it keeps building on its 3.8s
+// loop while the element stays mounted, until the ready
+// flip unmounts it with the refresher. role="status"
+// announces the preparing state once; the house itself
+// is decorative (aria-hidden).
 export default function SuccessPreparingIndicator() {
   return (
     <p className="report-success__preparing" role="status">
