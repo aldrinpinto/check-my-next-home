@@ -119,13 +119,72 @@ export function createResendOwnerMailer(config: {
   };
 }
 
+// The capture implementation (the live pack's seam):
+// the sale alert and the failure alert post to the
+// harness's capture URL where one is set — the same
+// seam the report and notice mailers already carry —
+// so the daily live pack's paid test order proves its
+// alert without a real email reaching the project
+// inbox. The sale alert's PDF is NOT carried: the
+// capture records the file name only, never the
+// bytes. A failed capture is a value, never a throw,
+// like every other mailer here.
+export type OwnerEmailKind = "sale-alert" | "failure-alert";
+
+export function createCaptureOwnerMailer(config: {
+  captureUrl: string;
+  to: string;
+  fetchImpl?: typeof fetch;
+}): OwnerMailer {
+  const fetchImpl = config.fetchImpl ?? fetch;
+  const post = async (
+    kind: OwnerEmailKind,
+    body: Record<string, unknown>,
+  ): Promise<OwnerMailResult> => {
+    try {
+      const response = await fetchImpl(config.captureUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, to: config.to, ...body }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) return { sent: false, reason: `capture-${response.status}` };
+      return { sent: true };
+    } catch {
+      return { sent: false, reason: "send-failed" };
+    }
+  };
+  return {
+    sendSaleAlert: (input) =>
+      post("sale-alert", {
+        subject: input.email.subject,
+        text: input.email.text,
+        html: input.email.html,
+        attachmentFileName: input.attachment.fileName,
+      }),
+    sendFailureAlert: (input) =>
+      post("failure-alert", {
+        subject: input.email.subject,
+        text: input.email.text,
+        html: input.email.html,
+      }),
+  };
+}
+
 // The factory the wiring calls. Selection is by
-// environment: a configured Resend (the key present —
-// each send then stands or falls on its FROM name),
-// else unconfigured. Every name reads through
-// envValue (BUG-148): a name the compose file passes
-// empty counts as unplaced.
+// environment, in the report mailer's order: the
+// harness's capture seam, then a configured Resend
+// (the key present — each send then stands or falls
+// on its FROM name), else unconfigured. Every name
+// reads through envValue (BUG-148): a name the
+// compose file passes empty counts as unplaced.
 export function getOwnerMailer(): OwnerMailer {
+  const captureUrl = envValue("REPORT_MAILER_CAPTURE_URL");
+  if (captureUrl)
+    return createCaptureOwnerMailer({
+      captureUrl,
+      to: envValue("SALE_ALERT_TO") ?? SALE_ALERT_TO_DEFAULT,
+    });
   const apiKey = envValue("RESEND_API_KEY");
   if (!apiKey) return createUnconfiguredOwnerMailer();
   return createResendOwnerMailer({

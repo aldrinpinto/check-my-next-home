@@ -139,9 +139,12 @@ function fail(message: string): Error {
 // in its DELETE shape (same canonical form, same
 // headers, empty payload), kept in this script so
 // the production seam — which has no delete — stays
-// untouched. A 404 answers as deleted: the key is
+// untouched. Exported for scripts/live-pack.ts, the
+// daily live pack, which removes its own stored PDFs
+// the same way instead of carrying a second copy of
+// the signing shape. A 404 answers as deleted: the key is
 // already gone, which is the state cleanup wants.
-async function deleteR2Object(
+export async function deleteR2Object(
   config: {
     endpoint: string;
     bucket: string;
