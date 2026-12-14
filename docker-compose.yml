@@ -104,6 +104,35 @@ services:
       # same restart kills it; the filed data stays in place,
       # unserved.
       COMPANY_OWNERSHIP_ENABLED: ${COMPANY_OWNERSHIP_ENABLED:-}
+      # The London planning-applications kill switch
+      # (founder, 13 Dec 2026): set to "false" in
+      # .env.local to serve the hand-off instead of the
+      # filed answer; unset or any other value keeps the
+      # filed answer on. Flipping it is one env line plus
+      # a container restart (docker compose --env-file
+      # .env.local up -d app — no rebuild, no deploy).
+      # If the Greater London Authority objects or the
+      # feed fails, setting "false" plus the same restart
+      # kills the filed answer; the filed data stays in
+      # place, unserved. Without this line the app
+      # container never received the setting at all
+      # (BUG-499) — the switch read unset and defaulted
+      # on, so no .env.local value could ever turn the
+      # filed answer off.
+      LONDON_PLANNING_ENABLED: ${LONDON_PLANNING_ENABLED:-}
+      # The Postio supplement kill switch (BUG-185,
+      # founder, 23 Nov 2026): set to "false" in
+      # .env.local to hide the "Don't see your home?"
+      # row on both surfaces (and the supplement
+      # endpoint then makes no Postio call at all);
+      # unset or any other value keeps the row on.
+      # Flipping it is one env line plus a container
+      # restart — no rebuild, no deploy. Without this
+      # line the app container never received the
+      # setting at all (BUG-500, same gap as BUG-499)
+      # — the switch read unset and defaulted on, so
+      # no .env.local value could ever hide the row.
+      POSTIO_SUPPLEMENT_ENABLED: ${POSTIO_SUPPLEMENT_ENABLED:-}
       # K14, the Sentry DSN (BUG-416, M11.3): the server
       # init reads it at runtime. Empty until the founder
       # places the DSN — with no DSN the wiring stays
