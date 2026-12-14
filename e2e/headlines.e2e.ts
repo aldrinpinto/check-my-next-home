@@ -10,12 +10,16 @@ import { expect, test } from "./fixtures";
 //
 // The step's E2E paragraph, as adopted: the planning
 // hand-off renders as served (council named, register
-// named, the GOV.UK register search link), the brownfield
-// headline in its served short form and the built-up-area
-// line render as served, and the negatives hold page-wide
-// — no planning-application count, no named planning list,
-// no company name, and no standalone monthly
-// cost-of-ownership headline. The composed Costs lead
+// named, the GOV.UK register search link) on the two
+// non-London homes; on Exeter, a London home, the filed
+// answer renders instead (D14, Phase 1, BUG-501) — the
+// proposal count, the own-history sentence and the
+// borough register search link. The brownfield headline
+// in its served short form and the built-up-area line
+// render as served, and the negatives hold page-wide —
+// no planning-application count outside London, no named
+// planning list, no company name, and no standalone
+// monthly cost-of-ownership headline. The composed Costs lead
 // (the two D33 monthly figures in one line, each half
 // restated inside its own section) is the settled form
 // and is NOT a violation: the spec asserts the lead's
@@ -35,18 +39,29 @@ import { expect, test } from "./fixtures";
 // headline cannot hide in another tab.
 //
 // The "no named planning list" negative is carried by
-// three facts asserted together: the hand-off line itself
-// (which states no applications are listed), exactly one
-// link in the section (the register search), and no
-// application count anywhere in the section's text.
+// the facts asserted together: on the hand-off homes,
+// the hand-off line itself (which states no
+// applications are listed), exactly one link in the
+// section (the register search), and no application
+// count anywhere in the section's text; on Exeter, the
+// filed headline plus the single borough link — the
+// free page names no application.
 //
 // T-WEB map (M7.15 citation tidy):
 //   No T-WEB row — the three parameterised specs
 //   discharge M7.9's adopted E2E paragraph (the planning
-//   hand-off, brownfield and built-up headlines on the
+//   hand-off on the non-London homes, the filed answer
+//   on Exeter, brownfield and built-up headlines on the
 //   golden homes).
 
 const GOV_UK_REGISTER_SEARCH = "https://www.gov.uk/search-register-planning-decisions";
+
+// The filed answer's link (BUG-501): the borough register
+// search page, not the GOV.UK search — Newham has no
+// constructible per-record deep link from a reference
+// alone, so the borough search page is the link.
+const NEWHAM_REGISTER_SEARCH =
+  "https://pa.newham.gov.uk/online-applications/search.do?action=simple&searchType=Application";
 
 const COMPOSED_LEAD =
   /About £[\d,.]+ a month: council tax £[\d,.]+ a month \(Band D average, £[\d,.]+ a year\) \+ EPC estimated energy about £[\d,.]+ a month \(£[\d,.]+ a year\)\. Mortgage not included\./;
@@ -86,6 +101,12 @@ interface GoldenHome {
   // of a golden home.
   brownfieldLine: string;
   builtUpLine: string;
+  // Exeter is a London home: the seeded fixture files the
+  // London planning answer for it (D14, Phase 1, BUG-501),
+  // so its planning assertions are the filed form, not the
+  // hand-off. The counts are the FIXTURE's own (44
+  // proposals, 7 refused) — never the live load's 46/8.
+  filedPlanning?: boolean;
 }
 
 const GOLDEN_HOMES: GoldenHome[] = [
@@ -104,6 +125,7 @@ const GOLDEN_HOMES: GoldenHome[] = [
     council: "Newham",
     brownfieldLine: "226 recorded brownfield sites within 5 miles of the postcode point",
     builtUpLine: "Inside the Newham built-up area",
+    filedPlanning: true,
   },
   {
     label: "Minerva KT17 1FH",
@@ -118,7 +140,9 @@ const GOLDEN_HOMES: GoldenHome[] = [
 test.describe("M7.9 headlines — regression", () => {
   for (const home of GOLDEN_HOMES) {
     test(
-      `${home.label}: the planning hand-off, brownfield and built-up headlines render as served; the negatives hold`,
+      home.filedPlanning
+        ? `${home.label}: the filed planning answer, brownfield and built-up headlines render as served; the negatives hold`
+        : `${home.label}: the planning hand-off, brownfield and built-up headlines render as served; the negatives hold`,
       { tag: "@regression" },
       async ({ page }) => {
         await searchFromHome(page, home.postcode);
@@ -127,30 +151,54 @@ test.describe("M7.9 headlines — regression", () => {
 
         const planning = page.locator('[data-section="planning-protection"]');
 
-        // The D31 hand-off, as served: the council named,
-        // its planning register named, the GOV.UK register
-        // search link — never a count, never a named list.
-        await expect(planning).toContainText(
-          `Planning applications for this area are published on the planning register kept by ${home.council} — we do not hold a copy, so no applications are listed here; the link below takes you to the official search, where you enter the postcode`,
-        );
-        // HCR-09 (BUG-153): this page's link label is the
-        // sample's — "Check planning applications near
-        // this home". The bundle label ("Search the
-        // register of planning decisions (GOV.UK)") is
-        // the report's; the free page overrides it here.
-        // Expect the served label, not the bundle's
-        // (BUG-438: the bundle name never matches this
-        // page — it was masked while :134 failed).
-        const registerLink = planning.getByRole("link", {
-          name: "Check planning applications near this home",
-        });
-        await expect(registerLink).toHaveAttribute("href", GOV_UK_REGISTER_SEARCH);
-        // The register search is the section's only link —
-        // a named list of applications would render here.
-        await expect(planning.locator("a")).toHaveCount(1);
-        // No planning-application count anywhere in the
-        // section's text.
-        await expect(planning).not.toContainText(/\d+\s+(?:planning\s+)?applications/i);
+        if (home.filedPlanning) {
+          // The filed London answer (D14, Phase 1, BUG-501),
+          // as served from the seeded fixture: the proposal
+          // count, the home's own-history sentence, and the
+          // borough register search link. The counts are
+          // the FIXTURE's own — 44 proposals, 7 refused —
+          // never the live load's 46/8; do not re-pull the
+          // fixture to match live.
+          await expect(planning).toContainText("Planning applications nearby");
+          await expect(planning).toContainText(
+            "44 proposals within 0.31 miles of this home in the last 3 years.",
+          );
+          await expect(planning).toContainText(
+            "No applications for this home itself in the last 3 years.",
+          );
+          const registerLink = planning.getByRole("link", {
+            name: "Check planning applications near this home",
+          });
+          await expect(registerLink).toHaveAttribute("href", NEWHAM_REGISTER_SEARCH);
+          // The borough register search is the section's
+          // only link — the free page names no application.
+          await expect(planning.locator("a")).toHaveCount(1);
+        } else {
+          // The D31 hand-off, as served: the council named,
+          // its planning register named, the GOV.UK register
+          // search link — never a count, never a named list.
+          await expect(planning).toContainText(
+            `Planning applications for this area are published on the planning register kept by ${home.council} — we do not hold a copy, so no applications are listed here; the link below takes you to the official search, where you enter the postcode`,
+          );
+          // HCR-09 (BUG-153): this page's link label is the
+          // sample's — "Check planning applications near
+          // this home". The bundle label ("Search the
+          // register of planning decisions (GOV.UK)") is
+          // the report's; the free page overrides it here.
+          // Expect the served label, not the bundle's
+          // (BUG-438: the bundle name never matches this
+          // page — it was masked while :134 failed).
+          const registerLink = planning.getByRole("link", {
+            name: "Check planning applications near this home",
+          });
+          await expect(registerLink).toHaveAttribute("href", GOV_UK_REGISTER_SEARCH);
+          // The register search is the section's only link —
+          // a named list of applications would render here.
+          await expect(planning.locator("a")).toHaveCount(1);
+          // No planning-application count anywhere in the
+          // section's text.
+          await expect(planning).not.toContainText(/\d+\s+(?:planning\s+)?applications/i);
+        }
 
         // The brownfield headline in its served short form
         // and the built-up-area line, as served.
