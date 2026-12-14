@@ -6,8 +6,11 @@ import type {
   CensusSection,
   CensusTableServed,
   CompanyTitleServed,
+  PlanningApplicationsSection,
+  PlanningLondonRow,
   ServedCertificate,
 } from "./area-bundle";
+import { PLANNING_LONDON_RADIUS_MILES } from "./area-bundle";
 import {
   MORTGAGE_DEFAULT_DEPOSIT_PCT,
   MORTGAGE_DEFAULT_RATE_PCT,
@@ -284,6 +287,11 @@ export interface ReportRow {
   // (a school's destinations block, a surgery's CQC
   // rating line).
   extra: string[];
+  // The row's own link (the London planning rows'
+  // borough register link): the renderer prints it under
+  // the row as a link, opening in a new tab like every
+  // lineLink. Absent where the row carries no link.
+  link?: { label: string; href: string };
   // The row's facts as a bullet list under it (BUG-070:
   // a school's destinations and sixth-form facts print
   // as bullets, not as a stack of look-alike lines).
@@ -3464,6 +3472,242 @@ export function epcChartBlock(band: string, score: number): ReportBlock {
   };
 }
 
+// ------------------------------------------------------------------
+// Planning applications, filed (D14, Phase 1, London)
+// ------------------------------------------------------------------
+
+// The filed circle's radius as the report words it —
+// "0.31 miles", two decimals, the founder's ruling.
+const PLANNING_RADIUS_LABEL = `${PLANNING_LONDON_RADIUS_MILES.toFixed(2)} miles`;
+
+// The nearby groups (R4), in the sample's order:
+// proposals first, then condition discharges,
+// amendments, telecoms, tree works. Proposals show
+// the top 10, the rest the top 5, each with its
+// remainder count line.
+const PLANNING_GROUP_DEFS: {
+  category: PlanningLondonRow["category"];
+  title: string;
+  intro: string | null;
+  singular: string;
+  plural: string;
+  cap: number;
+}[] = [
+  {
+    category: "proposal",
+    title: "Proposals",
+    intro: null,
+    singular: "proposal",
+    plural: "proposals",
+    cap: 10,
+  },
+  {
+    category: "conditions",
+    title: "Condition discharges",
+    intro:
+      "Details the council asked for as part of an existing permission, signed off one by one.",
+    singular: "condition discharge",
+    plural: "condition discharges",
+    cap: 5,
+  },
+  {
+    category: "amendments",
+    title: "Amendments",
+    intro: "Small changes to an existing permission.",
+    singular: "amendment",
+    plural: "amendments",
+    cap: 5,
+  },
+  {
+    category: "telecoms",
+    title: "Telecoms",
+    intro: "Phone masts and network equipment.",
+    singular: "telecoms application",
+    plural: "telecoms applications",
+    cap: 5,
+  },
+  {
+    category: "trees",
+    title: "Tree works",
+    intro: null,
+    singular: "tree work",
+    plural: "tree works",
+    cap: 5,
+  },
+];
+
+function planningRowLabel(row: PlanningLondonRow): string {
+  const site = [row.siteNumber, row.street]
+    .filter((part): part is string => Boolean(part))
+    .join(" ");
+  return site ? `${site} — ${row.reference}` : row.reference;
+}
+
+function planningRowDecisionLine(row: PlanningLondonRow): string {
+  const parts: string[] = [];
+  if (row.decisionNorm) parts.push(row.decisionNorm);
+  if (row.validDate) parts.push(`Applied ${formatFiledDate(row.validDate)}`);
+  parts.push(row.decisionDate ? `Decided ${formatFiledDate(row.decisionDate)}` : "No decision yet");
+  return parts.join(" · ");
+}
+
+function planningReportRow(row: PlanningLondonRow, s106Keys: Set<string>): ReportRow {
+  const key = row.uprn ?? row.siteKey;
+  return {
+    name: planningRowLabel(row),
+    detail: row.description,
+    tag: key !== null && s106Keys.has(key) ? "Section 106" : null,
+    dist: `${row.distanceMiles.toFixed(2)} mi`,
+    distBand: distanceBand("concern", row.distanceMiles),
+    extra: [planningRowDecisionLine(row)],
+    link: row.sourceUrl
+      ? { label: "View the council's record for this application", href: row.sourceUrl }
+      : row.registerSearchUrl
+        ? { label: `View on ${row.borough}'s planning register`, href: row.registerSearchUrl }
+        : undefined,
+  };
+}
+
+function planningLeadLine(allRows: PlanningLondonRow[]): string {
+  const counts = PLANNING_GROUP_DEFS.map((def) => ({
+    def,
+    n: allRows.filter((row) => row.category === def.category).length,
+  }));
+  const present = counts.filter((c) => c.n > 0);
+  if (present.length === 0)
+    return `No planning applications within ${PLANNING_RADIUS_LABEL} of this home in the last 3 years.`;
+  const parts = present.map((c) => `${c.n} ${c.n === 1 ? c.def.singular : c.def.plural}`);
+  const joined =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  const treesZero = counts.find((c) => c.def.category === "trees")?.n === 0;
+  return `${joined} within ${PLANNING_RADIUS_LABEL} of this home in the last 3 years.${treesZero ? " No tree works." : ""}`;
+}
+
+function planningFiledBlocks(planning: PlanningApplicationsSection): ReportBlock[] {
+  const blocks: ReportBlock[] = [];
+  const ownHistory = planning.ownHistory ?? [];
+  const nearby = planning.nearby ?? [];
+  const allRows = [...ownHistory, ...nearby];
+  // The S106 join (R2): an S106 deed tags its proposal's
+  // line, keyed on UPRN with the site key as fallback.
+  // S106 rows themselves are never listed as rows.
+  const s106Keys = new Set<string>();
+  for (const row of allRows) {
+    if (row.category !== "s106") continue;
+    const key = row.uprn ?? row.siteKey;
+    if (key !== null) s106Keys.add(key);
+  }
+
+  blocks.push({ type: "line", text: sentenceLine(planningLeadLine(allRows)) });
+
+  // This home itself — complete and ungrouped (R4).
+  blocks.push({ type: "sub3", text: "This home itself" });
+  if (planning.ownChecked === false) {
+    blocks.push({
+      type: "rows",
+      rows: [
+        {
+          name: "This home's own planning history couldn't be checked",
+          detail:
+            "No energy certificate gave this home's UPRN and no exact address match was found, so its own applications could not be separated from the nearby list below — they are in it, unmarked.",
+          tag: null,
+          dist: null,
+          extra: [],
+        },
+      ],
+    });
+  } else if (ownHistory.length === 0) {
+    blocks.push({
+      type: "rows",
+      rows: [
+        {
+          name: "No applications for this home",
+          detail:
+            "No planning applications for this home itself in the last 3 years. The check looked up this home's own records and found none — that is an answer, not a gap in the data.",
+          tag: "Clear",
+          dist: null,
+          extra: [],
+        },
+      ],
+    });
+  } else {
+    blocks.push({
+      type: "rows",
+      rows: ownHistory.map((row) => planningReportRow(row, s106Keys)),
+    });
+  }
+
+  // The nearby groups (R4): nearest first, proposals
+  // top 10, the rest top 5, each with its remainder
+  // count line. Existing-use rows are omitted from the
+  // nearby lists (R2) — on the home itself they show in
+  // own-history above — and S106 rows never list, they
+  // only tag.
+  for (const def of PLANNING_GROUP_DEFS) {
+    const groupRows = nearby.filter((row) => row.category === def.category);
+    blocks.push({ type: "sub3", text: def.title });
+    if (def.intro) blocks.push({ type: "note", text: def.intro });
+    if (groupRows.length === 0) {
+      blocks.push({
+        type: "rows",
+        rows: [
+          {
+            name: def.title,
+            detail: `No ${def.plural} within ${PLANNING_RADIUS_LABEL} of this home in the last 3 years.`,
+            tag: "Clear",
+            dist: null,
+            extra: [],
+          },
+        ],
+      });
+      continue;
+    }
+    blocks.push({
+      type: "rows",
+      rows: groupRows.slice(0, def.cap).map((row) => planningReportRow(row, s106Keys)),
+    });
+    const remainder = groupRows.length - def.cap;
+    if (remainder > 0)
+      blocks.push({
+        type: "line",
+        text: sentenceLine(
+          `${remainder} more ${remainder === 1 ? def.singular : def.plural} within ${PLANNING_RADIUS_LABEL} in the last 3 years`,
+        ),
+      });
+    if (def.category === "proposal" && (planning.refusedProposals ?? 0) > 0)
+      blocks.push({
+        type: "line",
+        text: sentenceLine(
+          `${planning.refusedProposals} of the ${planning.proposalCount} proposals were refused. A refusal is not final — the applicant may appeal or re-apply. Appeals themselves are not listed`,
+        ),
+      });
+  }
+
+  // The footnotes. Existing-use certificates are never
+  // listed (R2 — the draft's pre-application clause is
+  // stale now PREHH is included as a proposal). Where a
+  // shown row links only to the borough search page, the
+  // register note names the nearest row's borough — the
+  // borough the home sits in, in the common case.
+  blocks.push({
+    type: "note",
+    text: "Existing-use certificates are not listed here. An existing-use certificate confirms a use that is already lawful.",
+  });
+  const shownRows = [
+    ...ownHistory,
+    ...PLANNING_GROUP_DEFS.flatMap((def) =>
+      nearby.filter((row) => row.category === def.category).slice(0, def.cap),
+    ),
+  ];
+  const homeBorough = allRows[0]?.borough ?? null;
+  if (homeBorough !== null && shownRows.some((row) => row.sourceUrl === null))
+    blocks.push({
+      type: "note",
+      text: `Where the Datahub carries no per-record link, the row goes to ${homeBorough}'s planning register search page instead — enter the reference there to open the council's own record.`,
+    });
+  return blocks;
+}
+
 function section7(input: ReportInput): ReportSectionView {
   const blocks: ReportBlock[] = [];
   const sections = areaSections(input);
@@ -4057,17 +4301,23 @@ function section7(input: ReportInput): ReportSectionView {
   // land (BUG-125): the block moved here from Section 6
   // so the two planning blocks stand together, each
   // with its distinguisher — proposals asked for,
-  // against designations already in force.
+  // against designations already in force. Filed (D14,
+  // Phase 1, London) the block renders the filed answer
+  // instead: own history first, then the nearby groups.
   const planning = sections.planningApplications;
   blocks.push({ type: "sub", text: "Planning applications" });
-  blocks.push({ type: "line", text: sentenceLine(planning.line) });
-  if (planning.link)
-    blocks.push({
-      type: "lineLink",
-      text: "",
-      label: planning.link.label,
-      href: planning.link.url,
-    });
+  if (planning.state === "filed") {
+    blocks.push(...planningFiledBlocks(planning));
+  } else {
+    blocks.push({ type: "line", text: sentenceLine(planning.line) });
+    if (planning.link)
+      blocks.push({
+        type: "lineLink",
+        text: "",
+        label: planning.link.label,
+        href: planning.link.url,
+      });
+  }
   blocks.push({
     type: "note",
     text: "Planning applications are proposals other people have made to the council near this home — things asked for, not yet decided or built.",

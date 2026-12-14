@@ -104,6 +104,13 @@ function Block({ block }: { block: ReportBlock }) {
                     {line}
                   </div>
                 ))}
+                {row.link ? (
+                  <div className="rpt-detail">
+                    <a href={row.link.href} target="_blank" rel="noopener">
+                      {row.link.label}
+                    </a>
+                  </div>
+                ) : null}
                 {row.bullets && row.bullets.length > 0 ? (
                   <ul className="rpt-rowBullets">
                     {row.bullets.map((line) => (

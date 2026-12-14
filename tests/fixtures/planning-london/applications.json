@@ -1,0 +1,1802 @@
+[
+  {
+    "lpa_app_no": "24/01618/CLP",
+    "description": "Loft conversion with dormer and sky lights",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "29/07/2024",
+    "decision_date": "24/09/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046007809",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.022129722195215508
+    },
+    "street_name": "Brent Road",
+    "site_number": "3"
+  },
+  {
+    "lpa_app_no": "26/01147/HH",
+    "description": "Erection of single storey ground floor rear and side extension.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "04/06/2026",
+    "decision_date": "21/09/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046007808",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.022129722195215508
+    },
+    "street_name": "Brent Road",
+    "site_number": "2"
+  },
+  {
+    "lpa_app_no": "26/00653/CLP",
+    "description": "3 South Molton Road  Canning Town Newham E16 1PE",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "20/03/2026",
+    "decision_date": "13/05/2026",
+    "lpa_name": "Newham",
+    "uprn": 46068169,
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02231737959730341
+    },
+    "street_name": "South Molton Road",
+    "site_number": 3
+  },
+  {
+    "lpa_app_no": "26/00681/HH",
+    "description": "Retrospective application for the erection of single storey rear and side extension (amended description).",
+    "application_type_full": "Householder planning permission",
+    "decision": "Withdrawn",
+    "status": "Withdrawn",
+    "valid_date": "02/04/2026",
+    "decision_date": "22/06/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046068185",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.022360685151631386
+    },
+    "street_name": "South Molton Road",
+    "site_number": "22"
+  },
+  {
+    "lpa_app_no": "26/00982/CLP",
+    "description": "Application for a lawful development certificate (proposed) for a loft conversion and a rear dormer with 3x front facing roof lights.",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "05/05/2026",
+    "decision_date": "30/06/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046058393",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.022418425890735356
+    },
+    "street_name": "Plymouth Road",
+    "site_number": "2"
+  },
+  {
+    "lpa_app_no": "26/00316/TEL",
+    "description": "Notification under Regulation 5 of the Electronic Communications Code Regulations 2003 to Utilise Permitted Development Rights for the replacement of 3 no. antennas and associated development thereto.",
+    "application_type_full": null,
+    "decision": "No Objection to Proposal (OBS only)",
+    "status": "No Objection to Proposal (OBS only)",
+    "valid_date": "29/01/2026",
+    "decision_date": "25/02/2026",
+    "lpa_name": "Newham",
+    "uprn": "010094883967",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02262051847759925
+    },
+    "street_name": "Ashburton Road",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/02582/PREHH",
+    "description": "Prior notification application for the construction of a single storey rear/ side extension. The details submitted are as follows: \rThe proposed extension will extend beyond the rear wall by 4.00m \rThe maximum height of the proposed extension from the natural ground level is 3.00m \rThe height at eaves level of the proposed extension measured from the natural ground level is 2.80m",
+    "application_type_full": null,
+    "decision": "Not Required",
+    "status": null,
+    "valid_date": "19/12/2024",
+    "decision_date": "23/01/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046088540",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.023226796238190937
+    },
+    "street_name": "Butchers Road",
+    "site_number": "51"
+  },
+  {
+    "lpa_app_no": "26/00435/PREHH",
+    "description": "Prior notification application for the construction of a single-storey ground floor rear extension. The details submitted are as follows:\rThe proposed extension will extend beyond the rear wall by 4.00m \rThe maximum height of the proposed extension from the natural ground level is 3.40m \rThe height at eaves level of the proposed extension measured from the natural ground level is 2.70m",
+    "application_type_full": "Prior Approval: Larger Home Extension",
+    "decision": "Not Required",
+    "status": null,
+    "valid_date": "02/03/2026",
+    "decision_date": "10/04/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046013115",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02335671290117487
+    },
+    "street_name": "Charford Road",
+    "site_number": "61"
+  },
+  {
+    "lpa_app_no": "25/02850/FUL",
+    "description": "Change of use of the existing B2/B8 industrial unit to a cat homing facility (Sui Generis), together with the installation of external plant within a fenced enclosure to the front elevation. Alterations to the front and side elevations, consisting the insertion of a door, removal of an existing window, and the installation of an extraction flue and duct to the roof. (AMENDED DESCRIPTION)",
+    "application_type_full": "Full planning permission",
+    "decision": null,
+    "status": "Application Under Consideration",
+    "valid_date": "07/01/2026",
+    "decision_date": null,
+    "lpa_name": "Newham",
+    "uprn": "000046250549",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02345775919460682
+    },
+    "street_name": "Butchers Road",
+    "site_number": "41"
+  },
+  {
+    "lpa_app_no": "24/01633/FUL",
+    "description": "Erection of rear dormer roof extension and 2x front roof lights.",
+    "application_type_full": "Full planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "05/11/2024",
+    "decision_date": "16/01/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046025991",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.023674286966246707
+    },
+    "street_name": "Fife Road",
+    "site_number": "62"
+  },
+  {
+    "lpa_app_no": "26/02258/CLP",
+    "description": "Application for a lawful development certificate (proposed) for use of part of house as Private Hire Operator.",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": null,
+    "status": "Application Under Consideration",
+    "valid_date": "26/10/2026",
+    "decision_date": null,
+    "lpa_name": "Newham",
+    "uprn": "000046092423",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.024237259172510413
+    },
+    "street_name": "Russell Road",
+    "site_number": "45"
+  },
+  {
+    "lpa_app_no": "24/01798/HH",
+    "description": "Erection of Ground and first floor rear extension.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "23/08/2024",
+    "decision_date": "08/10/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046023550",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.024497092498478278
+    },
+    "street_name": "Edwin Street",
+    "site_number": "8"
+  },
+  {
+    "lpa_app_no": "24/01230/HH",
+    "description": "Conversion of garage to provide habitable living space for the dwelling house with amendments to front elevation and erection of single storey rear extension.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "10/06/2024",
+    "decision_date": "05/08/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046023550",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.024497092498478278
+    },
+    "street_name": "Edwin Street",
+    "site_number": "8"
+  },
+  {
+    "lpa_app_no": "25/02104/FUL",
+    "description": "Replacement of existing fenestration with new UPVC fenestration.",
+    "application_type_full": "Full planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/09/2025",
+    "decision_date": "27/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046094596",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.025016759150414007
+    },
+    "street_name": "Ringlet Close",
+    "site_number": "21"
+  },
+  {
+    "lpa_app_no": "25/02096/FUL",
+    "description": "Replacement of existing fenestration with new UPVC fenestration.",
+    "application_type_full": "Full planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/09/2025",
+    "decision_date": "21/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "010097032962",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.025016759150414007
+    },
+    "street_name": "Ringlet Close",
+    "site_number": "12, 21"
+  },
+  {
+    "lpa_app_no": "24/00816/CLP",
+    "description": "Application for a lawful development certificate proposed for the erection of a single storey rear extension.",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "02/05/2024",
+    "decision_date": "15/05/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046023562",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02537763876981382
+    },
+    "street_name": "Edwin Street",
+    "site_number": "32"
+  },
+  {
+    "lpa_app_no": "24/00700/CLE",
+    "description": "Application for a Lawful Development Certificate for the existing use as Sui generis House in Multiple Occupation (HMO).",
+    "application_type_full": "Lawful development: Existing use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "02/04/2024",
+    "decision_date": "14/05/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046023562",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02537763876981382
+    },
+    "street_name": "Edwin Street",
+    "site_number": "32"
+  },
+  {
+    "lpa_app_no": "26/00725/FUL",
+    "description": "Erection of a single-storey rear extension, and the rebuilding and incorporation of the existing rear garden storage structure into the existing house in multiple occupation (HMO).",
+    "application_type_full": "Full planning permission",
+    "decision": "Refused",
+    "status": "Refused",
+    "valid_date": "31/03/2026",
+    "decision_date": "19/06/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046023562",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02537763876981382
+    },
+    "street_name": "Edwin Street",
+    "site_number": "32"
+  },
+  {
+    "lpa_app_no": "24/00500/HH",
+    "description": "Erection of single storey rear extension.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "04/03/2024",
+    "decision_date": "29/04/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046080405",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.025406509139365808
+    },
+    "street_name": "Widgeon Close",
+    "site_number": "4"
+  },
+  {
+    "lpa_app_no": "26/00008/FUL",
+    "description": "Temporary use of the site as a hand car wash and car tyre service station (Sui Generis) for a 6-year period.",
+    "application_type_full": "Full planning permission",
+    "decision": "Refused",
+    "status": "Refused",
+    "valid_date": "05/01/2026",
+    "decision_date": "28/08/2026",
+    "lpa_name": "Newham",
+    "uprn": "010008994570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.025464249878469777
+    },
+    "street_name": "Freemasons Road",
+    "site_number": "117, 125"
+  },
+  {
+    "lpa_app_no": "26/02482/FUL",
+    "description": "We submitted a full planning application for temporally planning permission for six (6) years for hand car wash valeting along with appropriate plans/details and support documents for proposed hand car wash valeting the existing site is recognising as ‘sui generis.\n\nThe sites consist of proposed temporally hand car wash valeting (see proposed plans for further details).\n\nProposed access to the site from the main Freemason Road - Canning Town – London E16 3PH and exist though Russell Road - Canning Town London E16 3PH for proposed temporally hand car wash valeting (see proposed plans for your attention).\n\nThe proposed hand car wash and valeting service will clean and valet a vehicle in approximately 10 to 15 minutes, depending on the size of the car.\n\nWe proposed one car park and six bicycle stands on the right-hand side for staff use (please refer to the attached plans).\n",
+    "application_type_full": "Full planning permission",
+    "decision": null,
+    "status": "Application Under Consideration",
+    "valid_date": "02/12/2026",
+    "decision_date": null,
+    "lpa_name": "Newham",
+    "uprn": 10008994570,
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.025464249878469777
+    },
+    "street_name": "Freemasons Road",
+    "site_number": "117, 125"
+  },
+  {
+    "lpa_app_no": "23/02804/FUL",
+    "description": "Proposed five-storey residential building (Use Class C3) accommodating 1no. 2 bedroom units and 2no. three bedroom units.",
+    "application_type_full": "Full planning permission",
+    "decision": null,
+    "status": "Application Under Consideration",
+    "valid_date": "08/05/2024",
+    "decision_date": null,
+    "lpa_name": "Newham",
+    "uprn": "010096300774",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02553642580234974
+    },
+    "street_name": "Freemasons Road",
+    "site_number": "117"
+  },
+  {
+    "lpa_app_no": "25/01827/AOD",
+    "description": "HQ4 C25",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/08/2025",
+    "decision_date": "26/09/2025",
+    "lpa_name": "Newham",
+    "uprn": "010023998173",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02588287023697356
+    },
+    "street_name": "Canning Town",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/01833/AOD",
+    "description": "HQ4 - B6, B13, B19 (VI) & C20",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/08/2025",
+    "decision_date": "06/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "010023998173",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02588287023697356
+    },
+    "street_name": "Canning Town",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00781/PREHH",
+    "description": "Prior notification application for the construction of a single storey rear extension. The details submitted are as follows: \rThe proposed extension will extend beyond the rear wall by 6.00m \rThe maximum height of the proposed extension from the natural ground level is 2.90m \rThe height at eaves level of the proposed extension measured from the natural ground level is 2.80m\r",
+    "application_type_full": null,
+    "decision": "Not Required",
+    "status": null,
+    "valid_date": "17/04/2024",
+    "decision_date": "24/05/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046064438",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02595504616085352
+    },
+    "street_name": "Scoulding Road",
+    "site_number": "14"
+  },
+  {
+    "lpa_app_no": "24/00783/CLP",
+    "description": "Application for a lawful development certificate for the proposed front porch.",
+    "application_type_full": null,
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "02/04/2024",
+    "decision_date": "28/05/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046064438",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02595504616085352
+    },
+    "street_name": "Scoulding Road",
+    "site_number": "14"
+  },
+  {
+    "lpa_app_no": "25/01826/CLP",
+    "description": "2124-14 Scoulding Rd London E16 1NT",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "04/09/2025",
+    "decision_date": "10/09/2025",
+    "lpa_name": "Newham",
+    "uprn": 46064438,
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02595504616085352
+    },
+    "street_name": "Scoulding Road",
+    "site_number": 14
+  },
+  {
+    "lpa_app_no": "25/01692/NONMAT",
+    "description": "Vincent Street Newham NMA",
+    "application_type_full": "Non-Material Amendment",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "01/08/2025",
+    "decision_date": "17/10/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02595504616085352
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/01455/AOD",
+    "description": "Vincent St - Condition 15",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "07/07/2025",
+    "decision_date": "11/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026186009117269402
+    },
+    "street_name": "Canning Town",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/01622/AOD",
+    "description": "Vincent St - Condition 21",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "25/07/2025",
+    "decision_date": "13/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026186009117269402
+    },
+    "street_name": "Canning Town",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/00662/AOD",
+    "description": "Vincent St - Condition 33",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "23/03/2026",
+    "decision_date": "08/04/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026186009117269402
+    },
+    "street_name": "Canning Town",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/01454/AOD",
+    "description": "Vincent St - Condition 14 resubmission",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "03/07/2025",
+    "decision_date": "03/10/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026186009117269402
+    },
+    "street_name": "Canning Town",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/01453/AOD",
+    "description": "Vincent St - Condition 13 resubmission",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "03/07/2025",
+    "decision_date": "30/09/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026186009117269402
+    },
+    "street_name": "Canning Town",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/02838/AOD",
+    "description": "Vincent Street - Condition 24",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "16/12/2025",
+    "decision_date": "08/05/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026186009117269402
+    },
+    "street_name": "Canning Town",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00846/AOD",
+    "description": "Approval of details pursuant to Condition 17 (Refuse Storage and Collection) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "23/04/2024",
+    "decision_date": "21/06/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/02600/AOD",
+    "description": "Approval of details pursuant to Condition 29 (Electric Charging Points) and Condition 30 (Car Parking Spaces and Management Plan) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "18/12/2024",
+    "decision_date": "06/02/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00487/NONMAT",
+    "description": "Non-material amendment to planning consent ref: 22/02615/LA3 dated 10th March 2023, comprising key design changes responding to buildability, building performance, and emerging fire regulations.",
+    "application_type_full": "Non-Material Amendment",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "01/03/2024",
+    "decision_date": "21/03/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01372/AOD",
+    "description": "Approval of details pursuant to Condition 14 (Soft Landscaping) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Withdrawn",
+    "status": "Withdrawn",
+    "valid_date": "25/06/2024",
+    "decision_date": "17/12/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00981/AOD",
+    "description": "Approval of details pursuant to Condition 9 Part A (Secured by Design) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "09/05/2024",
+    "decision_date": "06/09/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01834/AOD",
+    "description": "Approval of details pursuant to Condition 16 (Cycle Parking) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.\r",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "29/08/2024",
+    "decision_date": "25/10/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00315/AOD",
+    "description": "Approval of details pursuant to Condition 7 (Sustainable Drainage) attached to Planning Consent 22/02615/LA3 dated 10th March 2023, partial discharge of parts a, b and c only",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "09/02/2024",
+    "decision_date": "07/05/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00720/AOD",
+    "description": "Approval of details pursuant to Condition 10 Part B (Noise) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "05/04/2024",
+    "decision_date": "04/06/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/02614/AOD",
+    "description": "Approval of details pursuant to Condition 28 (Delivery and Servicing Plan) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "19/12/2024",
+    "decision_date": "04/02/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01060/AOD",
+    "description": "Approval of details pursuant to Condition 13 (Hard Landscaping) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Withdrawn",
+    "status": "Withdrawn",
+    "valid_date": "20/05/2024",
+    "decision_date": "17/12/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01172/AOD",
+    "description": "Approval of details pursuant to Condition 11 (Material Samples) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "03/06/2024",
+    "decision_date": "11/10/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01374/NONMAT",
+    "description": "Non-material amendment to planning consent ref: 22/02615/LA3 dated 10th March 2023 to amend Condition 35 to note the updated FRA addendum report. \r",
+    "application_type_full": "Non-Material Amendment",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "25/06/2024",
+    "decision_date": "02/09/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/02364/NONMAT",
+    "description": "Non-material amendment to planning consent ref: 22/02615/LA3 dated 10th March 2023, comprising amendment to BREEAM trigger within Condition 32 (BREEAM).",
+    "application_type_full": "Non-Material Amendment",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "14/11/2024",
+    "decision_date": "17/12/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01721/AOD",
+    "description": "Approval of details pursuant to Condition 26 (External Lighting) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "13/08/2024",
+    "decision_date": "29/10/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/02601/AOD",
+    "description": "Approval of details pursuant to Condition 10 (Noise) Part B attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "18/12/2024",
+    "decision_date": "31/01/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/02599/AOD",
+    "description": "Approval of details pursuant to Condition 27 (Travel Plan ) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "18/12/2024",
+    "decision_date": "27/01/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01373/AOD",
+    "description": "Approval of details pursuant to Condition 12 (Detailed Drawings) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "25/06/2024",
+    "decision_date": "18/10/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00316/AOD",
+    "description": "Approval of details pursuant to Condition 8 (Cranes) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "09/02/2024",
+    "decision_date": "30/04/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/02146/AOD",
+    "description": "Approval of details pursuant to Condition 31 (Energy - Carbon Emissions Reduction) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Withdrawn",
+    "status": "Withdrawn",
+    "valid_date": "15/10/2024",
+    "decision_date": "17/12/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00853/S106",
+    "description": "Submission of details pursuant to Clause 11.6a (Implementation), paragraphs 1.1a (Education), 1.3a (Employment Skills), 1.4a (Carbon Offset) and 1.5a (Local Jobs), Part 1 and paragraph 1.2.1 (Inception meeting), Part 3 of Schedule 4 of Deed of planning obligations dated 10 March 2023 (planning reference 22/02615/LA3).",
+    "application_type_full": null,
+    "decision": "Closed",
+    "status": "Closed",
+    "valid_date": "26/02/2024",
+    "decision_date": "30/04/2024",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/02166/AOD",
+    "description": "Approval of details pursuant to Condition 23 (Biodiverse Green Roofs and Maintenance Scheme) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/09/2025",
+    "decision_date": "21/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/02167/AOD",
+    "description": "Approval of details pursuant to Condition 22 (Landscaping and Public Realm Management and Maintenance Scheme) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/09/2025",
+    "decision_date": "24/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/00904/AOD",
+    "description": "Approval of details pursuant to Condition 31 (Energy - Carbon Emissions Reduction) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "29/04/2025",
+    "decision_date": "28/01/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/00429/AOD",
+    "description": "Approval of details pursuant to Condition 20 (Sound Insulation) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "23/02/2026",
+    "decision_date": "21/04/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/00238/AOD",
+    "description": "Approval of details pursuant to Condition 34 (Glazing, Ventilation and Cooling Mitigation) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "03/02/2026",
+    "decision_date": "24/02/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/00128/AOD",
+    "description": "Approval of details pursuant to Condition 10 (Noise) relating to Part A attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "20/01/2026",
+    "decision_date": "27/02/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/00237/AOD",
+    "description": "Approval of details pursuant to Condition 25 (Details of Photovoltaic Panels) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "03/02/2026",
+    "decision_date": "10/03/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/00890/AOD",
+    "description": "Approval of details pursuant to Condition 7 (Sustainable Drainage) relating to parts d and e attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "23/04/2026",
+    "decision_date": "18/06/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/01331/NONMAT",
+    "description": "Non-material amendment to planning consent ref. 22/02615/LA3, dated 10 March 2023, comprising the introduction of four additional louvres in place of the approved glazed panels, with a corresponding amendment to Condition 2.",
+    "application_type_full": "Non-Material Amendment",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "17/06/2026",
+    "decision_date": "21/07/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/01835/AOD",
+    "description": "Approval of details pursuant to Condition 27 (Travel Plan) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "19/08/2026",
+    "decision_date": "23/10/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/00584/AOD",
+    "description": "Approval of details pursuant to Condition 19 (Offsite Water Infrastructure (Thames Water Authority)) attached to Planning Consent 22/02615/LA3 dated 10th March 2023.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "10/03/2026",
+    "decision_date": "06/11/2026",
+    "lpa_name": "Newham",
+    "uprn": "010093131570",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026200444302045395
+    },
+    "street_name": "Vincent Street",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/01806/S106",
+    "description": "Submission of details pursuant to clause 13.6a (notification of implementation) of Deed of planning obligations dated 15 January 2025 (planning permission 21/02845/FUL)",
+    "application_type_full": null,
+    "decision": null,
+    "status": "Application Under Consideration",
+    "valid_date": "23/07/2025",
+    "decision_date": null,
+    "lpa_name": "Newham",
+    "uprn": "010008994946",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026532453551893223
+    },
+    "street_name": "Beckton Road",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/00820/CLP",
+    "description": "Lawful Development Certificate for the (proposed) erection of a main roof rear dormer extension with three front roof lights",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/04/2024",
+    "decision_date": "14/06/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046023286",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026546888736669216
+    },
+    "street_name": "Eclipse Road",
+    "site_number": "5"
+  },
+  {
+    "lpa_app_no": "25/02875/CLP",
+    "description": "Application for a lawful development certificate (proposed) for the erection of ground floor side and rear extension.",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "18/12/2025",
+    "decision_date": "11/02/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046001293",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026590194290997193
+    },
+    "street_name": "Alexandra Street",
+    "site_number": "56"
+  },
+  {
+    "lpa_app_no": "26/00454/AOD",
+    "description": "Beckton Conditions 2 - 6 - 7",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "25/02/2026",
+    "decision_date": "21/04/2026",
+    "lpa_name": "Newham",
+    "uprn": 10095720907,
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026662370214877155
+    },
+    "street_name": "Beckton Road",
+    "site_number": 45
+  },
+  {
+    "lpa_app_no": "26/00720/AOD",
+    "description": "Beckton - Condition 4 - Resubmission",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "30/03/2026",
+    "decision_date": "12/06/2026",
+    "lpa_name": "Newham",
+    "uprn": 10095720907,
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026662370214877155
+    },
+    "street_name": "Beckton Road",
+    "site_number": 45
+  },
+  {
+    "lpa_app_no": "25/02414/AOD",
+    "description": "Approval of details pursuant to Condition 4 (Environmental Noise - Residential) attached to Planning Consent 21/02845/FUL dated 15th January 2025.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Refused",
+    "status": "Refused",
+    "valid_date": "23/10/2025",
+    "decision_date": "16/12/2025",
+    "lpa_name": "Newham",
+    "uprn": "010008994946",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026720110953981125
+    },
+    "street_name": "Beckton Road",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/01624/AOD",
+    "description": "Approval of details pursuant to Condition 7 (Cycle Parking) attached to Planning Consent 21/02845/FUL dated 15th January 2025.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "24/07/2026",
+    "decision_date": "13/10/2026",
+    "lpa_name": "Newham",
+    "uprn": "010008994946",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026720110953981125
+    },
+    "street_name": "Beckton Road",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/02117/NONMAT",
+    "description": "Non-material amendment attached to planning permission 21/02845/FUL dated 15th January 2025 - seeks minor amendments to the composition, detailing, colour and configuration of ground floor windows, including amendments to winter garden glazing and railings.",
+    "application_type_full": "Non-Material Amendment",
+    "decision": null,
+    "status": "Application Under Consideration",
+    "valid_date": "05/10/2026",
+    "decision_date": null,
+    "lpa_name": "Newham",
+    "uprn": "010008994946",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026720110953981125
+    },
+    "street_name": "Beckton Road",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/01928/AOD",
+    "description": "Approval of details pursuant to Condition 3 (Air Quality Neutral) and Condition 5 (Fire Safety) attached to Planning Consent 21/02845/FUL dated 15th January 2025.",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "03/09/2025",
+    "decision_date": "16/12/2025",
+    "lpa_name": "Newham",
+    "uprn": "010008994946",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026720110953981125
+    },
+    "street_name": "Beckton Road",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/00911/FUL",
+    "description": "Conversion of the existing garage into a 1-bedroom residential unit (Use Class C3) with associated cycle storage.",
+    "application_type_full": "Full planning permission",
+    "decision": null,
+    "status": "Application Under Consideration",
+    "valid_date": "27/04/2026",
+    "decision_date": null,
+    "lpa_name": "Newham",
+    "uprn": "010014035842",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026792286877861088
+    },
+    "street_name": "Rogers Road",
+    "site_number": "62"
+  },
+  {
+    "lpa_app_no": "24/02154/FUL",
+    "description": "Erection of single storey rear/side infill extension to Flat 1 and first floor rear/side extension and rear dormer roof extension with two front roof lights to Flat 2.",
+    "application_type_full": "Full planning permission",
+    "decision": "Refused",
+    "status": "Refused",
+    "valid_date": "16/10/2024",
+    "decision_date": "25/11/2024",
+    "lpa_name": "Newham",
+    "uprn": "010008983103",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026893333171293034
+    },
+    "street_name": "Alexandra Street",
+    "site_number": "55"
+  },
+  {
+    "lpa_app_no": "24/02666/FUL",
+    "description": "Erection of a single storey rear/side infill extension and loft conversion with erection of rear dormer roof extension and 2 front roof lights.",
+    "application_type_full": "Full planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "26/12/2024",
+    "decision_date": "17/02/2025",
+    "lpa_name": "Newham",
+    "uprn": "010008983103",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.026893333171293034
+    },
+    "street_name": "Alexandra Street",
+    "site_number": "55"
+  },
+  {
+    "lpa_app_no": "25/02516/CLE",
+    "description": "Application for a lawful development certificate existing for use as HMO (Use Class C4).",
+    "application_type_full": "Lawful development: Existing use",
+    "decision": "Approved",
+    "status": "Completed",
+    "valid_date": "10/11/2025",
+    "decision_date": "19/01/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046035955",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027023249834276966
+    },
+    "street_name": "Hayday Road",
+    "site_number": "96"
+  },
+  {
+    "lpa_app_no": "24/02052/HH",
+    "description": "Erection of single storey rear extension with two roof lights.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "07/11/2024",
+    "decision_date": "17/12/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046042081",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027254212790692848
+    },
+    "street_name": "Kerry Close",
+    "site_number": "16"
+  },
+  {
+    "lpa_app_no": "24/02394/HH",
+    "description": "Erection of a new fence to get a new side access to the rear garden and a bike store to the rear.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Refused",
+    "status": "Refused",
+    "valid_date": "21/11/2024",
+    "decision_date": "15/01/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046055783",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027369694268900787
+    },
+    "street_name": "Ozolins Way",
+    "site_number": "23"
+  },
+  {
+    "lpa_app_no": "26/00700/HH",
+    "description": "Loft conversion , replacement of rear window and general refurbishment.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "26/03/2026",
+    "decision_date": "12/06/2026",
+    "lpa_name": "Newham",
+    "uprn": 46020692,
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02744187019278075
+    },
+    "street_name": "Denmark Street",
+    "site_number": 152
+  },
+  {
+    "lpa_app_no": "24/00548/TEL",
+    "description": "The proposed installation comprises the proposed upgrade of an existing telecommunications base station installation comprising the replacement of 6 no antennas with 9 no new antennas, together with an equipment upgrade within existing cabin and ancillary development thereto on the rooftop of 119-205 Butchers Road. Top height of antennas taken to be 31.70 AGL.",
+    "application_type_full": null,
+    "decision": "No Objection to Proposal (OBS only)",
+    "status": "No Objection to Proposal (OBS only)",
+    "valid_date": "11/03/2024",
+    "decision_date": "05/04/2024",
+    "lpa_name": "Newham",
+    "uprn": "010009001758",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02749961093188472
+    },
+    "street_name": "Butchers Road",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "25/00137/TEL",
+    "description": "Notification under the Electronic Communications Code Regulations 2003 and the permitted development rights Part 16 of Schedule 2 of TCPA (GDPO 2015) (as amended) for the removal of 3x existing antennas and the addition of 6 no new antennas and 1 no new 300mm dish, together with internal upgrades to existing equipment cabin and ancillary development thereto on the rooftop.",
+    "application_type_full": null,
+    "decision": "No Objection to Proposal (OBS only)",
+    "status": "No Objection to Proposal (OBS only)",
+    "valid_date": "27/01/2025",
+    "decision_date": "10/02/2025",
+    "lpa_name": "Newham",
+    "uprn": "010009017545",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02749961093188472
+    },
+    "street_name": "Butchers Road",
+    "site_number": "119, 205"
+  },
+  {
+    "lpa_app_no": "25/00210/TEL",
+    "description": "Notification under the electronic communications code (condition and restrictions) regulations 2003 (as amended) to utilise [ermitted decelopment rights at CS_151033_30.119-205 Butchers Road, Royal Victoria Dock. London E16 1NE (NGR: E540238, N181111) The proposals contained herein constitute permitted development under Class A of Part 16. The proposal is to install electronic communications apparatus/development ancillary to radio equipment housing on behalf of Cornerstone.",
+    "application_type_full": null,
+    "decision": "Withdrawn",
+    "status": "Withdrawn",
+    "valid_date": "27/01/2025",
+    "decision_date": "04/02/2025",
+    "lpa_name": "Newham",
+    "uprn": "010009017545",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02749961093188472
+    },
+    "street_name": "Butchers Road",
+    "site_number": "119, 205"
+  },
+  {
+    "lpa_app_no": "25/00958/FUL",
+    "description": "Replacement of existing ground and first floor level windows and doors to the front side and rear elevations of Land At 3 To 11 Roland Road And 13 To 17 Gorge Close.",
+    "application_type_full": "Full planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "07/05/2025",
+    "decision_date": "09/07/2025",
+    "lpa_name": "Newham",
+    "uprn": "010097031630",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027514046116660713
+    },
+    "street_name": "Gorse Close",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01250/CLE",
+    "description": "Application for a lawful development certificate (existing) for the use of property at 148 Denmark Street as 2x self-contained flats",
+    "application_type_full": "Lawful development: Existing use",
+    "decision": "Approved",
+    "status": "Completed",
+    "valid_date": "10/06/2024",
+    "decision_date": "25/07/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046020688",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.0275429164862127
+    },
+    "street_name": "Denmark Street",
+    "site_number": "148"
+  },
+  {
+    "lpa_app_no": "25/01130/HH",
+    "description": "Erection of a single-storey front porch.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "18/06/2025",
+    "decision_date": "01/10/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046035169",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027586222040540676
+    },
+    "street_name": "Hartington Road",
+    "site_number": "27"
+  },
+  {
+    "lpa_app_no": "25/01789/PREHH",
+    "description": "This Design and Access Statement supports a Prior Approval Application for a large single-storey rear extension to the residential property at 27 Hartington Road, London E16 3NP. The proposal is made under the provisions of the Town and Country Planning (General Permitted Development) (England) Order 2015 (as amended) and seeks to confirm that the extension meets the requirements for permitted development.\n\nThe scheme proposes a rear extension projecting 4m from the original rear wall and spanning the full 6084mm width of the property, remaining entirely within the site boundaries. The extension is designed to provide an improved open-plan living and dining space, enhancing the functionality and amenity of the home.\n\nThe external envelope will comprise blockwork cavity walls finished in white K-rend render, with aluminium-framed, double-glazed folding doors opening onto the rear garden. A fibreglass flat roof incorporating a centrally positioned triple-glazed roof light will provide natural light deep into the new space.\n\nPrior to submission, the applicant engaged with adjoining neighbours, who have confirmed their support for the proposal. The design is proportionate to the host property, sympathetic to the character of the surrounding area, and will have no adverse impact on neighbouring amenity or access.",
+    "application_type_full": "Prior Approval: Larger Home Extension",
+    "decision": "Not Required",
+    "status": null,
+    "valid_date": "15/08/2025",
+    "decision_date": "24/09/2025",
+    "lpa_name": "Newham",
+    "uprn": 46035169,
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027586222040540676
+    },
+    "street_name": "Hartington Road",
+    "site_number": 27
+  },
+  {
+    "lpa_app_no": "26/01773/CLP",
+    "description": "Application for a lawful development certificate (proposed) for the erection of a loft conversion with a rear dormer.and  2x front rooflights.",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "11/08/2026",
+    "decision_date": "20/10/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046023296",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02765839796442064
+    },
+    "street_name": "Eclipse Road",
+    "site_number": "18"
+  },
+  {
+    "lpa_app_no": "25/02129/FUL",
+    "description": "Replacement of existing fenestration with new UPVC fenestration.",
+    "application_type_full": "Full planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/09/2025",
+    "decision_date": "12/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046020683",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027773879442628577
+    },
+    "street_name": "Denmark Street",
+    "site_number": "143"
+  },
+  {
+    "lpa_app_no": "24/01002/FUL",
+    "description": "Change of use from a single dwellinghouse (Use Class C3) to a house in multiple occupation (HMO) (Sui generis).",
+    "application_type_full": "Full planning permission",
+    "decision": "Refused",
+    "status": "Refused",
+    "valid_date": "13/05/2024",
+    "decision_date": "17/07/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046059740",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027817184996956554
+    },
+    "street_name": "Radland Road",
+    "site_number": "14"
+  },
+  {
+    "lpa_app_no": "25/02128/FUL",
+    "description": "Replacement of existing fenestration with new UPVC fenestration.",
+    "application_type_full": "Full planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "22/09/2025",
+    "decision_date": "12/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046020678",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027874925736060527
+    },
+    "street_name": "Denmark Street",
+    "site_number": "135"
+  },
+  {
+    "lpa_app_no": "25/00971/FUL",
+    "description": "Erection of a single-storey rear extension to an existing 3-bedroom dwellinghouse for creation of 2x two-bedroom flats.",
+    "application_type_full": "Full planning permission",
+    "decision": "Refused",
+    "status": "Refused",
+    "valid_date": "14/07/2025",
+    "decision_date": "05/09/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046051781",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.027947101659940486
+    },
+    "street_name": "Morgan Street",
+    "site_number": "2"
+  },
+  {
+    "lpa_app_no": "26/01717/FUL",
+    "description": "Erection of a single-storey ancillary garden outbuilding following the demolition of the existing buggy shelter.",
+    "application_type_full": "Full planning permission",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "31/07/2026",
+    "decision_date": "06/10/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046250557",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.028019277583820452
+    },
+    "street_name": "Sophia Road",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "26/01532/CLP",
+    "description": "Application for a Lawful Development Certificate (Proposed) for loft conversion incorporating a rear dormer and 3 front rooflights (amended description).",
+    "application_type_full": null,
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "14/07/2026",
+    "decision_date": "04/09/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046074410",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.028033712768596442
+    },
+    "street_name": "Tinto Road",
+    "site_number": "32"
+  },
+  {
+    "lpa_app_no": "26/01509/PREHH",
+    "description": "Prior notification application for the construction of a single-storey ground floor rear extension. The details submitted are as follows:\rThe proposed extension will extend beyond the rear wall by 5.00m \rThe maximum height of the proposed extension from the natural ground level is 3.00m \rThe height at eaves level of the proposed extension measured from the natural ground level is 2.90m",
+    "application_type_full": null,
+    "decision": "Not Required",
+    "status": null,
+    "valid_date": "13/07/2026",
+    "decision_date": "15/09/2026",
+    "lpa_name": "Newham",
+    "uprn": "000046074410",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.028033712768596442
+    },
+    "street_name": "Tinto Road",
+    "site_number": "32"
+  },
+  {
+    "lpa_app_no": "25/01891/AOD",
+    "description": "Land at 38 - 40 Vandome Close & 24 - 40 Freemasons Road London",
+    "application_type_full": "Approval of details reserved by a condition (discharge)",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "29/08/2025",
+    "decision_date": "25/11/2025",
+    "lpa_name": "Newham",
+    "uprn": "010096296777",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02806258313814843
+    },
+    "street_name": "Land at 38-40 and 24-40 Freemasons Road London",
+    "site_number": ""
+  },
+  {
+    "lpa_app_no": "24/01044/CLE",
+    "description": "Application for a lawful development certificate (existing) for the use of two 1 bedroom flats.",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Completed",
+    "valid_date": "28/05/2024",
+    "decision_date": "13/06/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046002867",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.02813475906202839
+    },
+    "street_name": "Avenons Road",
+    "site_number": "59"
+  },
+  {
+    "lpa_app_no": "24/02337/CLP",
+    "description": "Application for a lawful development certificate (proposed) rear dormer for loft conversion with front roof lights and associated internal alterations.",
+    "application_type_full": "Lawful development: Proposed use",
+    "decision": "Approved",
+    "status": "Approved",
+    "valid_date": "11/11/2024",
+    "decision_date": "26/11/2024",
+    "lpa_name": "Newham",
+    "uprn": "000046023283",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.028163629431580375
+    },
+    "street_name": "Eclipse Road",
+    "site_number": "2"
+  },
+  {
+    "lpa_app_no": "24/02545/HH",
+    "description": "Proposed erection for single storey rear extension, two storey side extension and part first-floor rear extension with associated internal alterations.",
+    "application_type_full": "Householder planning permission",
+    "decision": "Refused",
+    "status": "Split Decision",
+    "valid_date": "10/12/2024",
+    "decision_date": "31/01/2025",
+    "lpa_name": "Newham",
+    "uprn": "000046023283",
+    "url_planning_app": null,
+    "centroid": {
+      "lat": 51.515224,
+      "lon": 0.028163629431580375
+    },
+    "street_name": "Eclipse Road",
+    "site_number": "2"
+  }
+]

@@ -1,0 +1,21 @@
+{
+  "home": {
+    "lat": 51.515224,
+    "lon": 0.021177
+  },
+  "postcode": "E16 1GN",
+  "today": "2026-12-13",
+  "expected": {
+    "total": 100,
+    "proposals": 44,
+    "conditions": 40,
+    "amendments": 6,
+    "telecoms": 4,
+    "trees": 0,
+    "existing_use": 4,
+    "s106": 2,
+    "dropped": 0,
+    "own": 0,
+    "refusedProposals": 7
+  }
+}

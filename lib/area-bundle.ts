@@ -17,6 +17,7 @@ import {
   normaliseCommaSpacing,
 } from "./nearby";
 import { nationOfPostcode } from "./nation";
+import { londonPlanningEnabled as londonPlanningEnabledDefault } from "./server/hybrid";
 import { COMPANY_OWNERSHIP_ENABLED } from "./site";
 
 // Constraints & area bundle (plan step M6.6, decision D26).
@@ -975,6 +976,14 @@ export interface AreaDataSource {
   // council area, or null when the postcode's council
   // matched no published authority at filing time.
   mobileAnswer(postcode: string): Promise<MobileAnswerFacts | null>;
+  // The filed London planning applications around the
+  // point (D14, Phase 1): every application within 500 m
+  // in the 3-year window, nearest first, with its
+  // distance in miles. `filed` is false where the table
+  // is absent — the builder serves the hand-off then,
+  // never a silent zero. The builder splits own history
+  // from nearby; this read returns the circle whole.
+  planningLondonFacts(latitude: number, longitude: number): Promise<PlanningLondonFacts>;
 }
 
 // ------------------------------------------------------------------
@@ -2685,7 +2694,7 @@ async function loadEpcArtefact(
 async function buildEpc(
   resolution: Extract<AddressResolution, { rung: 1 | 2 }>,
   source: AreaDataSource,
-): Promise<EpcSection> {
+): Promise<{ section: EpcSection; homeUprn: string | null }> {
   const meta = {
     depth: "headline" as const,
     grain: "home" as const,
@@ -2713,81 +2722,106 @@ async function buildEpc(
 
   if (resolution.rung === 2) {
     return {
-      ...meta,
-      ...sourceMeta,
-      state: "needs-exact-home",
-      line: NEEDS_EXACT_HOME_EPC,
-      certificates: [],
-      certificateCountAtPostcode: null,
-      headlineBand: null,
-      spread,
+      section: {
+        ...meta,
+        ...sourceMeta,
+        state: "needs-exact-home",
+        line: NEEDS_EXACT_HOME_EPC,
+        certificates: [],
+        certificateCountAtPostcode: null,
+        headlineBand: null,
+        spread,
+      },
+      // No exact home at rung 2, so no home UPRN either.
+      homeUprn: null,
     };
   }
 
   if (artefact === null) {
     return {
-      ...meta,
-      sourceName: null,
-      sourceDate: null,
-      sourceLine: null,
-      state: "not-filed",
-      line: "Energy certificates could not be loaded for this postcode, so no certificate answer can be given",
-      certificates: [],
-      certificateCountAtPostcode: null,
-      headlineBand: null,
-      spread: null,
+      section: {
+        ...meta,
+        sourceName: null,
+        sourceDate: null,
+        sourceLine: null,
+        state: "not-filed",
+        line: "Energy certificates could not be loaded for this postcode, so no certificate answer can be given",
+        certificates: [],
+        certificateCountAtPostcode: null,
+        headlineBand: null,
+        spread: null,
+      },
+      homeUprn: null,
     };
   }
 
   if (artefact.certificates.length === 0) {
     return {
-      ...meta,
-      ...sourceMeta,
-      state: "filed-zero",
-      line: "No energy certificate is recorded for this postcode",
-      certificates: [],
-      certificateCountAtPostcode: 0,
-      headlineBand: null,
-      spread: null,
+      section: {
+        ...meta,
+        ...sourceMeta,
+        state: "filed-zero",
+        line: "No energy certificate is recorded for this postcode",
+        certificates: [],
+        certificateCountAtPostcode: 0,
+        headlineBand: null,
+        spread: null,
+      },
+      homeUprn: null,
     };
   }
 
-  const matched = artefact.certificates
+  // Newest first (registration date, then certificate
+  // number) — the same order the served list uses, so
+  // the home UPRN below is the newest matched
+  // certificate's, the same certificate the headline
+  // band comes from.
+  const byRegistrationDesc = (a: EpcCertificate, b: EpcCertificate) =>
+    (b.registrationDate ?? "") < (a.registrationDate ?? "")
+      ? -1
+      : (b.registrationDate ?? "") > (a.registrationDate ?? "")
+        ? 1
+        : a.certificateNumber.localeCompare(b.certificateNumber);
+  const matchedRaw = artefact.certificates
     .filter((cert) => certificateMatchesHome(cert, resolution.address))
-    .map(toServedCertificate)
-    .sort((a, b) =>
-      (b.registrationDate ?? "") < (a.registrationDate ?? "")
-        ? -1
-        : (b.registrationDate ?? "") > (a.registrationDate ?? "")
-          ? 1
-          : a.certificateNumber.localeCompare(b.certificateNumber),
-    );
+    .sort(byRegistrationDesc);
+  const matched = matchedRaw.map(toServedCertificate);
 
   if (matched.length === 0) {
     return {
-      ...meta,
-      ...sourceMeta,
-      state: "none-matching",
-      line: "Certificates are recorded for this postcode; none is for this exact home",
-      certificates: [],
-      certificateCountAtPostcode: artefact.certificates.length,
-      headlineBand: null,
-      spread,
+      section: {
+        ...meta,
+        ...sourceMeta,
+        state: "none-matching",
+        line: "Certificates are recorded for this postcode; none is for this exact home",
+        certificates: [],
+        certificateCountAtPostcode: artefact.certificates.length,
+        headlineBand: null,
+        spread,
+      },
+      homeUprn: null,
     };
   }
 
   return {
-    ...meta,
-    ...sourceMeta,
-    state: "served",
-    line:
-      matched.length > 1
-        ? `the register holds ${matched.length} certificates for this home — all are shown, and where they disagree both figures stand`
-        : null,
-    certificates: matched,
-    certificateCountAtPostcode: artefact.certificates.length,
-    headlineBand: matched[0].band,
-    spread,
+    section: {
+      ...meta,
+      ...sourceMeta,
+      state: "served",
+      line:
+        matched.length > 1
+          ? `the register holds ${matched.length} certificates for this home — all are shown, and where they disagree both figures stand`
+          : null,
+      certificates: matched,
+      certificateCountAtPostcode: artefact.certificates.length,
+      headlineBand: matched[0].band,
+      spread,
+    },
+    // The home's UPRN, EPC first (R5): the planning
+    // section's own-history match keys on this. Null
+    // where no certificate carries one — the planning
+    // section then falls back to the exact-address match.
+    homeUprn: matchedRaw[0]?.uprn ?? null,
   };
 }
 
@@ -3033,14 +3067,76 @@ function buildCouncilTax(facts: CouncilTaxFacts | null, nation: Nation): Council
 // untouched.
 // ------------------------------------------------------------------
 
+export interface PlanningLondonRow {
+  reference: string;
+  borough: string;
+  category:
+    "proposal" | "conditions" | "amendments" | "telecoms" | "trees" | "existing_use" | "s106";
+  decisionNorm: string | null;
+  statusRaw: string | null;
+  validDate: string | null;
+  decisionDate: string | null;
+  description: string | null;
+  uprn: string | null;
+  postcode: string | null;
+  // Miles from the home point, two decimals at render.
+  distanceMiles: number;
+  street: string | null;
+  siteNumber: string | null;
+  sourceUrl: string | null;
+  registerSearchUrl: string | null;
+  siteKey: string | null;
+  isS106: boolean;
+}
+
+// The filed London planning answer (D14, Phase 1): every
+// application within 500 m in the 3-year window, nearest
+// first. `filed` is false exactly where the table is
+// absent (not yet loaded) — the builder then serves the
+// hand-off, never a silent zero. The own-history split
+// (UPRN, then exact address) is the builder's, not the
+// source's: the source returns the circle; the builder
+// knows the home.
+export interface PlanningLondonFacts {
+  filed: boolean;
+  rows: PlanningLondonRow[];
+  // The window start the rows were filtered to (ISO
+  // date), null where the table is absent.
+  windowStart: string | null;
+  // When the register was last filed (the newest
+  // loaded_at), null where the table is absent.
+  loadedAt: string | null;
+}
+
 export interface PlanningApplicationsSection extends AreaSectionMeta {
-  state: "handed-off";
+  state: "handed-off" | "filed";
   // The council as filed in the directory, or null where
   // the directory row carries no council name — the section
   // then serves its unnamed form rather than guessing.
   council: string | null;
+  // Handed-off only: the hand-off sentence + link. The
+  // filed state's line is the headline sentence (the
+  // proposal count), composed in the filed branch below.
   line: string;
   link: { label: string; url: string } | null;
+  // Filed only: the home's own applications, complete
+  // and ungrouped, and every application within 500 m in
+  // the 3-year window, nearest first. Null when handed off.
+  ownHistory: PlanningLondonRow[] | null;
+  nearby: PlanningLondonRow[] | null;
+  // Filed only: whether the home itself could be
+  // checked (R5) — a UPRN resolved from its EPC
+  // certificate, or an exact address match was possible.
+  // False carries the named "couldn't check" state, never
+  // a silent zero own-history.
+  ownChecked: boolean | null;
+  // Filed only: the headline counts proposals only (D14),
+  // and how many of them were refused (the refusal
+  // caveat's count).
+  proposalCount: number | null;
+  refusedProposals: number | null;
+  // Filed only: the window start (ISO date).
+  windowStart: string | null;
 }
 
 export const PLANNING_SEARCH_GOVUK = {
@@ -3057,10 +3153,74 @@ export const PLANNING_REGISTER_NI = {
 // register, matched on its filed directory name.
 const MID_ULSTER_COUNCIL = "Mid Ulster";
 
+// The own-history split (R5): a row is the home's own
+// when its UPRN is the home's (EPC first), or when its
+// street + site number match the home's address exactly.
+// Everything else in the circle is nearby. A UPRN is
+// compared 12-digit padded on both sides — the loader
+// files padded, the EPC certificate may not be.
+function padPlanningUprn(value: string): string {
+  return value.replace(/[^0-9]/g, "").padStart(12, "0");
+}
+
+function exactPlanningAddressPossible(home: ResolvedAddress | null): boolean {
+  if (!home || !home.street) return false;
+  const paon = parsePaon(home.paon);
+  return Boolean(paon.number ?? paon.name);
+}
+
+function isOwnPlanningRow(
+  row: PlanningLondonRow,
+  homeUprn: string | null,
+  home: ResolvedAddress | null,
+): boolean {
+  if (
+    homeUprn !== null &&
+    row.uprn !== null &&
+    padPlanningUprn(row.uprn) === padPlanningUprn(homeUprn)
+  )
+    return true;
+  if (!home || !row.street || !home.street) return false;
+  if (normText(row.street) !== normText(home.street)) return false;
+  const site = (row.siteNumber ?? "").trim();
+  if (!site) return false;
+  const paon = parsePaon(home.paon);
+  if (paon.number && normText(site) === normText(paon.number)) return true;
+  if (paon.name && normText(site) === normText(paon.name)) return true;
+  return false;
+}
+
+function splitPlanningLondon(
+  rows: PlanningLondonRow[],
+  homeUprn: string | null,
+  home: ResolvedAddress | null,
+): { ownHistory: PlanningLondonRow[]; nearby: PlanningLondonRow[]; ownChecked: boolean } {
+  // The home could be checked when a UPRN resolved or an
+  // exact address match was possible — otherwise the
+  // own-history carries the named "couldn't check" state,
+  // never a silent zero (R5).
+  const ownChecked = homeUprn !== null || exactPlanningAddressPossible(home);
+  const ownHistory: PlanningLondonRow[] = [];
+  const nearby: PlanningLondonRow[] = [];
+  for (const row of rows) {
+    (isOwnPlanningRow(row, homeUprn, home) ? ownHistory : nearby).push(row);
+  }
+  return { ownHistory, nearby, ownChecked };
+}
+
 function buildPlanningApplications(
   council: string | null,
   nation: Nation,
+  args: {
+    enabled: boolean;
+    region: string | null;
+    rung: 1 | 2;
+    facts: PlanningLondonFacts | null;
+    homeUprn: string | null;
+    home: ResolvedAddress | null;
+  },
 ): PlanningApplicationsSection {
+  const { enabled, region, rung, facts, homeUprn, home } = args;
   const meta = {
     depth: "report" as const,
     grain: "area" as const,
@@ -3076,7 +3236,62 @@ function buildPlanningApplications(
     sourceDate: null,
     sourceLine: null,
   };
-  const base = { ...meta, state: "handed-off" as const, council };
+  // The filed state (D14, Phase 1, London only): the
+  // kill switch on, an exact home, a London region, and
+  // a filed table. A London home with genuinely no
+  // applications in its circle still files — 0 proposals
+  // is the honest answer there, not a hand-off. Anything
+  // else falls through to the hand-off below, untouched.
+  if (enabled && rung === 1 && region === "London" && facts !== null && facts.filed) {
+    const { ownHistory, nearby, ownChecked } = splitPlanningLondon(facts.rows, homeUprn, home);
+    const proposals = facts.rows.filter((row) => row.category === "proposal");
+    return {
+      ...meta,
+      state: "filed",
+      council,
+      // The section's line is the headline sentence (the
+      // proposal count) — the free page renders it
+      // verbatim through the short bundle; the report
+      // composes its own fuller lead from the rows.
+      line: `${proposals.length} proposal${proposals.length === 1 ? "" : "s"} within ${PLANNING_LONDON_RADIUS_MILES.toFixed(2)} miles of this home in the last 3 years.`,
+      // The free page's link (the house label, results.ts
+      // renders it): the nearest row's borough register
+      // search — the borough the home sits in, in the
+      // common case. Null where no row carries one, and
+      // the free page then shows the counts with no link;
+      // the detailed report always links per row.
+      link:
+        facts.rows[0]?.registerSearchUrl != null
+          ? {
+              label: "Check planning applications near this home",
+              url: facts.rows[0].registerSearchUrl,
+            }
+          : null,
+      grainLine: "the Planning London Datahub's record for this area",
+      explainer:
+        "Planning applications for this home come from the Planning London Datahub, the Greater London Authority's record of the 33 London boroughs' and the City of London's applications, within 500 metres of the home and the last three years. An application is a proposal, not a decision: being published does not mean it was permitted, and permission does not mean anything has been built.",
+      sourceName: "Planning London Datahub",
+      sourceDate: facts.windowStart,
+      sourceLine: sourceLineOf("Planning London Datahub", facts.windowStart),
+      ownHistory,
+      nearby,
+      ownChecked,
+      proposalCount: proposals.length,
+      refusedProposals: proposals.filter((row) => row.decisionNorm === "Refused").length,
+      windowStart: facts.windowStart,
+    };
+  }
+  const base = {
+    ...meta,
+    state: "handed-off" as const,
+    council,
+    ownHistory: null,
+    nearby: null,
+    ownChecked: null,
+    proposalCount: null,
+    refusedProposals: null,
+    windowStart: null,
+  };
 
   if (nation === "northern-ireland") {
     if (council === MID_ULSTER_COUNCIL) {
@@ -5626,6 +5841,12 @@ export interface AreaBundleOptions {
   // true explicitly to build the on-state. No shipped code
   // path passes true, and no test flips the constant.
   companyOwnershipEnabled?: boolean;
+  // The test seam for the London planning kill switch,
+  // same pattern: the real value (LONDON_PLANNING_ENABLED,
+  // default ON) as a defaulted option. Tests pass false
+  // explicitly to prove the hand-off; no shipped code
+  // path passes false.
+  londonPlanningEnabled?: boolean;
 }
 
 export async function buildAreaBundle(
@@ -5634,6 +5855,7 @@ export async function buildAreaBundle(
   options: AreaBundleOptions = {},
 ): Promise<AreaBundle> {
   const companyEnabled = options.companyOwnershipEnabled ?? COMPANY_OWNERSHIP_ENABLED;
+  const londonEnabled = options.londonPlanningEnabled ?? londonPlanningEnabledDefault();
   if (resolution.rung === 3)
     return {
       rung: 3,
@@ -5705,6 +5927,7 @@ export async function buildAreaBundle(
     broadbandFacts,
     mobileFacts,
     chargingZonesFactsValue,
+    planningLondonFactsValue,
   ] = await Promise.all([
     source.planningLayerFacts("conservation_area", latitude, longitude),
     source.planningLayerFacts("article_4_area", latitude, longitude),
@@ -5741,9 +5964,14 @@ export async function buildAreaBundle(
     source.broadbandAnswer(postcode),
     source.mobileAnswer(postcode),
     source.chargingZonesFacts(latitude, longitude),
+    // London planning, behind its kill switch (D14,
+    // Phase 1): flag off, the source is never asked — no
+    // read of the planning table happens on the default
+    // path at all, the company-ownership promise.
+    londonEnabled ? source.planningLondonFacts(latitude, longitude) : Promise.resolve(null),
   ]);
 
-  const epc = await buildEpc(resolution, source);
+  const { section: epc, homeUprn } = await buildEpc(resolution, source);
 
   // Company ownership, behind its flag (M6.13): while the
   // flag is off the section is absent and the source is
@@ -5788,7 +6016,10 @@ export async function buildAreaBundle(
       epc,
       councilTax: buildCouncilTax(councilTaxFacts, nation),
       // The hand-off reads no source: it derives from the
-      // resolution's directory row and nation alone.
+      // resolution's directory row and nation alone. The
+      // filed state reads the facts above (London only,
+      // kill switch on) and the home's UPRN from its EPC
+      // certificate for the own-history split.
       planningApplications: buildPlanningApplications(
         // A border stray's filed council is an English
         // council (Gretna files Cumberland) — never named
@@ -5800,6 +6031,14 @@ export async function buildAreaBundle(
           ? null
           : resolution.directory.council,
         nation,
+        {
+          enabled: londonEnabled,
+          region: resolution.directory.region,
+          rung: resolution.rung,
+          facts: planningLondonFactsValue,
+          homeUprn,
+          home: resolution.rung === 1 ? resolution.address : null,
+        },
       ),
       buildingSafety: buildBuildingSafety(resolution, tribunalFactsValue, nation),
       census: buildCensus(censusFacts, resolution.directory.msoaCode, nation),
@@ -5925,6 +6164,13 @@ export function projectHeadline(bundle: AreaBundle): HeadlineProjection | null {
 // ------------------------------------------------------------------
 
 const METRES_PER_MILE = 1609.344;
+
+// The London planning circle (D14): 500 metres, the
+// radius the Datahub answer is filed and served over.
+// Exported for the report's "within 0.31 miles" lines —
+// one radius, one label, everywhere.
+export const PLANNING_LONDON_RADIUS_METRES = 500;
+export const PLANNING_LONDON_RADIUS_MILES = PLANNING_LONDON_RADIUS_METRES / METRES_PER_MILE;
 
 // The degree radius that makes a geometry-space ST_DWithin a
 // guaranteed superset of the geography circle it prefilters
@@ -6217,6 +6463,69 @@ export function createAreaSource(
           }
         : null;
       return { filedCount, filedKeys, oldestLoadedDate, covering };
+    },
+
+    // The London planning read (D14, Phase 1): every
+    // application within 500 m in the 3-year window,
+    // nearest first, with its distance in miles. The
+    // table's absence (not yet loaded) is a hand-off,
+    // never a silent zero: to_regclass tolerates a
+    // missing table, so this read never fails on a
+    // pre-filing database. The geometry prefilter is a
+    // superset (degreeRadius), so the exact 500 m cut is
+    // the geography distance, filtered here in code —
+    // the planning-layers pattern.
+    async planningLondonFacts(latitude, longitude) {
+      const { rows: existsRows } = await db.query(
+        "SELECT to_regclass('public.planning_london_applications') AS oid",
+      );
+      if (!existsRows[0]?.oid) {
+        return { filed: false, rows: [], windowStart: null, loadedAt: null };
+      }
+      const windowStart = new Date();
+      windowStart.setFullYear(windowStart.getFullYear() - 3);
+      const windowStartText = windowStart.toISOString().slice(0, 10);
+      const metres = PLANNING_LONDON_RADIUS_METRES;
+      const { rows } = await db.query(
+        `SELECT reference, borough, category, decision_norm, status_raw,
+                valid_date::text AS valid_date, decision_date::text AS decision_date,
+                description, uprn, postcode, street, site_number, source_url,
+                register_search_url, site_key, is_s106,
+                (max(loaded_at) OVER ())::date::text AS loaded_at,
+                ST_Distance(centroid::geography, ${point12}::geography) / ${METRES_PER_MILE} AS miles
+         FROM planning_london_applications
+         WHERE valid_date >= $3::date
+           AND ST_DWithin(centroid, ${point12}, $4)
+         ORDER BY ST_Distance(centroid::geography, ${point12}::geography)`,
+        [longitude, latitude, windowStartText, degreeRadius(metres, latitude)],
+      );
+      const mapped = rows
+        .map((row) => ({
+          reference: row.reference as string,
+          borough: row.borough as string,
+          category: row.category as PlanningLondonRow["category"],
+          decisionNorm: (row.decision_norm as string | null) ?? null,
+          statusRaw: (row.status_raw as string | null) ?? null,
+          validDate: (row.valid_date as string | null) ?? null,
+          decisionDate: (row.decision_date as string | null) ?? null,
+          description: (row.description as string | null) ?? null,
+          uprn: (row.uprn as string | null) ?? null,
+          postcode: (row.postcode as string | null) ?? null,
+          distanceMiles: Number(row.miles),
+          street: (row.street as string | null) ?? null,
+          siteNumber: (row.site_number as string | null) ?? null,
+          sourceUrl: (row.source_url as string | null) ?? null,
+          registerSearchUrl: (row.register_search_url as string | null) ?? null,
+          siteKey: (row.site_key as string | null) ?? null,
+          isS106: (row.is_s106 as boolean | null) ?? false,
+        }))
+        .filter((row) => row.distanceMiles <= PLANNING_LONDON_RADIUS_MILES);
+      return {
+        filed: true,
+        rows: mapped,
+        windowStart: windowStartText,
+        loadedAt: (rows[0]?.loaded_at as string | null) ?? null,
+      };
     },
 
     async designationFacts(latitude, longitude) {

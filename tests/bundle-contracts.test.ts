@@ -430,6 +430,7 @@ import {
   type EpcCertificate,
   type MobileAnswerFacts,
   type PlanningLayerFacts,
+  type PlanningLondonFacts,
   type TribunalFacts,
 } from "../lib/area-bundle";
 import { buildCrimeBundle, type CrimeDataSource, type FiledCrimeAnswer } from "../lib/crime";
@@ -1518,6 +1519,13 @@ class FakeAreaSource implements AreaDataSource {
   }
   async mobileAnswer() {
     return this.empty ? null : this.mobile;
+  }
+
+  // London planning (D14, Phase 1): the table as absent
+  // — the pre-filing database — so existing tests keep
+  // their hand-off.
+  async planningLondonFacts(): Promise<PlanningLondonFacts> {
+    return { filed: false, rows: [], windowStart: null, loadedAt: null };
   }
 }
 

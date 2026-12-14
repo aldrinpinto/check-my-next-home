@@ -13,6 +13,7 @@ import {
   type ShortBundleInput,
 } from "./short-bundle";
 import { COMPANY_OWNERSHIP_ENABLED, INDUSTRIAL_SITES_ENABLED } from "./site";
+import { londonPlanningEnabled as londonPlanningEnabledDefault } from "./server/hybrid";
 import {
   buildCrimeBundle,
   createCrimeSource,
@@ -165,6 +166,18 @@ import {
 //     no stamp — the operator trap in its exact shape, so
 //     a hand-run re-filing busts the entry on the hash
 //     alone.
+//   - London planning (D14, Phase 1): the filed
+//     table's count rides the area vector (a hand-run
+//     filing moves no stamp, and the first filing busts
+//     a cached not-filed section), the loader's stamp
+//     rides it too, and the kill switch's position rides
+//     the version beside the guards (versionExtra): a
+//     flip busts the entry in either direction, so a
+//     London home never keeps a handed-off bundle after
+//     the flag flips on, and a filed bundle never
+//     survives the flag flipping off. The short bundle
+//     carries the same flag value — it derives from the
+//     area bundle, so its own entry must bust too.
 
 export type CacheBrain = "crime" | "flood" | "nearby" | "area" | "short";
 
@@ -247,6 +260,11 @@ export const BRAIN_DEPENDENCIES: Record<CacheBrain, readonly string[]> = {
     "load-tribunal-building-safety",
     "load-broadband",
     "load-mobile",
+    // London planning (D14, Phase 1): the filed table is
+    // read only behind the kill switch, but the stamp
+    // guards the cached bundle's shape in either flag
+    // position — the company-ownership pattern.
+    "load-planning-london",
   ],
   // BUG-180: the short bundle is a derivation of the five
   // bundles, so its version is the union of the four
@@ -296,6 +314,7 @@ export const BRAIN_DEPENDENCIES: Record<CacheBrain, readonly string[]> = {
     "load-tribunal-building-safety",
     "load-broadband",
     "load-mobile",
+    "load-planning-london",
     "load-sold-prices",
   ],
 };
@@ -590,6 +609,17 @@ const GUARDS: Record<
       // survives the first filing that ends it.
       broadbandArtefact: await artefactHash(db, postcode, "broadband"),
       mobileArtefact: await artefactHash(db, postcode, "mobile"),
+      // London planning (D14, Phase 1): the filed
+      // table's own count — a hand-run filing moves no
+      // runner stamp, so the count is the guard that
+      // moves; a cached not-filed section never survives
+      // the first filing that ends it. The table exists
+      // from migration 0057; a database predating it
+      // reads as zero rather than failing the guard.
+      planningLondonFiled: await countOf(
+        db,
+        "SELECT count(*)::int AS n FROM planning_london_applications",
+      ).catch(() => 0),
     };
   },
   // BUG-180: the short bundle is a derivation of the five
@@ -754,6 +784,14 @@ interface ServeOptions<TBundle> {
   // to a recompute, never to a serve (the area bundle's
   // company-key presence rule, M6.13).
   shapeOk?: (bundle: unknown) => boolean;
+  // Extra guard values that ride the version beside the
+  // stamps and guards (the London planning kill switch,
+  // D14): a flag the database cannot see, so the caller
+  // supplies its current position and a flip busts the
+  // entry on the version alone. An entry written before
+  // the key existed degrades to a recompute, like every
+  // other version change.
+  versionExtra?: Record<string, number | string | null>;
   // BUG-442: share the miss-path compute between
   // concurrent callers for the same key and version (the
   // in-flight registry below). Opt-in per brain: the
@@ -807,8 +845,17 @@ async function serveCached<TBundle>(
   // the bundle it sits beside, and any filing that lands
   // during the compute moves the next read's version and
   // busts the entry. The dangerous direction — new stamps
-  // beside an older bundle — cannot occur.
-  const version = await cache.versionFor(opts.brain, resolution);
+  // beside an older bundle — cannot occur. The caller's
+  // versionExtra rides beside the guards, so a flag flip
+  // busts the entry the same way a filing does.
+  const baseVersion = await cache.versionFor(opts.brain, resolution);
+  const version =
+    baseVersion === null
+      ? null
+      : {
+          stamps: baseVersion.stamps,
+          guards: { ...baseVersion.guards, ...(opts.versionExtra ?? {}) },
+        };
   if (version !== null) {
     const entry = await cache.readEntry(postcode, opts.brain, rung, opts.homeKey);
     if (
@@ -1345,12 +1392,19 @@ export async function buildAreaBundleCached(
   // shipped constant unless a test passes the seam value —
   // is part of the stored shape's contract (see shapeOk).
   const companyEnabled = options.companyOwnershipEnabled ?? COMPANY_OWNERSHIP_ENABLED;
+  const londonEnabled = options.londonPlanningEnabled ?? londonPlanningEnabledDefault();
   return serveCached(cache, {
     brain: "area",
     resolution,
     homeKey: homeKeyOf(resolution),
     kinds: ["area-bundle"],
     shareFlight: true,
+    // The kill switch's position rides the version (see
+    // versionExtra): a flip busts the entry in either
+    // direction, so a London home never keeps a handed-off
+    // bundle after the flag flips on, and a filed bundle
+    // never survives the flag flipping off.
+    versionExtra: { londonPlanningEnabled: londonEnabled ? 1 : 0 },
     compute: () => buildAreaBundle(resolution, source, options),
     // An EPC section in its not-filed state means the cold
     // load was attempted and failed (or is not possible):
@@ -1511,13 +1565,20 @@ export async function buildShortBundleCached(
   resolution: AddressResolution,
   input: ShortBundleInput,
   cache: BundleCache,
+  options: AreaBundleOptions = {},
 ): Promise<ShortBundle> {
   if (resolution.rung === 3 || resolution.rung === 4) return buildShortBundle(input);
+  // The kill switch's position rides the version, as on
+  // the area builder: the short derives from the area
+  // bundle, so a flip must bust the short entry too, not
+  // just the area entry it derives from.
+  const londonEnabled = options.londonPlanningEnabled ?? londonPlanningEnabledDefault();
   return serveCached(cache, {
     brain: "short",
     resolution,
     homeKey: homeKeyOf(resolution),
     kinds: ["short-bundle"],
+    versionExtra: { londonPlanningEnabled: londonEnabled ? 1 : 0 },
     compute: async () => buildShortBundle(input),
     // BUG-173 (run #36): a short whose sold section is the
     // cold-load degrade state is NEVER written. The sold
@@ -1645,7 +1706,11 @@ export interface CachedBrains {
   // BUG-180: the derived short bundle, cached beside the
   // brains it derives from — same cache, same version
   // discipline, the five bundles as input.
-  buildShortBundle(resolution: AddressResolution, input: ShortBundleInput): Promise<ShortBundle>;
+  buildShortBundle(
+    resolution: AddressResolution,
+    input: ShortBundleInput,
+    options?: AreaBundleOptions,
+  ): Promise<ShortBundle>;
 }
 
 export function createCachedBrains(db: AddressQueryable): CachedBrains {
@@ -1671,6 +1736,7 @@ export function createCachedBrains(db: AddressQueryable): CachedBrains {
     buildNearbyBundle: (resolution, options) =>
       buildNearbyBundleCached(resolution, nearbySource, cache, options),
     buildAreaBundle: (resolution) => buildAreaBundleCached(resolution, areaSource, cache),
-    buildShortBundle: (resolution, input) => buildShortBundleCached(resolution, input, cache),
+    buildShortBundle: (resolution, input, options) =>
+      buildShortBundleCached(resolution, input, cache, options ?? {}),
   };
 }

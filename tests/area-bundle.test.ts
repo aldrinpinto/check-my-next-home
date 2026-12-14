@@ -32,6 +32,7 @@ import {
   type MobileCoverageSetFacts,
   type PlanningLayerFacts,
   type PlanningLayerKind,
+  type PlanningLondonFacts,
   type TribunalDecisionRow,
   type TribunalFacts,
 } from "../lib/area-bundle";
@@ -626,6 +627,14 @@ class FakeAreaSource implements AreaDataSource {
     return this.mobileOverride !== undefined
       ? this.mobileOverride
       : (MOBILE_BY_POSTCODE.get(postcode) ?? null);
+  }
+
+  // London planning (D14, Phase 1): the base fake serves
+  // the table as absent — the pre-filing database — so
+  // every existing bundle test keeps its hand-off. The
+  // filed-state tests override this method.
+  async planningLondonFacts(): Promise<PlanningLondonFacts> {
+    return { filed: false, rows: [], windowStart: null, loadedAt: null };
   }
 }
 

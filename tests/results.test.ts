@@ -411,6 +411,12 @@ function shortSections(overrides: Partial<ShortSections> = {}): ShortSections {
       state: "handed-off",
       council: "Braintree",
       line: "planning applications for this area are held on the council's register",
+      // London planning (D14, Phase 1): the filed fields
+      // are null in the handed-off state.
+      proposalCount: null,
+      refusedProposals: null,
+      ownHistoryLine: null,
+      windowStart: null,
       link: {
         label: "Search the register of planning decisions (GOV.UK)",
         url: "https://www.gov.uk/search-register-planning-decisions",

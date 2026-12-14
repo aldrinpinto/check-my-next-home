@@ -74,6 +74,23 @@ const NO_LIVE_INSERT: Record<string, string> = {
     "files by merging Ofcom mobile answers into postcode_cache.answers (UPDATE ... SET answers); inserts no rows of its own",
 };
 
+// A registered loader that files by rename-swap: it stages
+// into a migration-defined build table and renames it to
+// live, so no live-table INSERT exists for the extractor
+// to check — the table and column names are interpolated
+// from constants, which the INSERT regex cannot see. The
+// contract then is the rename itself: both tables must be
+// migration-defined, and the source must rename the build
+// table to the live table.
+const SWAP_FILING: Record<string, { build: string; live: string; reason: string }> = {
+  "load-planning-london": {
+    build: "planning_london_applications_build",
+    live: "planning_london_applications",
+    reason:
+      "stages into the migration-defined build table and renames it to live (ALTER TABLE ... RENAME TO); the staged columns are the migration's columns by construction (PLANNING_LONDON_COLUMNS), and the loader's own fake-database test pins the staged shape",
+  },
+};
+
 // A registered loader with no fixture invocation in the runner.
 // Empty today: every registered loader runs against a fixture
 // in the runner's fixture pass. A future entry needs its reason
@@ -334,9 +351,23 @@ for (const id of registered) {
       const live = all.filter((ins) => !stages.has(ins.table));
       if (live.length === 0) {
         // No live INSERT is a contract only when it is the
-        // documented answers-merge pattern — anything else
+        // documented answers-merge pattern or the
+        // documented rename-swap pattern — anything else
         // means the extractor is blind for this loader, which
         // is itself a failure.
+        const swap = SWAP_FILING[id];
+        if (swap) {
+          expect(
+            ddl.has(swap.build),
+            `${id}: build table ${swap.build} is not migration-defined`,
+          ).toBe(true);
+          expect(
+            ddl.has(swap.live),
+            `${id}: live table ${swap.live} is not migration-defined`,
+          ).toBe(true);
+          expect(source).toContain(`RENAME TO \${LIVE_TABLE}`);
+          return;
+        }
         expect(
           NO_LIVE_INSERT[id],
           `${id} files no live-table INSERT and is not a named NO_LIVE_INSERT exception`,

@@ -754,10 +754,16 @@
           "label": "string",
           "url": "string"
         },
+        "nearby": "null",
+        "ownChecked": "null",
+        "ownHistory": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
         "sourceDate": "null",
         "sourceLine": "null",
         "sourceName": "null",
-        "state": "string"
+        "state": "string",
+        "windowStart": "null"
       },
       "solar": {
         "basis": {
@@ -1580,10 +1586,16 @@
           "label": "string",
           "url": "string"
         },
+        "nearby": "null",
+        "ownChecked": "null",
+        "ownHistory": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
         "sourceDate": "null",
         "sourceLine": "null",
         "sourceName": "null",
-        "state": "string"
+        "state": "string",
+        "windowStart": "null"
       },
       "solar": {
         "basis": {
@@ -2368,10 +2380,16 @@
           "label": "string",
           "url": "string"
         },
+        "nearby": "null",
+        "ownChecked": "null",
+        "ownHistory": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
         "sourceDate": "null",
         "sourceLine": "null",
         "sourceName": "null",
-        "state": "string"
+        "state": "string",
+        "windowStart": "null"
       },
       "solar": {
         "basis": {
@@ -2865,10 +2883,16 @@
           "label": "string",
           "url": "string"
         },
+        "nearby": "null",
+        "ownChecked": "null",
+        "ownHistory": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
         "sourceDate": "null",
         "sourceLine": "null",
         "sourceName": "null",
-        "state": "string"
+        "state": "string",
+        "windowStart": "null"
       },
       "solar": {
         "basis": "null",
@@ -3666,10 +3690,16 @@
           "label": "string",
           "url": "string"
         },
+        "nearby": "null",
+        "ownChecked": "null",
+        "ownHistory": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
         "sourceDate": "null",
         "sourceLine": "null",
         "sourceName": "null",
-        "state": "string"
+        "state": "string",
+        "windowStart": "null"
       },
       "solar": {
         "basis": {
@@ -4274,10 +4304,16 @@
         "grainLine": "string",
         "line": "string",
         "link": "null",
+        "nearby": "null",
+        "ownChecked": "null",
+        "ownHistory": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
         "sourceDate": "null",
         "sourceLine": "null",
         "sourceName": "null",
-        "state": "string"
+        "state": "string",
+        "windowStart": "null"
       },
       "solar": {
         "basis": {
@@ -5022,10 +5058,16 @@
           "label": "string",
           "url": "string"
         },
+        "nearby": "null",
+        "ownChecked": "null",
+        "ownHistory": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
         "sourceDate": "null",
         "sourceLine": "null",
         "sourceName": "null",
-        "state": "string"
+        "state": "string",
+        "windowStart": "null"
       },
       "solar": {
         "basis": {
@@ -5934,10 +5976,16 @@
           "label": "string",
           "url": "string"
         },
+        "nearby": "null",
+        "ownChecked": "null",
+        "ownHistory": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
         "sourceDate": "null",
         "sourceLine": "null",
         "sourceName": "null",
-        "state": "string"
+        "state": "string",
+        "windowStart": "null"
       },
       "solar": {
         "basis": {
@@ -7407,7 +7455,11 @@
           "label": "string",
           "url": "string"
         },
-        "state": "string"
+        "ownHistoryLine": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
+        "state": "string",
+        "windowStart": "null"
       },
       "soldPrices": {
         "buildingMedian": "null",
@@ -7689,7 +7741,11 @@
           "label": "string",
           "url": "string"
         },
-        "state": "string"
+        "ownHistoryLine": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
+        "state": "string",
+        "windowStart": "null"
       },
       "soldPrices": {
         "buildingMedian": "null",
@@ -7965,7 +8021,11 @@
           "label": "string",
           "url": "string"
         },
-        "state": "string"
+        "ownHistoryLine": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
+        "state": "string",
+        "windowStart": "null"
       },
       "soldPrices": {
         "buildingMedian": "null",
@@ -8274,7 +8334,11 @@
         "council": "string",
         "line": "string",
         "link": "null",
-        "state": "string"
+        "ownHistoryLine": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
+        "state": "string",
+        "windowStart": "null"
       },
       "soldPrices": {
         "reason": "string",
@@ -8531,7 +8595,11 @@
           "label": "string",
           "url": "string"
         },
-        "state": "string"
+        "ownHistoryLine": "null",
+        "proposalCount": "null",
+        "refusedProposals": "null",
+        "state": "string",
+        "windowStart": "null"
       },
       "soldPrices": {
         "reason": "string",

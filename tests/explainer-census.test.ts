@@ -43,6 +43,7 @@ import {
   type MobileAnswerFacts,
   type PhiFacts,
   type PlanningLayerFacts,
+  type PlanningLondonFacts,
   type TribunalFacts,
 } from "../lib/area-bundle";
 import { buildCrimeBundle, type CrimeDataSource, type FiledCrimeAnswer } from "../lib/crime";
@@ -499,6 +500,13 @@ class CensusAreaSource implements AreaDataSource {
   }
   async mobileAnswer() {
     return MOBILE;
+  }
+
+  // London planning (D14, Phase 1): the table as absent
+  // — the pre-filing database — so existing tests keep
+  // their hand-off.
+  async planningLondonFacts(): Promise<PlanningLondonFacts> {
+    return { filed: false, rows: [], windowStart: null, loadedAt: null };
   }
 }
 

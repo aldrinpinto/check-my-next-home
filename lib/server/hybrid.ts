@@ -77,6 +77,23 @@ export function postioSupplementEnabled(
   return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
 }
 
+// The London planning-applications kill switch
+// (founder-ruled 13 Dec 2026): LONDON_PLANNING_ENABLED
+// in the server env, default ON. It gates the filed
+// answer itself — off, a London home gets the hand-off
+// (borough register link, no counts) exactly as a
+// non-London home does, and the filed table is never
+// read. Only an explicit off value (0, false, off, no —
+// any casing, whitespace tolerated) turns it off; an
+// unset or unrecognised value leaves the ruled default
+// standing. Same shape as postioSupplementEnabled above.
+export function londonPlanningEnabled(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = (env.LONDON_PLANNING_ENABLED ?? "").trim().toLowerCase();
+  return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
+}
+
 // The in-process Postio list memory's lifetime.
 export const POSTIO_LIST_MEMORY_MS = 5 * 60 * 1000;
 

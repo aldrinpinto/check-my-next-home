@@ -467,11 +467,25 @@ export interface ShortCompanyOwnership {
 // Nothing else of the section crosses: the explainer
 // (which the How we check page carries) and the meta
 // stay at report depth on the area bundle.
+//
+// The filed state (D14, Phase 1) crosses four more
+// fields: the headline counts (proposals only, and how
+// many were refused), the window start, and the home's
+// own-history sentence for the free page — "No
+// applications for this home itself in the last 3 years."
+// where the home was checked and has none, the count
+// where it has some, and the named "couldn't check"
+// sentence where it could not be checked (R5). All four
+// are null when handed off.
 export interface ShortPlanningApplications {
   state: PlanningApplicationsSection["state"];
   council: string | null;
   line: string;
   link: { label: string; url: string } | null;
+  proposalCount: number | null;
+  refusedProposals: number | null;
+  ownHistoryLine: string | null;
+  windowStart: string | null;
 }
 
 export interface ShortSections {
@@ -876,13 +890,30 @@ export function buildShortBundle(input: ShortBundleInput): ShortBundle {
   // and meta stay at report depth. It precedes the
   // flag-gated pick below, so the bundle's key order is
   // the twelve sections, the hand-off, then company
-  // ownership where the flag carries it.
+  // ownership where the flag carries it. The filed state
+  // crosses its headline counts and the own-history
+  // sentence too (see the interface header).
   const planningApplications = area.sections.planningApplications;
+  // The filed state's own-history list is never null
+  // where the state is filed (the builder sets it); the
+  // fallback only satisfies the type, it is not a state.
+  const ownHistory = planningApplications.ownHistory ?? [];
   sections.planningApplications = {
     state: planningApplications.state,
     council: planningApplications.council,
     line: planningApplications.line,
     link: planningApplications.link,
+    proposalCount: planningApplications.proposalCount,
+    refusedProposals: planningApplications.refusedProposals,
+    ownHistoryLine:
+      planningApplications.state === "filed"
+        ? planningApplications.ownChecked === false
+          ? "We couldn't check this home's own planning history."
+          : ownHistory.length === 0
+            ? "No applications for this home itself in the last 3 years."
+            : `${ownHistory.length} application${ownHistory.length === 1 ? "" : "s"} for this home itself in the last 3 years.`
+        : null,
+    windowStart: planningApplications.windowStart,
   };
 
   // The flag-gated pick (see the header): the area bundle

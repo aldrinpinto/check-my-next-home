@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { BuildingSafetySection, ServedConstruction } from "../lib/area-bundle";
-import { buildReportView, type ReportView } from "../lib/report";
+import type {
+  AreaBundle,
+  BuildingSafetySection,
+  PlanningApplicationsSection,
+  PlanningLondonRow,
+  ServedConstruction,
+} from "../lib/area-bundle";
+import { buildReportView, type ReportBlock, type ReportView } from "../lib/report";
 import { ARTICLE4_UNCHECKABLE_TEXT } from "../lib/results";
 import type { SoldPricesBundle } from "../lib/sold-prices";
 import { areaWith, birkdale, input, soldServed } from "./fixtures/report-inputs";
@@ -1024,5 +1030,280 @@ describe("report — Section 7 additions (M8.10): registered parks & gardens", (
     );
     expect(beyondText).not.toContain("Nonsuch Park");
     expect(beyondText).not.toContain("2.412");
+  });
+});
+
+// --- London planning applications, filed (D14, Phase 1) --
+
+// The filed state renders own history first (complete,
+// ungrouped), then the nearby groups nearest first with
+// the R4 caps (top 10 proposals, top 5 the rest) and
+// remainder count lines, the refusal line, the Section
+// 106 tag, and the footnotes. The hand-off below it is
+// untouched.
+describe("report — Section 7 additions: London planning applications, filed (D14, Phase 1)", () => {
+  function section7Blocks(view: ReportView): ReportBlock[] {
+    return view.sections[6].blocks;
+  }
+
+  // The planning sub-block's blocks: from the
+  // "Planning applications" sub to the next sub
+  // ("Brownfield land").
+  function planningBlocks(view: ReportView): ReportBlock[] {
+    const blocks = section7Blocks(view);
+    const start = blocks.findIndex((b) => b.type === "sub" && b.text === "Planning applications");
+    if (start < 0) throw new Error("no planning sub-block");
+    const end = blocks.findIndex((b, i) => i > start && b.type === "sub");
+    return blocks.slice(start, end < 0 ? undefined : end);
+  }
+
+  function lines(blocks: ReportBlock[]): string[] {
+    return blocks.filter((b) => b.type === "line").map((b) => (b as { text: string }).text);
+  }
+
+  function notes(blocks: ReportBlock[]): string[] {
+    return blocks.filter((b) => b.type === "note").map((b) => (b as { text: string }).text);
+  }
+
+  function sub3s(blocks: ReportBlock[]): string[] {
+    return blocks.filter((b) => b.type === "sub3").map((b) => (b as { text: string }).text);
+  }
+
+  function rowsOf(blocks: ReportBlock[]) {
+    const out: {
+      name: string;
+      detail: string | null;
+      tag: string | null;
+      dist: string | null;
+      extra: string[];
+      link?: { label: string; href: string };
+    }[] = [];
+    for (const b of blocks) {
+      if (b.type === "rows") out.push(...(b.rows as typeof out));
+    }
+    return out;
+  }
+
+  function planningRow(
+    partial: Partial<PlanningLondonRow> & { reference: string },
+  ): PlanningLondonRow {
+    return {
+      borough: "Newham",
+      category: "proposal",
+      decisionNorm: "Approved",
+      statusRaw: null,
+      validDate: "2024-07-29",
+      decisionDate: "2024-09-01",
+      description: "Erection of a single storey rear extension.",
+      uprn: null,
+      postcode: "E16 1GN",
+      distanceMiles: 0.05,
+      street: "Exeter Road",
+      siteNumber: "8",
+      sourceUrl: null,
+      registerSearchUrl:
+        "https://pa.newham.gov.uk/online-applications/search.do?action=simple&searchType=Application",
+      siteKey: null,
+      isS106: false,
+      ...partial,
+    };
+  }
+
+  function filedSection(patch: Partial<PlanningApplicationsSection>): PlanningApplicationsSection {
+    return {
+      depth: "report",
+      grain: "area",
+      grainLine: "the Planning London Datahub's record for this area",
+      explainer: "Planning applications for this home come from the Planning London Datahub.",
+      sourceName: "Planning London Datahub",
+      sourceDate: "2023-12-13",
+      sourceLine: "Source: Planning London Datahub, 2023-12-13",
+      state: "filed",
+      council: "Newham",
+      line: "13 proposals within 0.31 miles of this home in the last 3 years.",
+      link: {
+        label: "Check planning applications near this home",
+        url: "https://pa.newham.gov.uk/online-applications/search.do?action=simple&searchType=Application",
+      },
+      ownHistory: [],
+      nearby: [],
+      ownChecked: true,
+      proposalCount: 13,
+      refusedProposals: 1,
+      windowStart: "2023-12-13",
+      ...patch,
+    };
+  }
+
+  function viewWithPlanning(patch: Partial<PlanningApplicationsSection>): ReportView {
+    const fresh = areaWith();
+    if (fresh.kind !== "area-bundle") throw new Error("expected an area bundle");
+    const area: AreaBundle = {
+      ...fresh,
+      sections: { ...fresh.sections, planningApplications: filedSection(patch) },
+    };
+    return buildReportView(input({ area }));
+  }
+
+  it("lead, own history, capped groups, count lines, refusal line, S106 tag, footnotes", () => {
+    const ownProposal = planningRow({
+      reference: "26/00001/HH",
+      uprn: "000000000001",
+      street: "Exeter Road",
+      siteNumber: "6",
+      sourceUrl: "https://pa.newham.gov.uk/online-applications/26-00001-HH",
+    });
+    const ownExistingUse = planningRow({
+      reference: "26/00002/CLE",
+      category: "existing_use",
+      decisionNorm: "Lawful",
+      street: "Exeter Road",
+      siteNumber: "6",
+    });
+    const nearbyProposals = Array.from({ length: 12 }, (_, i) =>
+      planningRow({
+        reference: `26/001${String(i).padStart(2, "0")}/HH`,
+        decisionNorm: i === 0 ? "Refused" : "Approved",
+        siteNumber: String(8 + i),
+        distanceMiles: 0.05 + i * 0.01,
+      }),
+    );
+    const nearbyConditions = Array.from({ length: 6 }, (_, i) =>
+      planningRow({
+        reference: `26/002${String(i).padStart(2, "0")}/CD`,
+        category: "conditions",
+        decisionNorm: "Approved",
+        siteNumber: String(20 + i),
+      }),
+    );
+    const view = viewWithPlanning({
+      ownHistory: [ownProposal, ownExistingUse],
+      nearby: [
+        ...nearbyProposals,
+        ...nearbyConditions,
+        planningRow({ reference: "26/00300/NMA", category: "amendments", siteNumber: "30" }),
+        // The S106 deed: never listed, tags its proposal's line by UPRN.
+        planningRow({
+          reference: "26/00400/S106",
+          category: "s106",
+          uprn: "000000000001",
+          siteNumber: "6",
+        }),
+      ],
+    });
+    const blocks = planningBlocks(view);
+    expect(lines(blocks)[0]).toBe(
+      "13 proposals, 6 condition discharges and 1 amendment within 0.31 miles of this home in the last 3 years. No tree works.",
+    );
+    expect(sub3s(blocks)).toEqual([
+      "This home itself",
+      "Proposals",
+      "Condition discharges",
+      "Amendments",
+      "Telecoms",
+      "Tree works",
+    ]);
+    const rows = rowsOf(blocks);
+    // Own history complete and ungrouped — the proposal
+    // and the existing-use certificate both show here.
+    expect(rows[0].name).toBe("6 Exeter Road — 26/00001/HH");
+    expect(rows[0].tag).toBe("Section 106");
+    expect(rows[0].link).toEqual({
+      label: "View the council's record for this application",
+      href: "https://pa.newham.gov.uk/online-applications/26-00001-HH",
+    });
+    expect(rows[1].name).toBe("6 Exeter Road — 26/00002/CLE");
+    // Proposals top 10 of 12, then the count line and the refusal line.
+    const proposalRows = rows.filter((r) => r.name.includes("/HH") && r.name !== rows[0].name);
+    expect(proposalRows).toHaveLength(10);
+    expect(lines(blocks)).toContain("2 more proposals within 0.31 miles in the last 3 years.");
+    expect(lines(blocks)).toContain(
+      "1 of the 13 proposals were refused. A refusal is not final — the applicant may appeal or re-apply. Appeals themselves are not listed.",
+    );
+    // Conditions top 5 of 6, then its count line.
+    expect(lines(blocks)).toContain(
+      "1 more condition discharge within 0.31 miles in the last 3 years.",
+    );
+    // No telecoms, no tree works: a Clear row each.
+    const clearRows = rows.filter((r) => r.tag === "Clear");
+    expect(clearRows.map((r) => r.name)).toEqual(["Telecoms", "Tree works"]);
+    // The S106 deed itself is never listed as a row.
+    expect(rows.some((r) => r.name.includes("S106"))).toBe(false);
+    // Existing use never lists in the nearby groups.
+    expect(rows.some((r) => r.name.includes("26/00002/CLE") && r.name !== rows[1].name)).toBe(
+      false,
+    );
+    // Row shape: miles to two decimals, full-month dates, register fallback link.
+    expect(proposalRows[0].dist).toBe("0.05 mi");
+    expect(proposalRows[0].extra).toEqual([
+      "Refused · Applied 29 July 2024 · Decided 1 September 2024",
+    ]);
+    expect(proposalRows[0].link).toEqual({
+      label: "View on Newham's planning register",
+      href: "https://pa.newham.gov.uk/online-applications/search.do?action=simple&searchType=Application",
+    });
+    // Footnotes: the existing-use clause, and the register
+    // note where a shown row carries no per-record link.
+    expect(notes(blocks)).toContain(
+      "Existing-use certificates are not listed here. An existing-use certificate confirms a use that is already lawful.",
+    );
+    expect(notes(blocks)).toContain(
+      "Where the Datahub carries no per-record link, the row goes to Newham's planning register search page instead — enter the reference there to open the council's own record.",
+    );
+    // The shared note stands after both states.
+    expect(notes(blocks)).toContain(
+      "Planning applications are proposals other people have made to the council near this home — things asked for, not yet decided or built.",
+    );
+  });
+
+  it("checked and none: the own-history Clear row", () => {
+    const view = viewWithPlanning({
+      ownHistory: [],
+      nearby: [planningRow({ reference: "26/00010/HH" })],
+    });
+    const rows = rowsOf(planningBlocks(view));
+    expect(rows[0].name).toBe("No applications for this home");
+    expect(rows[0].tag).toBe("Clear");
+  });
+
+  it("couldn't check: the named state, never a silent zero", () => {
+    const view = viewWithPlanning({
+      ownHistory: [],
+      ownChecked: false,
+      nearby: [planningRow({ reference: "26/00010/HH" })],
+    });
+    const rows = rowsOf(planningBlocks(view));
+    expect(rows[0].name).toBe("This home's own planning history couldn't be checked");
+    expect(rows[0].tag).toBeNull();
+  });
+
+  it("all zero: the no-applications lead line", () => {
+    const view = viewWithPlanning({
+      ownHistory: [],
+      nearby: [],
+      proposalCount: 0,
+      refusedProposals: 0,
+      line: "0 proposals within 0.31 miles of this home in the last 3 years.",
+    });
+    const blocks = planningBlocks(view);
+    expect(lines(blocks)[0]).toBe(
+      "No planning applications within 0.31 miles of this home in the last 3 years.",
+    );
+  });
+
+  it("hand-off unchanged: the council line, the GOV.UK link, the shared note", () => {
+    const view = buildReportView(input());
+    const blocks = planningBlocks(view);
+    expect(lines(blocks)[0]).toBe(
+      "Planning applications for this area are published by Braintree District Council on its planning register.",
+    );
+    const linkBlock = blocks.find((b) => b.type === "lineLink");
+    expect(linkBlock).toBeDefined();
+    expect((linkBlock as { label: string; href: string }).label).toBe(
+      "Search the register of planning decisions (GOV.UK)",
+    );
+    expect(notes(blocks)).toContain(
+      "Planning applications are proposals other people have made to the council near this home — things asked for, not yet decided or built.",
+    );
   });
 });

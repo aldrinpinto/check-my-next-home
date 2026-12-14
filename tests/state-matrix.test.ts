@@ -121,6 +121,7 @@ import {
   type MobileAnswerFacts,
   type PhiFacts,
   type PlanningLayerFacts,
+  type PlanningLondonFacts,
   type SolarFacts,
   type TribunalDecisionRow,
   type TribunalFacts,
@@ -1582,6 +1583,13 @@ class MatrixAreaSource implements AreaDataSource {
   async mobileAnswer() {
     return this.mobile;
   }
+
+  // London planning (D14, Phase 1): the table as absent
+  // — the pre-filing database — so existing tests keep
+  // their hand-off.
+  async planningLondonFacts(): Promise<PlanningLondonFacts> {
+    return { filed: false, rows: [], windowStart: null, loadedAt: null };
+  }
 }
 
 async function areaBundle(source: MatrixAreaSource, resolution: AddressResolution = ENG_HOME) {
@@ -2635,6 +2643,12 @@ describe("matrix — area: planning applications (the hand-off)", () => {
         label: "Search the register of planning decisions (GOV.UK)",
         url: "https://www.gov.uk/search-register-planning-decisions",
       },
+      // London planning (D14, Phase 1): the filed fields
+      // are null in the handed-off state.
+      proposalCount: null,
+      refusedProposals: null,
+      ownHistoryLine: null,
+      windowStart: null,
     });
   });
 

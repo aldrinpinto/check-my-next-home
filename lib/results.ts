@@ -3413,10 +3413,16 @@ export function buildResultsView(input: ResultsInput): ResultsView {
     const planning = sections.planningApplications;
     if (planning) {
       // The Master's applications row carries no badge.
+      // Filed (London): the headline sentence plus the
+      // home's own-history sentence; handed off: the
+      // hand-off sentence alone.
       blocks.push({
         type: "tagged-line",
         lead: "Planning applications nearby",
-        texts: [planning.line],
+        texts:
+          planning.state === "filed" && planning.ownHistoryLine
+            ? [planning.line, planning.ownHistoryLine]
+            : [planning.line],
       });
       if (planning.link)
         // HCR-09 (BUG-153): this page's link label is the

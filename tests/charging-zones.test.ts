@@ -7,6 +7,7 @@ import {
   type ChargingZoneRow,
   type ChargingZonesFacts,
   type ChargingZonesSection,
+  type PlanningLondonFacts,
 } from "../lib/area-bundle";
 import { SCHEMES } from "../loaders/load-charging-zones.mjs";
 import { BANNED_WORDING } from "./banned-wording";
@@ -242,6 +243,13 @@ class FakeSource implements AreaDataSource {
   }
   async mobileAnswer() {
     return null;
+  }
+
+  // London planning (D14, Phase 1): the table as absent
+  // — the pre-filing database — so existing tests keep
+  // their hand-off.
+  async planningLondonFacts(): Promise<PlanningLondonFacts> {
+    return { filed: false, rows: [], windowStart: null, loadedAt: null };
   }
 }
 

@@ -161,6 +161,13 @@ export const LOADER_SCHEDULE = [
   { item: "load-claimant-count", cadence: "monthly", timeoutMinutes: 30 },
   { item: "load-dwp-uc", cadence: "monthly", timeoutMinutes: 30 },
   { item: "load-company-ownership", cadence: "monthly", timeoutMinutes: 30 },
+  // London planning (D14, Phase 1) is the monthly class
+  // too: the Datahub's 3-year window rolls, and each pass
+  // re-pulls the window and upserts it wholesale. It
+  // files its own tables from its own source —
+  // directory-free. Regional, not national: only London
+  // homes read it, behind the kill switch.
+  { item: "load-planning-london", cadence: "monthly", timeoutMinutes: 30 },
   { item: "load-imd", cadence: "static", timeoutMinutes: 30 },
   { item: "load-air-quality", cadence: "static", timeoutMinutes: 30 },
   // The Pollution Inventory is an annual register (the
@@ -601,6 +608,8 @@ export const FRIENDLY_NAMES = {
     "Building safety orders — published tribunal decisions in the BSA/BSB case series",
   "load-company-ownership":
     "Company ownership — Land Registry company-owned titles, Companies House snapshots",
+  "load-planning-london":
+    "Planning applications — London Datahub, 3-year window within 500 m of London homes",
   "load-picking-index": "Picking index — Land Registry address parts",
   "load-epc-index": "Picking index — EPC certificate addresses",
   onspd: "Postcode directory source (canary)",
@@ -817,6 +826,13 @@ function shortDetail(item) {
     case "load-company-ownership": {
       const filed = pick(/(\d+) company-owned titles filed/);
       return filed ? `${filed} company-owned titles filed` : "updated";
+    }
+    case "load-planning-london": {
+      const filed = pick(/([\d,]+) applications filed/);
+      const proposals = pick(/([\d,]+) proposals/);
+      return filed && proposals
+        ? `${filed} planning applications filed (${proposals} proposals)`
+        : "updated";
     }
     case "load-charging-zones": {
       const filed = pick(/(\d+) schemes filed/);
@@ -1202,6 +1218,7 @@ async function main() {
       await runAndLog("load-council-tax", ["--file", fx("council-tax")]);
       await runAndLog("load-tribunal-building-safety", ["--file", fx("tribunal-building-safety")]);
       await runAndLog("load-company-ownership", ["--file", fx("company-ownership")]);
+      await runAndLog("load-planning-london", ["--file", fx("planning-london")]);
       await runAndLog("load-picking-index", ["--file", fx("picking-index")]);
       await runAndLog("load-epc-index", ["--file", fx("epc-index")]);
     } else if (floodOnly) {
@@ -1483,6 +1500,21 @@ async function main() {
         ),
         args: [],
       });
+      // London planning (D14, Phase 1) is the monthly
+      // class too: the Datahub's 3-year window rolls, and
+      // each pass re-pulls the window and upserts it
+      // wholesale. It files its own tables from its own
+      // source — directory-free. (The data files as
+      // preparation only: the LONDON_PLANNING_ENABLED
+      // flag gates everything user-facing.)
+      plan.push({
+        item: "load-planning-london",
+        due: dueDecision(
+          await lastSuccess("load-planning-london"),
+          thresholdDaysFor("load-planning-london"),
+        ),
+        args: [],
+      });
       // England crime totals (plan step M6.20, decision D39)
       // are the monthly class: Police.uk publishes a new
       // month on the same rhythm as the crime counts, and
@@ -1569,6 +1601,7 @@ async function main() {
         "load-council-tax",
         "load-tribunal-building-safety",
         "load-company-ownership",
+        "load-planning-london",
         "load-crime-national",
         "load-picking-index",
       ]);
