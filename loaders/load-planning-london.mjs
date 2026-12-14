@@ -106,11 +106,14 @@ export const PLANNING_LONDON_COLUMNS = [
 ];
 
 // The build table's CREATE — the migration's DDL plus
-// TABLESPACE national_space (the migration itself
-// carries no tablespace clause: the checks database has
-// no national_space, so a clause there would break CI;
-// the loader is the durable path that puts the served
-// table on the additional disk).
+// TABLESPACE national_space where that tablespace
+// exists (the live server: the loader is the durable
+// path that puts the served table on the additional
+// disk). The clause is conditional — buildTableDdl
+// below drops it where the tablespace is absent (the
+// checks database has no national_space; a hardcoded
+// clause there broke CI #494, BUG-495) — so the
+// migration itself carries no tablespace clause either.
 const BUILD_TABLE_DDL = `CREATE TABLE ${BUILD_TABLE} (
   reference text NOT NULL,
   borough text NOT NULL,
@@ -137,6 +140,22 @@ const BUILD_TABLE_DDL = `CREATE TABLE ${BUILD_TABLE} (
   seq bigint NOT NULL,
   UNIQUE (seq)
 ) TABLESPACE national_space`;
+
+// BUG-495 (14 Dec 2026): the tablespace clause for the
+// build table — the full DDL where national_space
+// exists, the DDL without the clause where it does not.
+// The name is a constant in the lookup, so there is
+// nothing to escape. The same existence-first pattern
+// as the BUG-494 pairs index (pairsIndexTablespace):
+// a hardcoded clause broke CI #494 because CI's
+// Postgres has no national_space.
+async function buildTableDdl(client) {
+  const { rows } = await client.query(
+    "SELECT 1 FROM pg_tablespace WHERE spcname = 'national_space'",
+  );
+  if (rows.length > 0) return BUILD_TABLE_DDL;
+  return BUILD_TABLE_DDL.replace(") TABLESPACE national_space", ")");
+}
 
 const RETRY_DELAYS_MS = [5000, 15000, 30000, 60000];
 
@@ -327,27 +346,26 @@ export async function loadBoroughLinks(client, { log = null } = {}) {
 
 // The build table, ready for staging. A run that is NOT
 // resuming drops any stale build table and recreates it
-// with TABLESPACE national_space — the migration's
-// CREATE carries no tablespace clause (CI has no
-// national_space), so a fresh start is the one moment
-// the placement is guaranteed; a resumed run keeps the
-// table its interrupted run created, which a fresh start
-// already placed. The checkpoint read decides: a
-// checkpoint can only exist after a run that already
-// placed the table.
+// — on national_space where that tablespace exists
+// (buildTableDdl), the default tablespace elsewhere.
+// The migration's CREATE carries no tablespace clause
+// (CI has no national_space), so a fresh start is the
+// one moment the placement is guaranteed; a resumed run
+// keeps the table its interrupted run created, which a
+// fresh start already placed. The checkpoint read
+// decides: a checkpoint can only exist after a run that
+// already placed the table.
 export async function prepareBuildTable(client, edition) {
   const checkpoint = await readCheckpoint(client, LOADER_NAME);
   const resuming =
     checkpoint !== null && checkpoint !== undefined && checkpoint.edition === edition;
+  const ddl = await buildTableDdl(client);
   if (!resuming) {
     await client.query(`DROP TABLE IF EXISTS ${BUILD_TABLE}`);
-    await client.query(BUILD_TABLE_DDL);
+    await client.query(ddl);
   } else {
     await client.query(
-      BUILD_TABLE_DDL.replace(
-        `CREATE TABLE ${BUILD_TABLE}`,
-        `CREATE TABLE IF NOT EXISTS ${BUILD_TABLE}`,
-      ),
+      ddl.replace(`CREATE TABLE ${BUILD_TABLE}`, `CREATE TABLE IF NOT EXISTS ${BUILD_TABLE}`),
     );
   }
   return { resuming };
@@ -668,7 +686,7 @@ export async function* fixturePages(rows, { startAfter = null } = {}) {
   if (rows.length === 0) yield { records: [], searchAfter: 0, total: 0 };
 }
 
-async function main() {
+export async function main() {
   const startedAt = Date.now();
   const args = process.argv.slice(2);
   const verifyOnly = args.includes("--verify-only");
@@ -701,10 +719,15 @@ async function main() {
       })
     : null;
 
+  // BUG-495: total is read in the catch below (the
+  // failure line reports filed/total), so it must be
+  // declared outside the try — a let inside the try is
+  // invisible to the catch, and any error in the try was
+  // masked as "total is not defined" (CI #494).
+  let pageSource;
+  let total;
   try {
     if (client) await prepareBuildTable(client, edition);
-    let pageSource;
-    let total;
     if (fixture) {
       const rows = JSON.parse(await readFile(join(fileDir, "applications.json"), "utf8"));
       total = rows.length;

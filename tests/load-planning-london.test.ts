@@ -11,15 +11,38 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { createLoaderResume } from "../loaders/loader-resume.mjs";
 import {
   PLANNING_LONDON_COLUMNS,
   filePlanningLondon,
   fixturePages,
+  main,
   prepareBuildTable,
 } from "../loaders/load-planning-london.mjs";
 import { BOROUGH_LINKS } from "../loaders/planning-london-classify.mjs";
+
+// BUG-495: the CLI entry point's database, stubbed so
+// the failure-reporting path can be driven without a
+// live Postgres. The stub fails the build table's
+// CREATE the way a database without national_space
+// does — the exact failure CI #494 hit.
+vi.mock("pg", () => {
+  class FailingClient {
+    async connect() {}
+    async end() {}
+    async query(sql: string) {
+      const s = sql.replace(/\s+/g, " ").trim();
+      if (s.startsWith("SELECT loader, edition, expected")) return { rows: [] };
+      if (s.startsWith("SELECT 1 FROM pg_tablespace")) return { rows: [] };
+      if (s.startsWith("DROP TABLE")) return { rows: [] };
+      if (s.startsWith("CREATE TABLE"))
+        throw new Error('tablespace "national_space" does not exist');
+      return { rows: [] };
+    }
+  }
+  return { default: { Client: FailingClient } };
+});
 
 const here = join(fileURLToPath(import.meta.url), "..");
 const fixtureDir = join(here, "fixtures", "planning-london");
@@ -63,6 +86,11 @@ class FakePlanningDb {
   indexes = new Map<string, string | undefined>();
   checkpoints = new Map<string, FakeCheckpoint>();
   queries: string[] = [];
+  // BUG-495: whether national_space exists — false by
+  // default (the checks database's shape), true for the
+  // live server's shape. prepareBuildTable's tablespace
+  // lookup answers from this flag.
+  nationalSpaceExists = false;
 
   table(name: string): FakePlanningRow[] {
     return this.tables.get(name) ?? [];
@@ -77,6 +105,9 @@ class FakePlanningDb {
     if (s.startsWith("SELECT to_regclass")) {
       const name = (params[0] as string).replace("public.", "");
       return { rows: [{ oid: this.tables.has(name) ? "12345" : null }] };
+    }
+    if (s.startsWith("SELECT 1 FROM pg_tablespace")) {
+      return { rows: this.nationalSpaceExists ? [{ "?column?": 1 }] : [] };
     }
     if (s.startsWith("SELECT loader, edition, expected")) {
       const cp = this.checkpoints.get(params[0] as string);
@@ -365,5 +396,47 @@ describe("load-planning-london — fixture filing", () => {
     expect(
       db.table(LIVE).filter((r) => r.category === "conditions" && r.decision_norm === "Refused"),
     ).toHaveLength(1);
+  });
+});
+
+describe("load-planning-london — build table tablespace (BUG-495)", () => {
+  it("omits the TABLESPACE clause where national_space is absent (the checks database)", async () => {
+    const db = new FakePlanningDb();
+    db.tables.set(LIVE, []);
+    await prepareBuildTable(db, "13/12/2023");
+    const create = db.queries.find((q) => q.startsWith(`CREATE TABLE ${BUILD}`));
+    expect(create).toBeDefined();
+    expect(create).not.toContain("TABLESPACE");
+  });
+
+  it("keeps TABLESPACE national_space where the tablespace exists (the live server)", async () => {
+    const db = new FakePlanningDb();
+    db.nationalSpaceExists = true;
+    db.tables.set(LIVE, []);
+    await prepareBuildTable(db, "13/12/2023");
+    const create = db.queries.find((q) => q.startsWith(`CREATE TABLE ${BUILD}`));
+    expect(create).toBeDefined();
+    expect(create).toContain("TABLESPACE national_space");
+  });
+});
+
+describe("load-planning-london — failure reporting (BUG-495)", () => {
+  it("reports the underlying error when the build table cannot be created, not 'total is not defined'", async () => {
+    // main() reads its arguments and DATABASE_URL from
+    // the process; pin both for this call and restore
+    // them after, so no other test sees the switch.
+    const argv = process.argv;
+    process.argv = ["node", "load-planning-london.mjs", "--file", fixtureDir];
+    process.env.DATABASE_URL = "postgresql://mock:mock@localhost:1/mock";
+    try {
+      // Before the fix this rejected with
+      // "total is not defined": the catch read a `total`
+      // declared inside the try, masking the tablespace
+      // error the CREATE TABLE actually threw.
+      await expect(main()).rejects.toThrow('tablespace "national_space" does not exist');
+    } finally {
+      process.argv = argv;
+      delete process.env.DATABASE_URL;
+    }
   });
 });
