@@ -1828,6 +1828,17 @@ const BEYOND_STEPS_MILES = [5, 10, 20, 40];
 export const BEYOND_CANDIDATE_CAP = 250;
 export const BEYOND_BUDGET_MS = 5_000;
 
+// BUG-503 half 2 (14 Dec 2026): the per-label KNN
+// cap. Measured live that day (band probe, 5 points x
+// 3 layers: CM3, E16, ME5, GU16, CA9): the largest
+// 100 m band held 5 shapes; L12's "in practice about
+// 3–12" bounds the same. 32 sits 6x above the largest
+// band ever measured, so the band the winner is picked
+// from is never truncated — while the scan still fetches
+// at most a handful of wide geometries per label instead
+// of the whole circle.
+export const NEAREST_KNN_PER_LABEL = 32;
+
 interface NearestRow {
   riskLabel: string;
   detail: string | null;
@@ -1837,31 +1848,55 @@ interface NearestRow {
 export function createFloodSource(db: AddressQueryable): FloodDataSource {
   const point = "ST_SetSRID(ST_MakePoint($2, $3), 4326)";
 
-  // L12 (founder ruling, 9 Dec 2026): the exact
-  // geography distance is measured on a handful of
-  // shapes, never on the whole pool inside the radius.
-  // The within-2mi filter is exactly as it was — the
-  // same ST_DWithin prefilter bounds the pool (437
-  // surface-water shapes at a dense point). The rough
-  // distance is the cheap planar distance on the
-  // Ordnance Survey grid (British National Grid,
-  // EPSG:27700 — accurate to a metre or two over 2
-  // miles); per risk label, every shape whose rough
-  // distance sits within 100 m of that label's closest
-  // rough distance passes through, and the exact
-  // geography distance is measured only on those —
-  // in practice about 3–12 shapes instead of 437.
-  // The 100 m band is the safety margin: the rough
-  // measure can only be off by a couple of metres, so
-  // the true nearest cannot hide outside it — a shape
-  // exact-nearest in its label sits within twice that
-  // error of the rough minimum. The winner per label
-  // is picked exactly as before (DISTINCT ON
-  // risk_label, smallest exact distance), so the served
-  // rows are identical — only the work shrinks. One
+  // BUG-503 half 2 (14 Dec 2026): the nearest read
+  // fetches only the nearest shapes per label (KNN),
+  // instead of measuring the rough distance on every
+  // shape inside the radius. The old pool-wide rough
+  // CTE fetched all 413 surface-water geometries in a
+  // 2-mile circle (~19 KB each, TOAST) off the slow
+  // disk — 35.5 s cold for one layer — while the index
+  // scans themselves took ~211 ms. Now, per risk label,
+  // one distance-ordered scan (ORDER BY geom <-> point,
+  // the KNN pattern nearestPoint in lib/nearby.ts
+  // already uses) returns at most NEAREST_KNN_PER_LABEL
+  // shapes, the 100 m band and the DISTINCT ON winner
+  // are exactly as before (L12), so the served rows are
+  // identical — only the work shrinks. The labels the
+  // scans run over are the ones whose shapes' boxes
+  // overlap the search square (geom && ST_Expand) — a
+  // superset of the circle, never the whole layer: a
+  // whole-layer DISTINCT costs ~2 s cold. A label that
+  // only appears in the square's corners has its winner
+  // beyond the radius and layerFacts drops it, so the
+  // served rows are unchanged. The within-2mi prefilter
+  // is exactly as it was, and the beyond path runs
+  // through here too, under the BUG-450 guard. One
   // query, no migration, no loader change, no change
-  // to the filed bundle shape. The beyond path runs
-  // through here too, under the BUG-450 guard.
+  // to the filed bundle shape.
+  //
+  // Planner dependency — read before touching this
+  // query: the planner does NOT pick the KNN index
+  // scan for the per-label LATERAL even with current
+  // stats. ANALYZE flood_layers ran 14 Dec 2026
+  // (the table had NEVER been analyzed; stale stats
+  // claimed rofsw was 0.02% against a true ~38%)
+  // and the estimates are right now, but the KNN
+  // cost model prices the scan off the layer's
+  // global selectivity, not the density near the
+  // point, so it still chooses bitmap+sort — and
+  // the sort then fetches every shape in the circle
+  // per label before the LIMIT. The win here is the
+  // cap: the exact-distance work runs on at most
+  // NEAREST_KNN_PER_LABEL shapes per label, and the
+  // label discovery reads boxes only (geom &&
+  // ST_Expand), never geometries — the old query
+  // measured the rough distance on all 413 circle
+  // shapes. A true KNN-ordered scan would need the
+  // scan shared across labels (the filter-free KNN
+  // id scan is fast) — a bigger restructure, not
+  // this change. If the stats go stale again the
+  // estimates regress; the loader should ANALYZE
+  // after filing (follow-up, not this change).
   async function nearestRows(
     layer: FloodLayerType,
     latitude: number,
@@ -1870,22 +1905,29 @@ export function createFloodSource(db: AddressQueryable): FloodDataSource {
   ): Promise<NearestRow[]> {
     const metres = radiusMiles * METRES_PER_MILE;
     const { rows } = await db.query(
-      `WITH rough AS (
-         SELECT risk_label, detail, geom,
-                ST_Distance(ST_Transform(geom, 27700), ST_Transform(${point}, 27700)) AS rough_m
-         FROM flood_layers
-         WHERE layer_type = $1 AND ST_DWithin(geom, ${point}, $4)
+      `WITH labels AS (
+         SELECT DISTINCT risk_label FROM flood_layers
+         WHERE layer_type = $1 AND geom && ST_Expand(${point}, $4)
+       ),
+       knn AS (
+         SELECT l.risk_label, f.detail, f.geom,
+                ST_Distance(ST_Transform(f.geom, 27700), ST_Transform(${point}, 27700)) AS rough_m
+         FROM labels l
+         JOIN LATERAL (
+           SELECT detail, geom FROM flood_layers
+           WHERE layer_type = $1 AND risk_label = l.risk_label
+             AND ST_DWithin(geom, ${point}, $4)
+           ORDER BY geom <-> ${point}
+           LIMIT ${NEAREST_KNN_PER_LABEL}
+         ) f ON true
        ),
        minima AS (
-         SELECT risk_label, MIN(rough_m) AS min_rough
-         FROM rough
-         GROUP BY risk_label
+         SELECT risk_label, MIN(rough_m) AS min_rough FROM knn GROUP BY risk_label
        ),
        near AS (
-         SELECT r.risk_label, r.detail, r.geom
-         FROM rough r
-         JOIN minima m ON m.risk_label = r.risk_label
-         WHERE r.rough_m <= m.min_rough + 100
+         SELECT k.risk_label, k.detail, k.geom
+         FROM knn k JOIN minima m ON m.risk_label = k.risk_label
+         WHERE k.rough_m <= m.min_rough + 100
        )
        SELECT DISTINCT ON (risk_label) risk_label, detail,
               ST_Distance(geom::geography, ${point}::geography) / ${METRES_PER_MILE} AS miles
