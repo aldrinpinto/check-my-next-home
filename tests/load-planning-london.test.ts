@@ -85,6 +85,9 @@ class FakePlanningDb {
   tables = new Map<string, FakePlanningRow[]>();
   indexes = new Map<string, string | undefined>();
   checkpoints = new Map<string, FakeCheckpoint>();
+  // BUG-497: the retained_tables registry, as the
+  // migration leaves it — edition is a date column.
+  retained: Record<string, unknown>[] = [];
   queries: string[] = [];
   // BUG-495: whether national_space exists — false by
   // default (the checks database's shape), true for the
@@ -129,6 +132,55 @@ class FakePlanningDb {
     if (s.startsWith("DELETE FROM loader_checkpoint")) {
       this.checkpoints.delete(params[0] as string);
       return { rows: [], rowCount: 1 };
+    }
+    // BUG-497: the retain helper's registry. The
+    // edition column is a date (migration 0054), so
+    // the INSERT enforces it the way Postgres does —
+    // a DD/MM/YYYY edition fails here, not in CI's
+    // database job.
+    if (s.includes("FROM retained_tables") && s.includes("status = 'held'")) {
+      const live = params[0] as string | undefined;
+      return {
+        rows: this.retained.filter((r) => !live || r.live_table === live),
+      };
+    }
+    if (s.startsWith("INSERT INTO retained_tables")) {
+      // The registry's edition column is a date: only
+      // an ISO date (or null) files — anything else is
+      // the live failure, verbatim.
+      const edition = params[5] as string | null;
+      const iso = typeof edition === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(edition) : null;
+      const realDate =
+        iso !== null && !Number.isNaN(Date.parse(`${iso[1]}-${iso[2]}-${iso[3]}T00:00:00Z`));
+      if (edition !== null && !realDate) {
+        throw new Error(`date/time field value out of range: "${edition}"`);
+      }
+      this.retained.push({
+        live_table: params[0],
+        retained_name: params[1],
+        kind: params[2],
+        key_column: params[3],
+        key_values: params[4],
+        edition: params[5],
+        reason: params[6],
+        landed: false,
+        status: "held",
+      });
+      return { rows: [], rowCount: 1 };
+    }
+    if (s.startsWith("UPDATE retained_tables SET landed = true")) {
+      const row = this.retained.find((r) => r.retained_name === params[0] && r.status === "held");
+      if (row) {
+        row.landed = true;
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }
+    if (s.startsWith("SELECT pg_total_relation_size")) {
+      return { rows: [{ n: 0 }] };
+    }
+    if (s.includes("FROM pg_class c LEFT JOIN pg_tablespace")) {
+      return { rows: [{ tablespace: "pg_default", location: null }] };
     }
     if (s.includes(`FROM planning_london_borough_links`)) {
       return {
@@ -204,7 +256,10 @@ class FakePlanningDb {
       this.indexes.delete(m[1]);
       return { rows: [], rowCount: 0 };
     }
-    if (s.startsWith("SELECT count(*)::int AS n FROM")) {
+    if (
+      s.startsWith("SELECT count(*)::int AS n FROM") ||
+      s.startsWith("SELECT count(*)::bigint AS n FROM")
+    ) {
       const name = s.match(/FROM (\w+)/)![1];
       return { rows: [{ n: this.table(name).length }] };
     }
@@ -437,6 +492,47 @@ describe("load-planning-london — failure reporting (BUG-495)", () => {
     } finally {
       process.argv = argv;
       delete process.env.DATABASE_URL;
+    }
+  });
+});
+
+describe("load-planning-london — retain registry edition (BUG-497)", () => {
+  it("files the retain registry's edition as a real date, not the DD/MM/YYYY window start", async () => {
+    // The file-level beforeEach sets CMNH_NO_RETAIN=1
+    // for every other test — this one runs the retain
+    // for real, as the live load does. The registry's
+    // edition column is a date (migration 0054); the
+    // loader's DD/MM/YYYY window start cannot be cast
+    // to one, so the first live load failed at the
+    // retain step with: date/time field value out of
+    // range: "14/12/2023".
+    delete process.env.CMNH_NO_RETAIN;
+    const db = new FakePlanningDb();
+    try {
+      db.tables.set(LIVE, []);
+      await prepareBuildTable(db, "14/12/2023");
+      const result = await filePlanningLondon({
+        client: db,
+        pageSource: (startAfter: number | null) => fixturePages(goldenRows, { startAfter }),
+        total: goldenRows.length,
+        edition: "14/12/2023",
+        fixtureExpected: fixture.expected,
+        resume: resumeFor(db),
+      });
+      expect(result.filed).toBe(100);
+      // One registry row for this filing: the window
+      // start as a real date, and the swap marked it
+      // landed.
+      expect(db.retained).toHaveLength(1);
+      expect(db.retained[0].live_table).toBe(LIVE);
+      expect(db.retained[0].edition).toBe("2023-12-14");
+      expect(db.retained[0].landed).toBe(true);
+      // The checkpoint edition is untouched — the live
+      // run's resume still matches its "14/12/2023"
+      // checkpoint, so no re-fetch is needed.
+      expect(result.logLine).toContain("window from 14/12/2023");
+    } finally {
+      process.env.CMNH_NO_RETAIN = "1";
     }
   });
 });

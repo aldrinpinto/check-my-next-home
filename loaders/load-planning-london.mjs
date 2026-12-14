@@ -547,9 +547,18 @@ export async function filePlanningLondon({
   // 2 — retain the old register before the swap (the
   // safety build: the helper honours CMNH_NO_RETAIN
   // itself, so a fixture load never trips on a hold).
+  // BUG-497 (14 Dec 2026): the registry's edition
+  // column is a date (migration 0054), so the retain
+  // gets the window start as ISO — the loader's own
+  // edition stays DD/MM/YYYY, which the checkpoint
+  // (a text column) already holds for the live run's
+  // resume. Passing the DD/MM/YYYY edition straight
+  // through failed the first live load at this step
+  // with: date/time field value out of range:
+  // "14/12/2023".
   progress?.stage("retaining the old register before the swap");
   const retained = await retainLiveTable(client, LIVE_TABLE, {
-    edition,
+    edition: parseDatahubDate(edition),
     reason: "load-planning-london 3-year window",
     log: (line) => progress?.stage(line),
   });
