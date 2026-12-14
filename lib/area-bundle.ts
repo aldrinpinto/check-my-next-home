@@ -432,7 +432,12 @@ export interface EpcCertificate {
   addressLine3: string | null;
   postTown: string | null;
   postcode: string;
-  uprn: string | null;
+  // The register files the UPRN as a JSON number (the
+  // golden home's own certificate carries 10090848776,
+  // not "10090848776") and the filed artefact keeps it
+  // verbatim — a consumer that needs a string coerces it
+  // (buildEpc does, for the planning path below).
+  uprn: string | number | null;
   band: string | null;
   ratingCurrent: number | null;
   potentialBand: string | null;
@@ -2821,7 +2826,10 @@ async function buildEpc(
     // section's own-history match keys on this. Null
     // where no certificate carries one — the planning
     // section then falls back to the exact-address match.
-    homeUprn: matchedRaw[0]?.uprn ?? null,
+    // The certificate files the UPRN as a number (BUG-496)
+    // and the planning path takes a string, so coerce here
+    // — the one place the EPC value enters that path.
+    homeUprn: matchedRaw[0]?.uprn == null ? null : String(matchedRaw[0].uprn),
   };
 }
 
@@ -3158,9 +3166,13 @@ const MID_ULSTER_COUNCIL = "Mid Ulster";
 // street + site number match the home's address exactly.
 // Everything else in the circle is nearby. A UPRN is
 // compared 12-digit padded on both sides — the loader
-// files padded, the EPC certificate may not be.
-function padPlanningUprn(value: string): string {
-  return value.replace(/[^0-9]/g, "").padStart(12, "0");
+// files padded, the EPC certificate may not be, and may
+// file it as a number (BUG-496) — so the pad takes either
+// shape and coerces before stripping.
+function padPlanningUprn(value: string | number): string {
+  return String(value)
+    .replace(/[^0-9]/g, "")
+    .padStart(12, "0");
 }
 
 function exactPlanningAddressPossible(home: ResolvedAddress | null): boolean {

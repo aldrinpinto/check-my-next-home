@@ -362,6 +362,59 @@ describe("planning applications — the London filed state (D14, Phase 1)", () =
     expect(planning.nearby?.map((r) => r.reference)).toEqual(["26/00002/HH"]);
   });
 
+  it("a UPRN match still puts the row in the home's own history when the certificate files the UPRN as a number (BUG-496)", async () => {
+    const source = new MinimalAreaSource();
+    // The register files the UPRN as a JSON number — the
+    // golden home's own certificate carries 10090848776,
+    // not "10090848776" — and the filed artefact keeps it
+    // verbatim. The planning match must take the number as
+    // the same UPRN, never crash on it.
+    source.epcArtefactValue = {
+      certificates: [
+        {
+          certificateNumber: "2041-1785-8070-7006-5925",
+          addressLine1: "6 Exeter Road",
+          addressLine2: null,
+          addressLine3: null,
+          postTown: "LONDON",
+          postcode: "E16 1GN",
+          uprn: 10090848776,
+          band: "B",
+          ratingCurrent: 84,
+          potentialBand: "B",
+          totalFloorArea: 91,
+          dwellingType: "Ground-floor maisonette",
+          assessmentType: "RdSAP",
+          registrationDate: "2023-05-25",
+        },
+      ],
+      certificateCount: 1,
+      sourceName: "EPC register",
+      sourceDate: "2023-05-25",
+      loadedAt: "2026-12-13T00:00:00.000Z",
+    };
+    source.planningFacts = {
+      filed: true,
+      rows: [
+        row({
+          reference: "26/00001/HH",
+          uprn: "10090848776",
+          street: "Somewhere Else",
+          siteNumber: "99",
+        }),
+        row({ reference: "26/00002/HH", street: "Exeter Road", siteNumber: "8" }),
+      ],
+      windowStart: "2023-12-13",
+      loadedAt: "2026-12-13",
+    };
+    const { sections } = await bundle(londonHome(londonDirectory()), source);
+    const planning = sections.planningApplications;
+    expect(planning.state).toBe("filed");
+    expect(planning.ownChecked).toBe(true);
+    expect(planning.ownHistory?.map((r) => r.reference)).toEqual(["26/00001/HH"]);
+    expect(planning.nearby?.map((r) => r.reference)).toEqual(["26/00002/HH"]);
+  });
+
   it("an exact address match is the fallback when no UPRN resolves", async () => {
     const source = new MinimalAreaSource();
     source.planningFacts = {
