@@ -159,6 +159,27 @@ describe("the union rebuild — build under a fresh name, swap by rename", () =>
     expect(db.indexRetired).toBeNull();
   });
 
+  it("the pairs index builds without a tablespace clause where national_space is absent (BUG-494)", async () => {
+    const db = new FakePickingDb();
+    await fileSalesPass(db);
+    const pairs = db.statements.find((sql) =>
+      sql.startsWith("CREATE INDEX picking_index_build_pairs_idx"),
+    );
+    expect(pairs).toBeDefined();
+    expect(pairs).not.toContain("TABLESPACE");
+  });
+
+  it("the pairs index builds on national_space where that tablespace exists (BUG-494)", async () => {
+    const db = new FakePickingDb();
+    db.nationalSpaceExists = true;
+    await fileSalesPass(db);
+    const pairs = db.statements.find((sql) =>
+      sql.startsWith("CREATE INDEX picking_index_build_pairs_idx"),
+    );
+    expect(pairs).toBeDefined();
+    expect(pairs).toContain("TABLESPACE national_space");
+  });
+
   it("a failure at the swap leaves the old union serving and nothing behind", async () => {
     const db = new FakePickingDb();
     await fileSalesPass(db);

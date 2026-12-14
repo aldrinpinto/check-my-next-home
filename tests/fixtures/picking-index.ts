@@ -191,6 +191,12 @@ export class FakePickingDb {
   cacheAnswers: Record<string, Record<string, unknown>> = {};
   // When set, any statement containing this substring
   // throws — the atomicity tests' failure injection.
+  // BUG-494: the pairs-index CREATE carries TABLESPACE
+  // national_space only where that tablespace exists.
+  // The fake answers the lookup from this flag — false
+  // (the CI shape: no national_space) unless a test
+  // sets it true (the play-server shape).
+  nationalSpaceExists = false;
   failOn: string | null = null;
 
   private snapshot: string | null = null;
@@ -306,6 +312,12 @@ export class FakePickingDb {
     // resume handle — so the check answers "present".
     if (sql === "SELECT to_regclass($1) AS oid") {
       return { rows: [{ oid: 12345 }] };
+    }
+    // BUG-494: the pairs-index CREATE carries TABLESPACE
+    // national_space only where that tablespace exists;
+    // the rebuild asks the catalog first.
+    if (sql === "SELECT 1 FROM pg_tablespace WHERE spcname = 'national_space'") {
+      return { rows: this.nationalSpaceExists ? [{ "?column?": 1 }] : [] };
     }
 
     // BUG-368: the resume staging setup — the persistent

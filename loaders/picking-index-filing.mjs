@@ -474,6 +474,24 @@ export const UNION_RETIRED_TABLE = "picking_index_retired";
 // hold (M7.15C). The place table (M7.15D) rebuilds
 // beside it on the same paths, under the same rule
 // for place names.
+// BUG-494 (14 Dec 2026): the tablespace clause for the
+// pairs index — " TABLESPACE national_space" where that
+// tablespace exists, "" where it does not. The name is a
+// constant in the lookup, so there is nothing to escape;
+// the lookup is the guard. The unconditional clause broke
+// CI #492 (`tablespace "national_space" does not exist`)
+// because CI's Postgres has no national_space — the same
+// existence-first pattern as ensureStageTable's
+// to_regclass guard (BUG-413) and retain-swap's
+// tablespaceClause: a tablespace-bearing statement is
+// only ever issued after proving the tablespace is there.
+async function pairsIndexTablespace(client) {
+  const { rows } = await client.query(
+    "SELECT 1 FROM pg_tablespace WHERE spcname = 'national_space'",
+  );
+  return rows.length > 0 ? " TABLESPACE national_space" : "";
+}
+
 export async function rebuildPickingIndex(client, { includeEpc = true, progress = null } = {}) {
   // A leftover under either swap name can only be a
   // relic of a process that died outside a transaction
@@ -603,13 +621,17 @@ export async function rebuildPickingIndex(client, { includeEpc = true, progress 
   // the planner matches it. Built on the build table
   // like the covering index, and renamed in the swap
   // below, so every rebuild carries it: a migration
-  // alone would not survive the swap. TABLESPACE
-  // national_space (founder, 13 Dec 2026): the pairs
-  // indexes live on the additional disk, and the clause
-  // keeps this one there across rebuilds.
+  // alone would not survive the swap. The tablespace
+  // clause is conditional (BUG-494): national_space
+  // where that tablespace exists — the play server, so
+  // the index stays on the additional disk across
+  // rebuilds — and no clause where it does not, so CI
+  // and fresh databases build it on the default
+  // tablespace.
+  const pairsTablespace = await pairsIndexTablespace(client);
   await client.query(
     `CREATE INDEX ${UNION_BUILD_TABLE}_pairs_idx
-       ON ${UNION_BUILD_TABLE} (postcode, (btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g')))) INCLUDE (street, paon, saon, town) TABLESPACE national_space`,
+       ON ${UNION_BUILD_TABLE} (postcode, (btrim(regexp_replace(regexp_replace(upper(street), '[^A-Z0-9]+', ' ', 'g'), ' +', ' ', 'g')))) INCLUDE (street, paon, saon, town)${pairsTablespace}`,
   );
   progress?.heartbeat({ stage: "rebuild", done: 2, total: 4, every: 1 });
   // THE SWAP: the served name moves to the retired
