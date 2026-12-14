@@ -755,8 +755,17 @@ export function createSoldPricesSource(
           const loaderArgs = fileDir
             ? [loaderPath, "--file", fileDir, "--", postcode]
             : [loaderPath, "--", postcode];
+          // Founder ruling, 14 Dec 2026: on-demand legacy
+          // loads skip retention — no hold on on-demand
+          // loads. A visitor checking a never-filed postcode
+          // fires this spawn; without the flag the load
+          // leaves a person-cleared hold standing and a
+          // second visitor's cold load for a different
+          // postcode fails until it is cleared (BUG-487).
+          // The monthly-cycle / real filing loads spawn the
+          // loader directly and keep retention and the hold.
           const { stdout } = await execFileAsync(process.execPath, loaderArgs, {
-            env: { ...process.env, DATABASE_URL: databaseUrl },
+            env: { ...process.env, DATABASE_URL: databaseUrl, CMNH_NO_RETAIN: "1" },
             maxBuffer: 16 * 1024 * 1024,
           });
           const edition = /edition (\d{4}-\d{2}-\d{2})/.exec(stdout)?.[1] ?? null;

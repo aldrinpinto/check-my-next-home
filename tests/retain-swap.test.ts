@@ -597,4 +597,24 @@ describe("the CMNH_NO_RETAIN opt-out (BUG-487)", () => {
     expect(source).toContain("env: process.env,");
     expect(source).toMatch(/process\.env\.CMNH_NO_RETAIN = "1";[\s\S]*spawn\(/);
   });
+
+  it("the served app's on-demand sold-prices spawn skips retention (founder ruling, 14 Dec 2026)", async () => {
+    // lib/sold-prices.ts loadPostcode spawns the loader
+    // when a visitor checks a never-filed postcode. The
+    // founder ruled on-demand legacy loads skip retention:
+    // without the flag the load leaves a person-cleared
+    // hold standing and a second visitor's cold load for a
+    // different postcode fails until it is cleared
+    // (BUG-487). This test guards the wiring itself: no
+    // database is involved, so it reads the source and
+    // asserts the flag rides the env the loader spawn
+    // inherits.
+    const source = await readFile(
+      join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "sold-prices.ts"),
+      "utf8",
+    );
+    expect(source).toContain(
+      'env: { ...process.env, DATABASE_URL: databaseUrl, CMNH_NO_RETAIN: "1" },',
+    );
+  });
 });
