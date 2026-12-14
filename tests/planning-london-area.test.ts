@@ -311,6 +311,20 @@ describe("planning applications — the London filed state (D14, Phase 1)", () =
     });
   });
 
+  it("the filed planning source line reads 'data from' the window start, never 'data to' (BUG-498)", async () => {
+    // 13 December 2023 is the START of the three-year
+    // window, not the data's end — "data to" wrongly
+    // implied the data ended in Dec 2023. The other
+    // sources' dates are their data's end, so they keep
+    // "data to" (pinned in area-bundle.test.ts).
+    const source = new MinimalAreaSource();
+    source.planningFacts = goldenFacts();
+    const { sections } = await bundle(londonHome(londonDirectory()), source);
+    const planning = sections.planningApplications;
+    expect(planning.state).toBe("filed");
+    expect(planning.sourceLine).toBe("Planning London Datahub — data from 13 December 2023");
+  });
+
   it("a UPRN match puts the row in the home's own history", async () => {
     const source = new MinimalAreaSource();
     // The home's EPC certificate carries its UPRN — the

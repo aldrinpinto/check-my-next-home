@@ -213,8 +213,14 @@ function monthLabel(isoDate: string): string {
   return `${MONTH_NAMES[m - 1]} ${y}`;
 }
 
-function sourceLineOf(sourceName: string | null, sourceDate: string | null): string | null {
-  return sourceName && sourceDate ? `${sourceName} — data to ${dateLabel(sourceDate)}` : null;
+function sourceLineOf(
+  sourceName: string | null,
+  sourceDate: string | null,
+  direction: "to" | "from" = "to",
+): string | null {
+  return sourceName && sourceDate
+    ? `${sourceName} — data ${direction} ${dateLabel(sourceDate)}`
+    : null;
 }
 
 function round3(miles: number): number {
@@ -3284,7 +3290,12 @@ function buildPlanningApplications(
         "Planning applications for this home come from the Planning London Datahub, the Greater London Authority's record of the 33 London boroughs' and the City of London's applications, within 500 metres of the home and the last three years. An application is a proposal, not a decision: being published does not mean it was permitted, and permission does not mean anything has been built.",
       sourceName: "Planning London Datahub",
       sourceDate: facts.windowStart,
-      sourceLine: sourceLineOf("Planning London Datahub", facts.windowStart),
+      // "from", not "to" (BUG-498): the window start is
+      // where the three years of records BEGIN — "data
+      // to" wrongly implied the data ended in Dec 2023.
+      // The other sources keep "to": their date is the
+      // data's end.
+      sourceLine: sourceLineOf("Planning London Datahub", facts.windowStart, "from"),
       ownHistory,
       nearby,
       ownChecked,
