@@ -4892,6 +4892,125 @@ describe("the database source", () => {
     expect(seen.flatMap(([, p]) => p)).toContain("Epsom and Ewell");
     expect(await dbSource.article4Gate(null)).toBe(false);
   });
+
+  it("the four designation types run concurrently, not sequentially (BUG-507)", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const db = {
+      query: async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return { rows: [] };
+        } finally {
+          inFlight -= 1;
+        }
+      },
+    };
+    const dbSource = createAreaSource(db as never, { databaseUrl: "postgres://unused" });
+    const facts = await dbSource.designationFacts(52.110586, -2.074856);
+    // Sequential code issues one query at a time (peak 1); the
+    // four types each start their first read at once.
+    expect(peak).toBeGreaterThan(1);
+    expect(Object.keys(facts.byType).sort()).toEqual(["ramsar", "sac", "spa", "sssi"]);
+    expect(facts.overlaps).toEqual([]);
+  });
+
+  it("designation results are unchanged for a postcode far from any designation (BUG-507)", async () => {
+    // A far postcode: nothing within 2 miles, the beyond ladder
+    // runs to 40 miles and finds Walmore Common at 22.7 miles.
+    // Each type answers with its own id, so the overlap query
+    // runs (four candidate ids) and must come after all four.
+    const ids: Record<string, number> = { sssi: 7, sac: 8, spa: 9, ramsar: 10 };
+    const kinds: string[] = [];
+    const nearestRadii: Record<string, number[]> = {};
+    const db = {
+      query: async (sql: string, params: unknown[] = []) => {
+        const layer = String(params[0] ?? "");
+        if (sql.includes("ST_Intersects")) {
+          kinds.push("overlaps");
+          return { rows: [] };
+        }
+        if (sql.includes("count(*)")) return { rows: [{ n: 100 }] };
+        if (sql.includes("source_name"))
+          return { rows: [{ source_name: "Natural England", source_date: "2026-01-01" }] };
+        if (sql.includes("ST_Covers")) return { rows: [] };
+        if (sql.includes("ST_DWithin")) {
+          kinds.push("nearest");
+          const radius = Number(params[3] ?? 0);
+          (nearestRadii[layer] ??= []).push(radius);
+          // Only the 40-mile step (~0.94 degrees at this latitude) finds it.
+          if (radius > 0.5)
+            return {
+              rows: [{ id: ids[layer], name: "Walmore Common", detail: null, miles: 22.7 }],
+            };
+          return { rows: [] };
+        }
+        return { rows: [] };
+      },
+    };
+    const dbSource = createAreaSource(db as never, { databaseUrl: "postgres://unused" });
+    const facts = await dbSource.designationFacts(52.110586, -2.074856);
+    for (const type of ["sssi", "sac", "spa", "ramsar"] as const) {
+      const byType = facts.byType[type];
+      expect(byType.filedCount).toBe(100);
+      expect(byType.covering).toEqual([]);
+      expect(byType.nearestWithin).toEqual([]);
+      expect(byType.nearestBeyond).toEqual({
+        id: ids[type],
+        name: "Walmore Common",
+        detail: null,
+        miles: 22.7,
+      });
+      // The full beyond ladder ran: 2, 5, 10, 20, 40 miles.
+      expect(nearestRadii[type]).toHaveLength(5);
+    }
+    expect(facts.overlaps).toEqual([]);
+    // The overlap query ran once, after every nearest read.
+    expect(kinds.filter((k) => k === "overlaps")).toHaveLength(1);
+    expect(kinds.indexOf("overlaps")).toBeGreaterThan(kinds.lastIndexOf("nearest"));
+  });
+
+  it("designation results are unchanged for a postcode near a designation (BUG-507)", async () => {
+    // A near postcode: the 2-mile read finds it, so the beyond
+    // ladder never runs.
+    const ids: Record<string, number> = { sssi: 11, sac: 12, spa: 13, ramsar: 14 };
+    const nearestCounts: Record<string, number> = {};
+    const db = {
+      query: async (sql: string, params: unknown[] = []) => {
+        const layer = String(params[0] ?? "");
+        if (sql.includes("ST_Intersects")) return { rows: [] };
+        if (sql.includes("count(*)")) return { rows: [{ n: 100 }] };
+        if (sql.includes("source_name"))
+          return { rows: [{ source_name: "Natural England", source_date: "2026-01-01" }] };
+        if (sql.includes("ST_Covers")) return { rows: [] };
+        if (sql.includes("ST_DWithin")) {
+          nearestCounts[layer] = (nearestCounts[layer] ?? 0) + 1;
+          const radius = Number(params[3] ?? 0);
+          if (radius < 0.1)
+            return {
+              rows: [{ id: ids[layer], name: "Tiddesley Wood", detail: null, miles: 0.99 }],
+            };
+          return { rows: [] };
+        }
+        return { rows: [] };
+      },
+    };
+    const dbSource = createAreaSource(db as never, { databaseUrl: "postgres://unused" });
+    const facts = await dbSource.designationFacts(52.110586, -2.074856);
+    for (const type of ["sssi", "sac", "spa", "ramsar"] as const) {
+      const byType = facts.byType[type];
+      expect(byType.filedCount).toBe(100);
+      expect(byType.nearestWithin).toEqual([
+        { id: ids[type], name: "Tiddesley Wood", detail: null, miles: 0.99 },
+      ]);
+      expect(byType.nearestBeyond).toBeNull();
+      // Only the 2-mile read ran — no beyond steps.
+      expect(nearestCounts[type]).toBe(1);
+    }
+    expect(facts.overlaps).toEqual([]);
+  });
 });
 
 // --- banned wording ------------------------------------------------------

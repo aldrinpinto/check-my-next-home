@@ -6553,8 +6553,17 @@ export function createAreaSource(
 
     async designationFacts(latitude, longitude) {
       const types = Object.keys(DESIGNATION_LABELS) as DesignationKind[];
+      // The four types are independent reads of the same table, so
+      // they run concurrently (BUG-507): the sequential sum was
+      // ~2s cold for postcodes far from a designation, dominated
+      // by the 40-mile beyond queries; the wall clock is now the
+      // slowest single type. The overlap query still runs after
+      // all four — it needs the candidate IDs.
+      const results = await Promise.all(types.map((type) => layerFacts(type, latitude, longitude)));
       const byType = {} as Record<DesignationKind, PlanningLayerFacts>;
-      for (const type of types) byType[type] = await layerFacts(type, latitude, longitude);
+      types.forEach((type, index) => {
+        byType[type] = results[index];
+      });
 
       const candidateIds = new Set<number>();
       for (const type of types) {
