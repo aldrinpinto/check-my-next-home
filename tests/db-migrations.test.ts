@@ -119,6 +119,27 @@ describe("database migrations", () => {
     );
   });
 
+  it("migration 0059 gives the company-ownership counts their dataset index (BUG-505)", () => {
+    // The area bundle's company-ownership guard counts
+    // and the facts GROUP BY all count company_titles
+    // per dataset, and the only index keyed on dataset
+    // was the 186 MB primary key (dataset, title_number)
+    // — each count scanned ~2.8M pkey pages (ccod
+    // 1,234 ms, GROUP BY 1,024 ms, live 15 Dec 2026).
+    // The small dataset-only index (30 MB) answers the
+    // same counts index-only from ~4k pages (ccod
+    // 288 ms, GROUP BY 393 ms). The live table already
+    // carries it (built CONCURRENTLY, no lock); this
+    // migration is the durable record for a fresh
+    // database, IF NOT EXISTS so it is a no-op where
+    // the index already exists.
+    const file = files.find((candidate) => candidate.startsWith("0059_"));
+    expect(file).toBeDefined();
+    const sql = readFileSync(join(migrationsDir, file!), "utf8");
+    expect(sql).toContain("CREATE INDEX IF NOT EXISTS company_titles_dataset_idx");
+    expect(sql).toContain("ON company_titles (dataset)");
+  });
+
   it("migration 0001 enables PostGIS and creates all 20 shelves", () => {
     const first = files.find((file) => file.startsWith("0001_"));
     expect(first).toBeDefined();

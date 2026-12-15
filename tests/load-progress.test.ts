@@ -1659,6 +1659,13 @@ describe("group C — the CLI loaders log in verify-only fixture mode", () => {
     expect(lines.at(-1)).toContain("golden homes OK (verify only, nothing filed)");
   });
 
+  // 30 s timeout (not the 5 s default): runCli spawns a node CLI
+  // subprocess, and under a full-suite run on a loaded VM it
+  // takes 6–9 s (2.9 s in isolation) — a pre-existing timing
+  // flake that failed three consecutive full prepush runs on
+  // 15 Dec 2026 (BUG-505 FIX 2) while passing in isolation.
+  // The assertion is unchanged (log output, not speed); the
+  // flood-streaming test already takes 30 s for the same reason.
   it("load-nature-designations prints stage and fixture-part lines ahead of its summary", () => {
     const out = runCli("load-nature-designations", "tests/fixtures/nature-designations");
     const lines = out.trim().split("\n");
@@ -1669,7 +1676,7 @@ describe("group C — the CLI loaders log in verify-only fixture mode", () => {
     const summaries = lines.filter((l) => l.startsWith("load-"));
     expect(summaries).toHaveLength(1);
     expect(lines.at(-1)).toBe(summaries[0]);
-  });
+  }, 30000);
 
   it("load-os-greenspace prints its read tally ahead of its summary", () => {
     const out = runCli("load-os-greenspace", "tests/fixtures/os-greenspace");

@@ -1,0 +1,30 @@
+-- Migration 0059 — dataset index for the company-ownership
+-- guard counts and facts read (BUG-505, 15 Dec 2026).
+--
+-- THE DEFECT. The area bundle's company-ownership guard counts
+-- (lib/bundle-cache.ts GUARDS.area: companyTitlesCcod /
+-- companyTitlesOcod) and the facts GROUP BY
+-- (lib/area-bundle.ts companyOwnershipFacts) all count
+-- company_titles per dataset. The only index keyed on dataset
+-- was the primary key (dataset, title_number) — 186 MB,
+-- carrying the long title_number text — so each count scanned
+-- ~2.8M pkey pages: ccod 1,234 ms, ocod 65 ms, GROUP BY
+-- 1,024 ms (EXPLAIN ANALYZE, live 15 Dec 2026).
+--
+-- THE FIX is a small index on dataset alone (30 MB): the same
+-- counts are answered index-only from ~4k pages — ccod 288 ms,
+-- ocod 55 ms, GROUP BY 393 ms. The queries are unchanged and
+-- serve identical results; the index changes only how the
+-- matching rows are counted.
+--
+-- THE FORM. The live table already carries this index, built
+-- with CREATE INDEX CONCURRENTLY on 15 Dec 2026 (no lock,
+-- ~7 s, log /home/ubuntu/company-titles-index-20261215.log)
+-- because the runner wraps each migration in its own
+-- transaction and CONCURRENTLY cannot run inside one. This
+-- migration is the durable record for a fresh database:
+-- IF NOT EXISTS makes it a no-op where the index already
+-- exists, and a plain instant build where the table is
+-- still empty.
+
+CREATE INDEX IF NOT EXISTS company_titles_dataset_idx ON company_titles (dataset);

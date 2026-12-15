@@ -81,7 +81,22 @@ import {
 //     by content hash. A read recomputes the current vector
 //     and compares: any difference is a miss. A TTL could
 //     serve a superseded edition as current; the version
-//     rule cannot (D9).
+//     rule cannot (D9). The vector's reads are independent,
+//     so they run concurrently (BUG-505 FIX 3): the
+//     sequential sum was ~2 s per check on flood and ~2 s
+//     on area; concurrent, the wall-clock is the slowest
+//     single read. The counts themselves are unchanged —
+//     replacing them with planner estimates (reltuples)
+//     would miss a same-count re-filing and a swapped
+//     table that has never been analyzed, and the stamps
+//     alone cannot see a hand-run filing, so no guard is
+//     droppable: every loader has a direct npm entry
+//     point that bypasses the runner and moves no stamp.
+//     The only detection the counts cannot give is a
+//     same-count content change from a hand run (the
+//     named residual the flood and tribunal comments
+//     carry); the timed runner's stamp closes it on the
+//     primary path.
 //   - The key is (postcode, brain, rung, home key). The rung
 //     is part of the key, so a rung-1 entry can never serve
 //     a rung-2 reader address-level facts; the home key
@@ -431,14 +446,25 @@ const GUARDS: Record<
   },
 
   async flood(db, resolution) {
-    const { rows } = await db.query(
-      "SELECT layer_type, count(*)::int AS n FROM flood_layers GROUP BY layer_type",
+    // The guard reads are independent, so they run concurrently
+    // (BUG-505 FIX 3): the sequential sum was ~2 s per check on
+    // flood and ~2 s on area; concurrent, the wall-clock is the
+    // slowest single read. Every guard is unchanged — same
+    // queries, same detection — only the concurrency changes.
+    // A hand-run filing still busts the entry the moment its
+    // count moves, exactly as before.
+    const [floodRows, climateRows, floodDefences, streetLines] = await Promise.all([
+      db.query("SELECT layer_type, count(*)::int AS n FROM flood_layers GROUP BY layer_type"),
+      db.query(
+        "SELECT layer_type, count(*)::int AS n FROM flood_climate_layers GROUP BY layer_type",
+      ),
+      countOf(db, "SELECT count(*)::int AS n FROM flood_defences"),
+      countOf(db, "SELECT count(*)::int AS n FROM street_lines").catch(() => 0),
+    ]);
+    const byLayer = new Map(floodRows.rows.map((row) => [row.layer_type as string, Number(row.n)]));
+    const byClimate = new Map(
+      climateRows.rows.map((row) => [row.layer_type as string, Number(row.n)]),
     );
-    const byLayer = new Map(rows.map((row) => [row.layer_type as string, Number(row.n)]));
-    const { rows: climateRows } = await db.query(
-      "SELECT layer_type, count(*)::int AS n FROM flood_climate_layers GROUP BY layer_type",
-    );
-    const byClimate = new Map(climateRows.map((row) => [row.layer_type as string, Number(row.n)]));
     return {
       directory: directoryGuard(resolution),
       // The per-layer filed counts the flood source itself
@@ -450,7 +476,7 @@ const GUARDS: Record<
       // The defences count (M6.27): the sibling block's
       // table rides the same guard, so its first filing
       // busts a cached not-filed block the same way.
-      floodDefences: await countOf(db, "SELECT count(*)::int AS n FROM flood_defences"),
+      floodDefences,
       // The climate counts (M6.28): the scenario sources
       // file on their own quarterly cycle into their own
       // table, so each source's count rides the guard the
@@ -469,11 +495,19 @@ const GUARDS: Record<
       // table exists from migration 0038; a database
       // predating it reads as zero rather than failing
       // the guard.
-      streetLines: await countOf(db, "SELECT count(*)::int AS n FROM street_lines").catch(() => 0),
+      streetLines,
     };
   },
 
   async nearby(db, resolution) {
+    // Concurrent, as flood above (BUG-505 FIX 3): the three
+    // counts are independent, and the sequential sum was the
+    // cost. Same queries, same detection.
+    const [schoolsFiled, destinationsFiled, osmPointsFiled] = await Promise.all([
+      countOf(db, "SELECT count(*)::int AS n FROM schools"),
+      countOf(db, "SELECT count(*)::int AS n FROM school_destinations"),
+      countOf(db, "SELECT count(*)::int AS n FROM osm_points"),
+    ]);
     return {
       directory: directoryGuard(resolution),
       // The schools count (M6.33, decision D64 ruling 9):
@@ -485,7 +519,7 @@ const GUARDS: Record<
       // M6.30 pattern. The count is over the whole filed
       // table: a re-filing rewrites the table wholesale,
       // so any movement in it can move a schools answer.
-      schoolsFiled: await countOf(db, "SELECT count(*)::int AS n FROM schools"),
+      schoolsFiled,
       // The destinations count (M6.34): the destinations
       // loader is a runner class whose stamp moves on
       // runner runs, but a first or corrective filing can
@@ -495,7 +529,7 @@ const GUARDS: Record<
       // over the whole filed table: a filing swaps the
       // table wholesale, so any movement in it can move a
       // destinations block.
-      destinationsFiled: await countOf(db, "SELECT count(*)::int AS n FROM school_destinations"),
+      destinationsFiled,
       // The OSM places count (BUG-344(d)): the OSM loader
       // is a runner class whose stamp moves on runner
       // runs, but a re-filing can also be hand-run
@@ -511,29 +545,75 @@ const GUARDS: Record<
       // change from a hand run moves neither stamp nor
       // count; the quarterly runner's stamp closes it on
       // the primary path.)
-      osmPointsFiled: await countOf(db, "SELECT count(*)::int AS n FROM osm_points"),
+      osmPointsFiled,
     };
   },
 
   async area(db, resolution) {
     const postcode = resolution.directory.postcode;
+    // Concurrent, as flood above (BUG-505 FIX 3): nineteen
+    // independent reads ran sequentially (~2 s); concurrent,
+    // the wall-clock is the slowest single read. Every guard
+    // is unchanged — same queries, same detection. A hand-run
+    // filing still busts the entry the moment its count moves.
+    const [
+      epcArtefact,
+      noiseSummary,
+      noiseForPostcode,
+      priorityHabitats,
+      aqmaFiled,
+      chargingZonesFiled,
+      chargingZonesGate,
+      listedBuildings,
+      brownfieldSites,
+      organisationBridge,
+      solarGrid,
+      councilTaxCharges,
+      companyTitlesCcod,
+      companyTitlesOcod,
+      companySnapshots,
+      tribunalDecisions,
+      broadbandArtefact,
+      mobileArtefact,
+      planningLondonFiled,
+    ] = await Promise.all([
+      artefactHash(db, postcode, "epc"),
+      countOf(db, "SELECT count(*)::int AS n FROM noise_summary"),
+      countOf(db, "SELECT count(*)::int AS n FROM noise_summary WHERE area_ref = $1", [postcode]),
+      countOf(
+        db,
+        "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = 'priority_habitat'",
+      ),
+      countOf(db, "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = 'aqma'"),
+      countOf(db, "SELECT count(*)::int AS n FROM charging_zones"),
+      countOf(
+        db,
+        `SELECT ((SELECT count(*) FROM charging_zones) = 13
+                 AND (SELECT min(loaded_at) FROM charging_zones) > now() - interval '120 days')::int AS n`,
+      ),
+      countOf(db, "SELECT count(*)::int AS n FROM listed_buildings"),
+      countOf(db, "SELECT count(*)::int AS n FROM brownfield_sites"),
+      countOf(db, "SELECT count(*)::int AS n FROM organisation_bridge"),
+      countOf(db, "SELECT count(*)::int AS n FROM solar_grid"),
+      countOf(db, "SELECT count(*)::int AS n FROM council_tax_charges"),
+      countOf(db, "SELECT count(*)::int AS n FROM company_titles WHERE dataset = 'ccod'"),
+      countOf(db, "SELECT count(*)::int AS n FROM company_titles WHERE dataset = 'ocod'"),
+      countOf(db, "SELECT count(*)::int AS n FROM company_snapshots"),
+      countOf(db, "SELECT count(*)::int AS n FROM tribunal_building_safety_decisions"),
+      artefactHash(db, postcode, "broadband"),
+      artefactHash(db, postcode, "mobile"),
+      countOf(db, "SELECT count(*)::int AS n FROM planning_london_applications").catch(() => 0),
+    ]);
     return {
       directory: directoryGuard(resolution),
       // The EPC artefact is rewritten by brain-invoked cold
       // loads, outside the runner: guard its content.
-      epcArtefact: await artefactHash(db, postcode, "epc"),
+      epcArtefact,
       // The operator-job trap: noise and priority habitats
       // are hand-run (D19) and may move no runner stamp.
-      noiseSummary: await countOf(db, "SELECT count(*)::int AS n FROM noise_summary"),
-      noiseForPostcode: await countOf(
-        db,
-        "SELECT count(*)::int AS n FROM noise_summary WHERE area_ref = $1",
-        [postcode],
-      ),
-      priorityHabitats: await countOf(
-        db,
-        "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = 'priority_habitat'",
-      ),
+      noiseSummary,
+      noiseForPostcode,
+      priorityHabitats,
       // Air Quality Management Areas (M6.30): the same
       // planning_layers count-by-type guard — the loader's
       // npm entry point bypasses the runner, so a hand-run
@@ -541,10 +621,7 @@ const GUARDS: Record<
       // this count even when it moves no stamp, and a
       // cached not-filed block never survives the first
       // filing that ends it.
-      aqmaFiled: await countOf(
-        db,
-        "SELECT count(*)::int AS n FROM planning_layers WHERE constraint_type = 'aqma'",
-      ),
+      aqmaFiled,
       // Charging zones (M6.31): the filed-scheme count,
       // and the completeness gate's own value computed
       // at guard time (all 13 register schemes filed and
@@ -555,13 +632,9 @@ const GUARDS: Record<
       // line never survives the day the set goes stale,
       // and a cached named-gap line never survives the
       // filing that completes the set.
-      chargingZonesFiled: await countOf(db, "SELECT count(*)::int AS n FROM charging_zones"),
-      chargingZonesGate: await countOf(
-        db,
-        `SELECT ((SELECT count(*) FROM charging_zones) = 13
-                 AND (SELECT min(loaded_at) FROM charging_zones) > now() - interval '120 days')::int AS n`,
-      ),
-      listedBuildings: await countOf(db, "SELECT count(*)::int AS n FROM listed_buildings"),
+      chargingZonesFiled,
+      chargingZonesGate,
+      listedBuildings,
       // Brownfield (M6.21): the loader's npm entry point
       // (npm run load:brownfield) bypasses the runner and
       // moves no stamp, so a hand-run re-filing is guarded
@@ -570,7 +643,7 @@ const GUARDS: Record<
       // alone: the loader has no per-postcode entry point,
       // and its static re-file is an operator re-run
       // through the runner.
-      brownfieldSites: await countOf(db, "SELECT count(*)::int AS n FROM brownfield_sites"),
+      brownfieldSites,
       // The organisation bridge (BUG-506, M12.10(b)): the
       // loader's npm entry point (npm run
       // load:organisation-bridge) bypasses the runner and
@@ -579,27 +652,21 @@ const GUARDS: Record<
       // guarded by the table's own count, like brownfield
       // above. A cached not-published section never
       // survives the first filing that ends it.
-      organisationBridge: await countOf(db, "SELECT count(*)::int AS n FROM organisation_bridge"),
-      solarGrid: await countOf(db, "SELECT count(*)::int AS n FROM solar_grid"),
+      organisationBridge,
+      solarGrid,
       // The council-tax spring pass is a yearly operator job
       // (D16): if it ever runs outside the runner, the
       // charges table's own count is the guard that moves.
-      councilTaxCharges: await countOf(db, "SELECT count(*)::int AS n FROM council_tax_charges"),
+      councilTaxCharges,
       // Company ownership (M6.13): the datasets re-file
       // monthly in full, so a re-filing that moves no stamp
       // — a hand-run pass — still moves these counts, per
       // dataset and for the snapshots; and a cached
       // not-filed section never survives the first filing
       // that ends it.
-      companyTitlesCcod: await countOf(
-        db,
-        "SELECT count(*)::int AS n FROM company_titles WHERE dataset = 'ccod'",
-      ),
-      companyTitlesOcod: await countOf(
-        db,
-        "SELECT count(*)::int AS n FROM company_titles WHERE dataset = 'ocod'",
-      ),
-      companySnapshots: await countOf(db, "SELECT count(*)::int AS n FROM company_snapshots"),
+      companyTitlesCcod,
+      companyTitlesOcod,
+      companySnapshots,
       // Building safety (M6.16): the tribunal loader's
       // direct entry point (npm run
       // load:tribunal-building-safety) bypasses the runner
@@ -613,10 +680,7 @@ const GUARDS: Record<
       // from a hand run moves neither stamp nor count; the
       // timed runner's stamp closes it on the primary
       // path.)
-      tribunalDecisions: await countOf(
-        db,
-        "SELECT count(*)::int AS n FROM tribunal_building_safety_decisions",
-      ),
+      tribunalDecisions,
       // Broadband and mobile (M6.17): both Ofcom loaders
       // file into postcode_cache.answers from entry
       // points that bypass the runner (their npm scripts
@@ -626,8 +690,8 @@ const GUARDS: Record<
       // a re-filed release busts the entry on the hash
       // alone, and a cached not-filed section never
       // survives the first filing that ends it.
-      broadbandArtefact: await artefactHash(db, postcode, "broadband"),
-      mobileArtefact: await artefactHash(db, postcode, "mobile"),
+      broadbandArtefact,
+      mobileArtefact,
       // London planning (D14, Phase 1): the filed
       // table's own count — a hand-run filing moves no
       // runner stamp, so the count is the guard that
@@ -635,10 +699,7 @@ const GUARDS: Record<
       // the first filing that ends it. The table exists
       // from migration 0057; a database predating it
       // reads as zero rather than failing the guard.
-      planningLondonFiled: await countOf(
-        db,
-        "SELECT count(*)::int AS n FROM planning_london_applications",
-      ).catch(() => 0),
+      planningLondonFiled,
     };
   },
   // BUG-180: the short bundle is a derivation of the five
@@ -657,12 +718,16 @@ const GUARDS: Record<
   // (see the cacheable predicate on buildShortBundleCached),
   // rather than guarded into the version.
   async short(db, resolution) {
-    return {
-      ...(await GUARDS.crime(db, resolution)),
-      ...(await GUARDS.flood(db, resolution)),
-      ...(await GUARDS.nearby(db, resolution)),
-      ...(await GUARDS.area(db, resolution)),
-    };
+    // Concurrent, as flood above (BUG-505 FIX 3): the four
+    // brains' guards are independent, and the sequential sum
+    // was the cost. Same guards, same detection.
+    const [crime, flood, nearby, area] = await Promise.all([
+      GUARDS.crime(db, resolution),
+      GUARDS.flood(db, resolution),
+      GUARDS.nearby(db, resolution),
+      GUARDS.area(db, resolution),
+    ]);
+    return { ...crime, ...flood, ...nearby, ...area };
   },
 };
 
@@ -697,8 +762,14 @@ export function createBundleCache(db: AddressQueryable): BundleCache {
   return {
     async versionFor(brain, resolution) {
       try {
-        const stamps = await readStamps(db, BRAIN_DEPENDENCIES[brain]);
-        const guards = await GUARDS[brain](db, resolution);
+        // The stamp read and the guard read are independent,
+        // so they run concurrently (BUG-505 FIX 3); either
+        // one failing still steps the cache aside, exactly
+        // as before.
+        const [stamps, guards] = await Promise.all([
+          readStamps(db, BRAIN_DEPENDENCIES[brain]),
+          GUARDS[brain](db, resolution),
+        ]);
         return { stamps, guards };
       } catch {
         return null;

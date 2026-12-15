@@ -281,9 +281,16 @@ describe("load-flood-surface-water streaming (BUG-187)", () => {
     readLive: surfaceWaterReadLive,
     checkGolden: surfaceWaterCheckGolden,
   } as unknown as OgcModule;
+  // 60 s timeout (was 30 s): the fixture read streams a large
+  // surface-water file, and under a full-suite run on a loaded
+  // VM it takes 26–35 s — a pre-existing timing flake that
+  // failed two of four full prepush runs on 15 Dec 2026
+  // (BUG-505 FIX 2) while passing in isolation and in a
+  // reduced-worker run. The assertion is unchanged (the
+  // streamed read matches the legacy read byte for byte).
   it("load-flood-surface-water: streaming fixture read files identically to the legacy read", async () => {
     await expectFixtureStreaming(mod, join(FIXTURES, "flood-surface-water"));
-  }, 30_000);
+  }, 60_000);
   it("load-flood-surface-water: streaming live read hands every page to the sink and retains nothing far from the golden homes", async () => {
     await expectLiveStreaming(mod, {
       wmsName: "rofsw_03_11_2026",
