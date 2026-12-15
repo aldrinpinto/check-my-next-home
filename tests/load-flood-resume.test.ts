@@ -563,6 +563,10 @@ function createFakeDb() {
         return {
           rows: [{ n: climateLayers.filter((r) => r.layerType === (params[0] as string)).length }],
         };
+      // BUG-504: the post-swap ANALYZE refreshes the
+      // planner's statistics on the live layer — a
+      // no-op for the fake, which holds no statistics.
+      if (sql.includes("ANALYZE flood_layers")) return { rows: [] };
       throw new Error(`fake db: unhandled SQL: ${sql.slice(0, 120)}`);
     },
   };

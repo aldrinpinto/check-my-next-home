@@ -719,6 +719,18 @@ export interface FloodMaps {
   streetRead: "banded";
 }
 
+// BUG-504 (15 Dec 2026): which half of a map read
+// to run. The three reads each need only one half —
+// the wide read's shapes are discarded, the
+// surface-water read's streets are never consumed, the
+// zones read's streets are only a fallback — so each
+// call asks for exactly the half it consumes. Absent,
+// both halves run, exactly as before.
+export interface FloodMapParts {
+  shapes: boolean;
+  streets: boolean;
+}
+
 // The brain's read port over the filed shapes — the same
 // pattern as the sibling brains: tests drive a fake;
 // createFloodSource below is the only database implementation.
@@ -741,6 +753,9 @@ export interface FloodDataSource {
     // (the flood pictures' own calls), the plain
     // nearest-first read stands, byte-untouched.
     streetRead?: "wide",
+    // BUG-504: which half of the read to run; absent,
+    // both halves run, exactly as before.
+    parts?: FloodMapParts,
   ): Promise<FloodMapFacts>;
 }
 
@@ -1487,8 +1502,9 @@ function buildClimateOutlook(factsByLayer: Map<FloodClimateLayerType, FloodClima
 // that layer's shapes are filed, drawn over street data
 // we hold; otherwise the section's existing words stand
 // alone. The street set and the home's street ride from
-// the zones read (the source reads the same streets for
-// either layer).
+// the wide read (BUG-504: the zones read fetches
+// shapes only; its streets run solely as the sequenced
+// fallback when the wide read comes back empty).
 export function buildFloodMaps(
   frame: FloodMapFrame,
   zoneFacts: FloodMapFacts,
@@ -1642,7 +1658,23 @@ export function startFloodBuild(
       : resolution.rung === 2
         ? resolution.street
         : null;
-  const zoneFacts = source.mapFacts("flood_zone", frame, latitude, longitude, streetName);
+  // BUG-504: each map read runs only the half the
+  // bundle consumes — the zones read's shapes only
+  // (its streets served only as the wide read's
+  // fallback, now sequenced in the composition
+  // below, not fetched up front).
+  const zoneFacts = source.mapFacts(
+    "flood_zone",
+    frame,
+    latitude,
+    longitude,
+    streetName,
+    undefined,
+    {
+      shapes: true,
+      streets: false,
+    },
+  );
   // The Section 5 diagram's ground (second-pass batch,
   // BUG-080): the report's places diagram frames two
   // miles in each direction (its rings stand at 1 and 2
@@ -1653,9 +1685,10 @@ export function startFloodBuild(
   // pictures' own frame (above) is untouched: they
   // project the same set into their one-mile frame and
   // draw exactly what they drew, the wider lines simply
-  // running off their edges. The wider read's shapes are
-  // discarded — the pictures' geometry is the one-mile
-  // read's, exactly as filed for them. The wide read is
+  // running off their edges. BUG-504: the wide read
+  // runs streets only — its shape dissolve is skipped,
+  // the pictures' geometry is the one-mile read's,
+  // exactly as filed for them. The wide read is
   // BANDED (BUG-116): a single nearest-first read under
   // one cap starved the outer frame — at a dense point
   // the cap filled with inner streets and the diagram's
@@ -1675,8 +1708,12 @@ export function startFloodBuild(
     longitude,
     streetName,
     "wide",
+    { shapes: false, streets: true },
   );
-  const rofswFacts = source.mapFacts("rofsw", frame, latitude, longitude, streetName);
+  const rofswFacts = source.mapFacts("rofsw", frame, latitude, longitude, streetName, undefined, {
+    shapes: true,
+    streets: false,
+  });
 
   // The per-layer progress: each promise is a projection
   // of its read — done when the read lands, rejected when
@@ -1728,12 +1765,40 @@ export function startFloodBuild(
     const climate = buildClimateOutlook(climateFactsByLayer);
     const zone = await zoneFacts;
     const wide = await wideFacts;
+    // BUG-504: the zones read no longer fetches
+    // streets up front — the wide read's streets are
+    // the bundle's street set. The old fallback (the
+    // zones read's streets when the wide read came
+    // back empty) is preserved by sequencing: it
+    // fires only when the wide read is empty, which
+    // in practice never happens — the wide frame
+    // contains the one-mile frame, so an empty wide
+    // read means an empty one-mile read too — unless
+    // the wide read itself failed transiently (its
+    // own street failure degrades to empty inside
+    // mapFacts, while the zones read may still
+    // succeed).
+    let streets = wide.streets;
+    let homeStreet = wide.homeStreet;
+    if (streets.length === 0) {
+      const zoneStreets = await source.mapFacts(
+        "flood_zone",
+        frame,
+        latitude,
+        longitude,
+        streetName,
+        undefined,
+        { shapes: false, streets: true },
+      );
+      streets = zoneStreets.streets;
+      homeStreet = zoneStreets.homeStreet;
+    }
     const maps = buildFloodMaps(
       frame,
       {
         polygons: zone.polygons,
-        streets: wide.streets.length > 0 ? wide.streets : zone.streets,
-        homeStreet: wide.homeStreet ?? zone.homeStreet,
+        streets,
+        homeStreet,
       },
       await rofswFacts,
     );
@@ -2146,7 +2211,7 @@ export function createFloodSource(db: AddressQueryable): FloodDataSource {
     // migration 0038) reads as no streets filed, so the
     // pictures degrade to their no-picture state rather
     // than failing the whole flood answer.
-    async mapFacts(layer, frame, latitude, longitude, streetName, streetRead) {
+    async mapFacts(layer, frame, latitude, longitude, streetName, streetRead, parts) {
       const envelope = "ST_MakeEnvelope($2, $3, $4, $5, 4326)";
       const roundPoint = (p: number[]): [number, number] => [
         Math.round(Number(p[0]) * 1e6) / 1e6,
@@ -2178,6 +2243,10 @@ export function createFloodSource(db: AddressQueryable): FloodDataSource {
           ][][];
         return [];
       };
+      // BUG-504: the shape dissolve runs only when
+      // the caller consumes the shapes — the wide
+      // read's shapes are discarded by the bundle, so
+      // its dissolve is skipped outright.
       // One dissolved shape per label: the surface-water
       // product files a fine grid of small cells, so a
       // two-mile frame holds on the order of seventeen
@@ -2188,28 +2257,39 @@ export function createFloodSource(db: AddressQueryable): FloodDataSource {
       // actually drawn; coverage is preserved exactly, so
       // the promise assertions (which run against the
       // drawn geometry) are unaffected.
-      const { rows: shapeRows } = await db.query(
-        `SELECT risk_label,
+      const polygons: FloodMapPolygonSet[] = [];
+      if (parts?.shapes !== false) {
+        const { rows: shapeRows } = await db.query(
+          `SELECT risk_label,
                 ST_AsGeoJSON(ST_SimplifyPreserveTopology(
                   ST_Multi(ST_CollectionExtract(
                     ST_Union(ST_Intersection(geom, ${envelope})), 3)), 0.00001))::json AS geo
          FROM flood_layers
          WHERE layer_type = $1 AND geom && ${envelope} AND ST_Intersects(geom, ${envelope})
          GROUP BY risk_label`,
-        [layer, frame.west, frame.south, frame.east, frame.north],
-      );
-      const polygons: FloodMapPolygonSet[] = [];
-      for (const row of shapeRows) {
-        const label = (row.risk_label as string | null) ?? null;
-        if (label === null) continue;
-        const shapes = toPolygons(row.geo);
-        if (shapes.length === 0) continue;
-        const existing = polygons.find((entry) => entry.label === label);
-        if (existing) existing.polygons.push(...shapes);
-        else polygons.push({ label, polygons: shapes });
+          [layer, frame.west, frame.south, frame.east, frame.north],
+        );
+        for (const row of shapeRows) {
+          const label = (row.risk_label as string | null) ?? null;
+          if (label === null) continue;
+          const shapes = toPolygons(row.geo);
+          if (shapes.length === 0) continue;
+          const existing = polygons.find((entry) => entry.label === label);
+          if (existing) existing.polygons.push(...shapes);
+          else polygons.push({ label, polygons: shapes });
+        }
       }
+      // BUG-504: the street read runs only when the
+      // caller consumes the streets — the
+      // surface-water read's streets are never
+      // consumed, and the zones read's streets serve
+      // only as the wide read's fallback (sequenced
+      // in the builder, not fetched up front).
       let streets: FloodMapStreetLine[] = [];
       let homeStreet: FloodMapStreetLine | null = null;
+      if (parts?.streets === false) {
+        return { polygons, streets, homeStreet };
+      }
       try {
         const streetEnvelope = "ST_MakeEnvelope($1, $2, $3, $4, 4326)";
         const streetSelect = `SELECT name, highway,
@@ -2224,7 +2304,7 @@ export function createFloodSource(db: AddressQueryable): FloodDataSource {
         // being crowded out by the inner ground under a
         // single nearest-first cap. The plain read (the
         // flood pictures' own one-mile frame) is the
-        // original single query, unchanged.
+        // original single query.
         const streetRowSets: Record<string, unknown>[][] = [];
         if (streetRead === "wide") {
           const bands: [number, number | null][] = [

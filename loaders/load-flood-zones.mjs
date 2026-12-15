@@ -1113,6 +1113,15 @@ export async function beginFiling(
         progress?.stage(
           `filing · swap committed · ${formatCount(filedCount.rows[0].n)} shapes live`,
         );
+        // BUG-504: refresh the planner's statistics on
+        // the live layer — the table had NEVER been
+        // analyzed before 14 Dec 2026 (stale stats
+        // claimed rofsw was 0.02% against a true ~38%),
+        // and the estimates regress if the stats go
+        // stale after a filing. ANALYZE runs after the
+        // COMMIT, outside the filing transaction.
+        await client.query("ANALYZE flood_layers");
+        progress?.stage("filing · planner statistics refreshed · ANALYZE flood_layers");
         // The swap landed: clear the staging rows and the
         // checkpoint, so nothing of this run is left behind.
         await resume.clear();
