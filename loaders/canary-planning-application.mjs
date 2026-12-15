@@ -4,22 +4,30 @@
 // (built at M6.12) plus THIS probe: the step's named source,
 // planning.data.gov.uk's `planning-application` dataset, is a
 // specification with no data behind it — the dataset page
-// publishes 0 entities and 0 data providers, its collector has
-// never run, and LPAs are not required to share application
+// publishes 0 entities (providers are listed, but none
+// publishes applications), its collector has never run, and
+// LPAs are not required to share application
 // data to the specification. There is nothing to load. What
 // earns a monthly look is the dataset STARTING to collect:
-// the day either count moves off zero, M5.12 re-opens as a
-// filing step (the next free migration number; the field
+// the day the ENTITY count moves off zero, M5.12 re-opens as
+// a filing step (the next free migration number; the field
 // mapping is already done in the M5.12 prep, Section 1.3).
+// The provider count is NOT a trigger: providers list
+// themselves without publishing applications — live, the
+// dataset has 0 entities but 2,025 providers, and that shape
+// is still empty (founder ruling, 13 Dec 2026: trust the
+// entity count only as the re-open trigger).
 // The number is deliberately not named: an earlier draft of
 // this probe named 0014, which council tax has since taken
 // (corrected at M6.12) — a hard-coded number in a warning
 // goes stale the same way twice.
 //
 // Three states, kept strictly separate:
-// - 0 entities AND 0 providers: a healthy success — "still
-//   empty", the hand-off state stands.
-// - Either count non-zero: warning-grade — nothing is broken,
+// - 0 entities: a healthy success — "still empty", the
+//   hand-off state stands, whatever the provider count says
+//   (providers listed but none publishing applications is
+//   still empty; only entities are data to file).
+// - Entities non-zero: warning-grade — nothing is broken,
 //   but the operator must act (re-open M5.12 as a filing step).
 // - HTTP 503/403 or a network failure: "source unreachable",
 //   reported as a skip in its own words (the Ofcom precedent
@@ -139,10 +147,11 @@ export function probePlanningApplication() {
         "no provider count could be read from the planning-application dataset record or its page — the platform's shape changed",
       );
     const { entities, providers } = counts;
-    if (entities === 0 && providers === 0) {
+    if (entities === 0) {
       return {
         logLine:
-          "canary planning-application · still empty — 0 entities, 0 providers on planning.data.gov.uk; " +
+          `canary planning-application · still empty — 0 entities, ${formatCount(providers)} providers listed ` +
+          "but none publishing applications on planning.data.gov.uk; " +
           "collection has not started, so M5.12 stays the hand-off state",
         sourceDate: null,
       };

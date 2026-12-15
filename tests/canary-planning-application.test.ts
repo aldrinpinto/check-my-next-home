@@ -6,8 +6,11 @@ import {
 
 // Planning applications canary probe (plan step M5.12).
 // The probe watches an empty dataset, so its three states
-// are the whole contract: 0/0 is a healthy "still empty";
-// any non-zero count is the trigger to re-open M5.12 as a
+// are the whole contract: 0 entities is a healthy "still
+// empty" whatever the provider count says (providers list
+// themselves without publishing applications — live, the
+// dataset has 0 entities but 2,025 providers); only a
+// non-zero ENTITY count is the trigger to re-open M5.12 as a
 // filing step; and 503/403/unreachable is "source
 // unreachable" in its own words — never read as "still
 // empty" (the platform 503'd the build sandbox throughout
@@ -113,14 +116,32 @@ describe("probePlanningApplication — the three states", () => {
     expect(outcome.logLine).not.toContain("0014");
   });
 
-  it("providers alone moving off zero is also the trigger", async () => {
+  it("providers alone moving off zero is NOT the trigger — 0 entities is still healthy", async () => {
     stubDataset({ "entity-count": 0, "provider-count": 2 });
     const outcome = (await probePlanningApplication()) as {
       logLine?: string;
+      skipped?: string;
       warning?: boolean;
     };
-    expect(outcome.warning).toBe(true);
-    expect(outcome.logLine).toContain("re-open M5.12");
+    expect(outcome.skipped).toBeUndefined();
+    expect(outcome.warning).toBeUndefined();
+    expect(outcome.logLine).toContain("still empty");
+    expect(outcome.logLine).toContain("2 providers");
+    expect(outcome.logLine).not.toContain("re-open M5.12");
+  });
+
+  it("the live shape — 0 entities with 2,025 providers listed — is healthy", async () => {
+    stubDataset({ "entity-count": 0, "provider-count": 2025 });
+    const outcome = (await probePlanningApplication()) as {
+      logLine?: string;
+      skipped?: string;
+      warning?: boolean;
+    };
+    expect(outcome.skipped).toBeUndefined();
+    expect(outcome.warning).toBeUndefined();
+    expect(outcome.logLine).toContain("still empty");
+    expect(outcome.logLine).toContain("2,025 providers");
+    expect(outcome.logLine).not.toContain("re-open M5.12");
   });
 
   it("HTTP 403 is 'source unreachable', never 'still empty'", async () => {
