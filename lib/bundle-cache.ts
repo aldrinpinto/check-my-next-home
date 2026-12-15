@@ -241,6 +241,12 @@ export const BRAIN_DEPENDENCIES: Record<CacheBrain, readonly string[]> = {
     "load-green-belt",
     "load-heritage",
     "load-brownfield",
+    // The organisation bridge (BUG-506, M12.10(b)): the
+    // brownfield and Article 4 gates answer from it, so a
+    // bridge filing — the first one above all — is an
+    // area-version change, and a cached not-published
+    // section never survives the filing that ends it.
+    "load-organisation-bridge",
     "load-built-up-areas",
     "load-aqma",
     "load-charging-zones",
@@ -295,6 +301,10 @@ export const BRAIN_DEPENDENCIES: Record<CacheBrain, readonly string[]> = {
     "load-green-belt",
     "load-heritage",
     "load-brownfield",
+    // The organisation bridge (BUG-506, M12.10(b)): the
+    // short bundle derives from the area bundle, so a
+    // bridge filing busts a stored short the same way.
+    "load-organisation-bridge",
     "load-built-up-areas",
     "load-aqma",
     "load-charging-zones",
@@ -561,6 +571,15 @@ const GUARDS: Record<
       // and its static re-file is an operator re-run
       // through the runner.
       brownfieldSites: await countOf(db, "SELECT count(*)::int AS n FROM brownfield_sites"),
+      // The organisation bridge (BUG-506, M12.10(b)): the
+      // loader's npm entry point (npm run
+      // load:organisation-bridge) bypasses the runner and
+      // moves no stamp — the first filing wrote no
+      // loader_run_items row — so a hand-run filing is
+      // guarded by the table's own count, like brownfield
+      // above. A cached not-published section never
+      // survives the first filing that ends it.
+      organisationBridge: await countOf(db, "SELECT count(*)::int AS n FROM organisation_bridge"),
       solarGrid: await countOf(db, "SELECT count(*)::int AS n FROM solar_grid"),
       // The council-tax spring pass is a yearly operator job
       // (D16): if it ever runs outside the runner, the
