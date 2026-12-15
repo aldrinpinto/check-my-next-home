@@ -124,6 +124,7 @@ export const LOADER_SCHEDULE = [
   { item: "load-green-belt", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-heritage", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-brownfield", cadence: "quarterly", timeoutMinutes: 30 },
+  { item: "load-organisation-bridge", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-built-up-areas", cadence: "static", timeoutMinutes: 30 },
   { item: "load-aqma", cadence: "quarterly", timeoutMinutes: 30 },
   { item: "load-charging-zones", cadence: "quarterly", timeoutMinutes: 30 },
@@ -574,6 +575,8 @@ export const FRIENDLY_NAMES = {
   "load-green-belt": "Green belt",
   "load-heritage": "Heritage — listed buildings and monuments",
   "load-brownfield": "Brownfield land — recorded sites and the councils that supply them",
+  "load-organisation-bridge":
+    "Organisation bridge — directory council names to platform entities (the supplier-gate bridge)",
   "load-built-up-areas": "Built-up areas — the ONS December 2024 boundaries",
   "load-aqma": "Air Quality Management Areas — Defra UK-AIR's declared areas",
   "load-charging-zones":
@@ -1173,6 +1176,7 @@ async function main() {
       await runAndLog("load-green-belt", ["--file", fx("green-belt")]);
       await runAndLog("load-heritage", ["--file", fx("heritage")]);
       await runAndLog("load-brownfield", ["--file", fx("brownfield")]);
+      await runAndLog("load-organisation-bridge", ["--file", fx("organisation-bridge")]);
       await runAndLog("load-built-up-areas", ["--file", fx("built-up-areas")]);
       await runAndLog("load-aqma", ["--file", fx("aqma")]);
       await runAndLog("load-charging-zones", ["--file", fx("charging-zones")]);

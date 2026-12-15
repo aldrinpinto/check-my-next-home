@@ -86,6 +86,10 @@ export const RECONCILE_EVIDENCE = {
     sql: "SELECT max(loaded_at) AS last FROM brownfield_sites",
     source: "brownfield_sites.loaded_at",
   },
+  "load-organisation-bridge": {
+    sql: "SELECT max(loaded_at) AS last FROM organisation_bridge",
+    source: "organisation_bridge.loaded_at",
+  },
   "load-built-up-areas": {
     sql: "SELECT max(loaded_at) AS last FROM planning_layers WHERE constraint_type = 'built_up_area'",
     source: "planning_layers.loaded_at (built_up_area)",

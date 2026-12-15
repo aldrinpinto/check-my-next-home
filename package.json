@@ -42,6 +42,7 @@
     "load:green-belt": "node loaders/load-green-belt.mjs",
     "load:heritage": "node loaders/load-heritage.mjs",
     "load:brownfield": "node loaders/load-brownfield.mjs",
+    "load:organisation-bridge": "node loaders/load-organisation-bridge.mjs",
     "load:built-up-areas": "node loaders/load-built-up-areas.mjs",
     "load:aqma": "node loaders/load-aqma.mjs",
     "load:charging-zones": "node loaders/load-charging-zones.mjs",

@@ -116,9 +116,11 @@ function normalize(sql: string): string {
 }
 
 describe("BUG-413 — the stage-table DDL registry matches the migrations", () => {
-  const migrationSql = ["0047_flood_resume_staging.sql", "0048_loader_resume_staging.sql"].map(
-    readMigration,
-  );
+  const migrationSql = [
+    "0047_flood_resume_staging.sql",
+    "0048_loader_resume_staging.sql",
+    "0058_organisation_bridge.sql",
+  ].map(readMigration);
   const creates = new Map<string, string>();
   const indexes = new Map<string, string>();
   for (const sql of migrationSql) {
@@ -126,14 +128,19 @@ describe("BUG-413 — the stage-table DDL registry matches the migrations", () =
     for (const [name, statement] of migrationIndexes(sql)) indexes.set(name, statement);
   }
 
-  it("covers exactly the stage tables in migrations 0047/0048", () => {
-    const expected = [...creates.keys()].filter((name) => !CHECKPOINT_TABLES.has(name)).sort();
+  it("covers exactly the stage tables in migrations 0047/0048/0058", () => {
+    // 0058 also creates the live organisation_bridge table,
+    // which is not a stage table and belongs in no registry
+    // entry — the registry covers stage tables only.
+    const expected = [...creates.keys()]
+      .filter((name) => !CHECKPOINT_TABLES.has(name) && name.endsWith("_stage"))
+      .sort();
     expect(Object.keys(STAGE_TABLE_DDL).sort()).toEqual(expected);
   });
 
   it("matches each migration CREATE TABLE field by field", () => {
     for (const [name, columns] of creates) {
-      if (CHECKPOINT_TABLES.has(name)) continue;
+      if (CHECKPOINT_TABLES.has(name) || !name.endsWith("_stage")) continue;
       const entry = STAGE_TABLE_DDL[name];
       expect(entry, `registry is missing ${name}`).toBeDefined();
       expect(normalize(entry.create)).toBe(normalize(`CREATE TABLE ${name} (${columns})`));

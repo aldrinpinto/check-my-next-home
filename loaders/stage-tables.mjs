@@ -558,6 +558,16 @@ export const STAGE_TABLE_DDL = {
 ) TABLESPACE staging_space`,
     indexes: [],
   },
+  organisation_bridge_stage: {
+    create: `CREATE TABLE IF NOT EXISTS organisation_bridge_stage (
+  council_name text, organisation_entity text,
+  local_authority_district text, organisation_name text,
+  source_name text, source_date date,
+  loaded_at timestamptz NOT NULL DEFAULT now(),
+  seq bigint NOT NULL, UNIQUE (seq)
+) TABLESPACE staging_space`,
+    indexes: [],
+  },
   planning_areas_stage: {
     create: `CREATE TABLE IF NOT EXISTS planning_areas_stage (
   constraint_type text, name text, geom geometry(MultiPolygon, 4326),

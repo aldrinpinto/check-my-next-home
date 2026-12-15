@@ -266,10 +266,11 @@ const GATE_PUBLISHERS = new Set([
 ]);
 
 // The brownfield supplier gate's publishers, in the fake's
-// world: Braintree and Epsom and Ewell supply the register;
-// Newham does not (its absence can only serve sites found,
-// never a "none found").
-const BROWNFIELD_PUBLISHERS = new Set(["Braintree", "Epsom and Ewell"]);
+// world: Braintree, Newham and Epsom and Ewell supply the
+// register (the national filing, 15 Dec 2026 — Newham's 104
+// filed sites). A council outside this set serves sites
+// found, never a "none found".
+const BROWNFIELD_PUBLISHERS = new Set(["Braintree", "Newham", "Epsom and Ewell"]);
 
 const COUNCIL_TAX = new Map<string, CouncilTaxFacts>([
   [
@@ -4839,6 +4840,58 @@ describe("the database source", () => {
     expect(epcLoadWaitMsFromEnv({ EPC_LOAD_WAIT_MS: "250" })).toBe(250);
     expect(epcLoadWaitMsFromEnv({ EPC_LOAD_WAIT_MS: "-5" })).toBe(10_000);
   });
+
+  it("the brownfield gate answers through the organisation bridge (BUG-506)", async () => {
+    const seen: [string, unknown[]][] = [];
+    const db = {
+      query: async (sql: string, params: unknown[] = []) => {
+        seen.push([sql, params]);
+        return { rows: [{ one: 1 }] };
+      },
+    };
+    const dbSource = createAreaSource(db as never, { databaseUrl: "postgres://unused" });
+    expect(await dbSource.brownfieldGate("Hackney")).toBe(true);
+    const sql = seen.map(([s]) => s).join("\n");
+    expect(sql).toContain("organisation_bridge");
+    expect(sql).toContain("brownfield_publishers");
+    expect(seen.flatMap(([, p]) => p)).toContain("Hackney");
+  });
+
+  it("the brownfield gate answers false where the bridge finds no supplying council", async () => {
+    const db = { query: async () => ({ rows: [] }) };
+    const dbSource = createAreaSource(db as never, { databaseUrl: "postgres://unused" });
+    expect(await dbSource.brownfieldGate("Hackney")).toBe(false);
+  });
+
+  it("the brownfield gate asks nothing for a null council", async () => {
+    let calls = 0;
+    const db = {
+      query: async () => {
+        calls += 1;
+        return { rows: [] };
+      },
+    };
+    const dbSource = createAreaSource(db as never, { databaseUrl: "postgres://unused" });
+    expect(await dbSource.brownfieldGate(null)).toBe(false);
+    expect(calls).toBe(0);
+  });
+
+  it("the Article 4 gate answers through the same bridge (BUG-506)", async () => {
+    const seen: [string, unknown[]][] = [];
+    const db = {
+      query: async (sql: string, params: unknown[] = []) => {
+        seen.push([sql, params]);
+        return { rows: [{ one: 1 }] };
+      },
+    };
+    const dbSource = createAreaSource(db as never, { databaseUrl: "postgres://unused" });
+    expect(await dbSource.article4Gate("Epsom and Ewell")).toBe(true);
+    const sql = seen.map(([s]) => s).join("\n");
+    expect(sql).toContain("organisation_bridge");
+    expect(sql).toContain("article4_publishers");
+    expect(seen.flatMap(([, p]) => p)).toContain("Epsom and Ewell");
+    expect(await dbSource.article4Gate(null)).toBe(false);
+  });
 });
 
 // --- banned wording ------------------------------------------------------
@@ -4875,17 +4928,49 @@ describe("brownfield land — points serving, gated absence", () => {
     expect(text).not.toContain("your plot");
   });
 
-  it("Exeter: sites serve even though the gate is shut — presence needs no licence", async () => {
+  it("Exeter: sites serve and the gate answers true — Newham supplies (BUG-506)", async () => {
     const { sections } = await bundle(EXETER);
     const brownfield = sections.constraints.brownfield;
     expect(brownfield.state).toBe("served");
-    expect(brownfield.councilPublishes).toBe(false);
+    expect(brownfield.councilPublishes).toBe(true);
     expect(brownfield.countWithin).toBe(2);
     expect(brownfield.within[0].label).toBe("45 Beckton Road, London");
     expect(brownfield.within[0].miles).toBe(0.163);
     expect(brownfield.within[1].statusLine).toBe(
       "the register records its planning permission status as pending-decision",
     );
+  });
+
+  it("sites serve even when the council does not supply — presence needs no licence", async () => {
+    class ShutGateSource extends FakeAreaSource {
+      override async brownfieldFacts() {
+        return {
+          filedCount: 30355,
+          within: [
+            {
+              reference: "15/01103/OUT",
+              siteAddress: "Universal Garage, The Street, Hatfield Peverel",
+              hectares: 0.22,
+              planningPermissionStatus: "permissioned",
+              minimumNetDwellings: 9,
+              maximumNetDwellings: 9,
+              miles: 0.252,
+            },
+          ],
+          nearestBeyond: null,
+          sourceName: "planning.data.gov.uk — brownfield land (Open Government Licence v3.0)",
+          sourceDate: "2026-11-16",
+        };
+      }
+      override async brownfieldGate() {
+        return false;
+      }
+    }
+    const { sections } = await bundle(BIRKDALE, new ShutGateSource());
+    const brownfield = sections.constraints.brownfield;
+    expect(brownfield.state).toBe("served");
+    expect(brownfield.councilPublishes).toBe(false);
+    expect(brownfield.countWithin).toBe(1);
   });
 
   it("Minerva: a supplying council with none within serves none-found, with the beyond line", async () => {

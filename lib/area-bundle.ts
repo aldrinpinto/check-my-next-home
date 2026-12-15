@@ -138,7 +138,7 @@ import { COMPANY_OWNERSHIP_ENABLED } from "./site";
 // section gains two sub-blocks: brownfield land — recorded
 // sites as POINTS (the dataset publishes no boundaries), so
 // the serving shape is the listed buildings' (nearest three
-// plus the count within 2 miles), its absence gated on the
+// plus the count within 5 miles, BUG-126), its absence gated on the
 // council's supply exactly as Article 4's is — and built-up
 // areas, the ONS December 2024 polygons, served in the
 // green-belt shape with the filed area's own name. The
@@ -1231,7 +1231,7 @@ export interface BrownfieldSite {
 
 // Brownfield land (M6.21, decision D41): recorded sites as
 // points, served in the listed buildings shape — nearest
-// three plus the count within 2 miles. The dataset
+// three plus the count within 5 miles (BUG-126). The dataset
 // publishes a representative point per site and no boundary,
 // so no served form claims anything about this home's plot:
 // the lines are about recorded sites near the point, and the
@@ -6689,20 +6689,24 @@ export function createAreaSource(
       };
     },
 
-    async article4Gate() {
-      // The gate is keyed by the platform's organisation
-      // entity; the directory carries the council's NAME, and
-      // no filed table bridges the two (the planning files
-      // publish the entity number only — migration 0007's own
-      // note). A positive identification therefore cannot be
-      // made from filed data, and the gate fails safe: "none
-      // found" is never served on an unproven licence, and
-      // every absence serves "not published by the council"
-      // until the bridge is filed (the platform's published
-      // organisation register, an M5-class filing job). The
-      // brain's none-found branch is proven by unit tests
-      // against a gate that answers true.
-      return false;
+    async article4Gate(council: string | null) {
+      // BUG-506: the gate answers from filed data now — the
+      // organisation bridge (migration 0058, M12.10(b)) joins
+      // the directory council name to the platform's
+      // organisation entity on the ONS district code, and
+      // article4_publishers records the organisations that
+      // demonstrably supply current Article 4 areas. A
+      // council with no bridge row, or no publisher row,
+      // still fails safe: "none found" is never served on an
+      // unproven licence.
+      if (council === null) return false;
+      const { rows } = await db.query(
+        `SELECT 1 FROM organisation_bridge b
+           JOIN article4_publishers p ON p.organisation_entity = b.organisation_entity
+          WHERE b.council_name = $1 LIMIT 1`,
+        [council],
+      );
+      return rows.length > 0;
     },
 
     async brownfieldFacts(latitude, longitude) {
@@ -6767,19 +6771,23 @@ export function createAreaSource(
       return { filedCount, within, nearestBeyond, sourceName, sourceDate };
     },
 
-    async brownfieldGate() {
-      // The same shape as the Article 4 gate, for the same
-      // reason: brownfield_publishers is keyed by the
-      // platform's organisation entity, the directory carries
-      // the council's NAME, and no filed table bridges the
-      // two. The gate fails safe — "none found" is never
-      // served on an unproven licence, and every absence
-      // serves "not published" until the bridge is filed
-      // (the platform's organisation register, M12.10(b) —
-      // the same filing job the Article 4 gate waits on).
-      // The brain's none-found branch is proven by unit tests
-      // against a gate that answers true.
-      return false;
+    async brownfieldGate(council: string | null) {
+      // BUG-506: the same shape as the Article 4 gate — the
+      // organisation bridge (migration 0058, M12.10(b))
+      // joins the directory council name to the platform's
+      // organisation entity, and brownfield_publishers
+      // records the organisations with current sites. A
+      // council with no bridge row, or no publisher row,
+      // still fails safe: "none found" is never served on an
+      // unproven licence.
+      if (council === null) return false;
+      const { rows } = await db.query(
+        `SELECT 1 FROM organisation_bridge b
+           JOIN brownfield_publishers p ON p.organisation_entity = b.organisation_entity
+          WHERE b.council_name = $1 LIMIT 1`,
+        [council],
+      );
+      return rows.length > 0;
     },
 
     async epcArtefact(postcode) {

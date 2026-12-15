@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 // createLoaderResume, then prepare() -> ensureStageTable), so
 // a missing stage table was recreated by the filer first, on
 // pg_default (the main disk), and the registry backstop never
-// got a chance. This file pins the clause on all 44 filer
+// got a chance. This file pins the clause on all 45 filer
 // CREATEs, so a recreated stage table always lands on the
 // additional disk. The exclusions are pinned too, so nobody
 // "fixes" them by mistake.
@@ -91,12 +91,12 @@ function scanFilerCreates(): FilerCreate[] {
 }
 
 describe("BUG-413 follow-up — every filer staging CREATE lands in staging_space", () => {
-  it("puts TABLESPACE staging_space on all 44 filer staging CREATEs", () => {
+  it("puts TABLESPACE staging_space on all 45 filer staging CREATEs", () => {
     const creates = scanFilerCreates();
-    // Pinned count: 44 CREATEs in 37 files. If a loader is
+    // Pinned count: 45 CREATEs in 38 files. If a loader is
     // added or removed, update this number deliberately —
     // a silent change to the set must not slip past.
-    expect(creates).toHaveLength(44);
+    expect(creates).toHaveLength(45);
     for (const create of creates) {
       expect(
         create.tablespace,

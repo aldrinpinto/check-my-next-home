@@ -78,6 +78,6 @@ describe("reconcilePlan", () => {
 
   it("covers every registered loader, no more, no fewer", () => {
     const rows = reconcilePlan({}, {}, [RUN_5_JAN, RUN_5_FEB]);
-    expect(rows.length).toBe(46);
+    expect(rows.length).toBe(47);
   });
 });

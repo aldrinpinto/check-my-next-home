@@ -226,8 +226,12 @@ async function forEachEntry(source, predicate, handler) {
 
 // ---------------------------------------------------------------------------
 // Lookups: LAD / ward / region code → name, from the Documents files.
+// Exported for the organisation-bridge loader (BUG-506, M12.10(b)),
+// which needs the same LAD code → name map the directory is
+// filed from — the bridge's council names must be byte-identical
+// to postcode_cache's.
 // ---------------------------------------------------------------------------
-async function loadLookups(source) {
+export async function loadLookups(source) {
   const wanted = [
     { kind: "LAD", prefix: "LAD ", map: new Map() },
     { kind: "WD", prefix: "WD ", map: new Map() },
