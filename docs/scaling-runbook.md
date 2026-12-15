@@ -10,7 +10,7 @@ No code changes are needed for either move.
 
 | Problem            | Move                                     | Time                                                                            | Cost                  |
 | ------------------ | ---------------------------------------- | ------------------------------------------------------------------------------- | --------------------- |
-| The site gets slow | Move up one OVH VPS tier (VPS-1 → VPS-2) | 15 minutes if the panel offers the upgrade; an evening if it needs a new server | About £4 a month more |
+| The site gets slow | Move up one OVH VPS tier (VPS-2 → VPS-3) | 15 minutes if the panel offers the upgrade; an evening if it needs a new server | About £2 a month more |
 | Reports queue up   | Move the database to its own server      | A maintenance window — **not** 15 minutes                                       | A second server       |
 
 ## Triggers — when to act
@@ -22,10 +22,10 @@ No code changes are needed for either move.
 | Stuck reports                   | A paid report is still undelivered | 10 minutes after payment |
 | Two reports timing out together | The report pipeline is backed up   | Both at once             |
 
-Today's normal numbers, measured 13 Dec 2026: suggestions 0.03–0.14 seconds,
-a full report about 3–4 seconds (flood is the slowest part, about 3 seconds).
-So the triggers sit far above normal — they only fire when something is
-genuinely wrong.
+Today's normal numbers, measured 15 Dec 2026: suggestions about 0.06 seconds
+(median), a warm full report about 7.6 seconds, a cold full report 11.8–17.8
+seconds (flood is the slowest part, 11–18 seconds cold). So the triggers sit
+far above normal — they only fire when something is genuinely wrong.
 
 **Check twice before acting.** A trigger only counts if it is still over the
 line on a second measurement 5 minutes later. One slow load is not a reason
@@ -46,15 +46,19 @@ if the server is the bottleneck:
 ## The robot check — who watches
 
 Nobody watched these numbers before this page existed. Now a robot check runs
-every 30 minutes and watches them for you.
+every 6 hours and watches them for you. It ran every 30 minutes from 13 Dec
+2026 until 15 Dec 2026, when the founder moved it to every 6 hours.
 
 - **Script:** `~/workspace/qa-cmnh/scaling-check.sh` (on this machine, not in
   the repo).
-- **Schedule:** every 30 minutes (cron — see below).
+- **Schedule:** every 6 hours (see below).
 - **What it does:** from the server itself, it times one search (3 tries,
   median) and two full reports at once — 19 Birkdale Rise and 6 Exeter Road
-  — and counts paid reports stuck undelivered. It only reads. It never
-  resizes, splits, loads, writes or stops anything.
+  — and counts paid reports stuck undelivered. Each cycle also times one
+  never-checked postcode (the cold probe): its street search against the
+  2-second limit and its full check against the 60-second limit, timed per
+  part. It only reads. It never resizes, splits, loads, writes or stops
+  anything.
 - **Verdict:** it prints one line — `CLEAN`, or `TRIGGER` naming which
   trigger fired. A trigger is only reported if it is still over the line on a
   second measurement 5 minutes later.
@@ -64,13 +68,14 @@ every 30 minutes and watches them for you.
 - **Where it watches:** the play server now. It switches to the production
   server at go-live.
 - **Side effects:** the check behaves like one visitor checking two homes
-  every 30 minutes. It creates no orders, claims or deliveries.
+  every 6 hours, plus one cold postcode. It creates no orders, claims or
+  deliveries.
 
-### Proposed cron (to be created, not yet live)
+### The schedule (live since 13 Dec 2026)
 
-```cron
-*/30 * * * * /home/hatch/workspace/qa-cmnh/scaling-check.sh
-```
+The check runs every 6 hours (every 30 minutes from 13 Dec 2026 until
+15 Dec 2026). It is run by a scheduled job on this machine, not by a server
+crontab line.
 
 ### How to run the check by hand
 
@@ -139,13 +144,11 @@ test activity.
 
 ## Move 1 — move up one OVH VPS tier (site slow)
 
-**Current tier.** The production server already exists: **OVHcloud VPS-1
-2027** — 2 vCPU, 4 GB RAM, 40 GB NVMe, in Gravelines — bought 17 Nov 2026
-(order 263748335, £4.68 a month). What remains is provisioning it, not
-buying it. The next tier up is **VPS-2 2027** — 4 vCores, 8 GB RAM, 75 GB
-NVMe. OVH lists VPS-1 from $4.54 a month and VPS-2 from $8.50 a month
-(checked 13 Dec 2026) — about $3.96 a month more, roughly £3–4, matching
-the step's "~£4 a month more".
+**Current tier.** The production server already exists: **OVHcloud VPS-2
+2027** — 4 vCores, 8 GB RAM, 75 GB NVMe, in Gravelines — £8.88 a month
+including VAT. It was bought 17 Nov 2026 as a VPS-1 (order 263748335,
+£4.68 a month) and has since moved up to VPS-2. The next tier up is
+**VPS-3 2027** — about £10.81 a month, roughly £2 a month more than VPS-2.
 
 **Watch out — OVH's own pages disagree about whether this upgrade is
 possible.** OVH's documentation FAQ says you can upgrade from the Control
@@ -162,19 +165,27 @@ quick reboot — the site is briefly down while the server restarts. About
 15 minutes end to end. Then verify below.
 
 **Branch B — the panel offers no upgrade (expected for Gravelines).**
-Order a new VPS-2 in Gravelines, move the app and the database across,
-point the domain at the new server, and cancel the VPS-1. This is a
+Order a new VPS-3 in Gravelines, move the app and the database across,
+point the domain at the new server, and cancel the VPS-2. This is a
 migration, not a 15-minute job — plan an evening, and measure the copy
 speed first. The steps are the same shape as Move 2's steps 2–7, minus the
 split.
 
-**The database does not fit on the system disk.** The database is 90 GB
-(measured live 13 Dec 2026). The play server holds it on a 200 GB
-additional disk — its 75 GB system disk could not hold it either. VPS-1's
-40 GB disk and VPS-2's 75 GB disk both cannot hold a 90 GB database, so at
+**The database does not fit on the system disk.** The database is about
+90 GB in total (measured live 13 Dec 2026). Since the 15 Dec 2026
+move-back it is split: about 37 GB on the main disk and about 56 GB plus
+5 GB on the 200 GB additional disk — the 75 GB system disk could not hold
+it whole. VPS-2's 75 GB disk cannot hold a 90 GB database, so at
 provisioning the production database needs an additional disk, like play's.
 Whichever branch Move 1 takes, the additional disk's contents move with
 the database — do not leave them behind.
+
+**Measure disk speed before moving tables.** The main disk reads at about
+1.3 GB/s and the additional disk at about 133 MB/s (measured 14 Dec 2026)
+— the additional disk is about 10 times slower. Table placement decides
+check speed: the flood tables stay on the additional disk by decision, not
+by accident, because they do not fit on the main disk. Never move tables
+between disks on capacity alone without measuring the speed first.
 
 **Verify after either branch:**
 
@@ -228,7 +239,7 @@ the site down for the switchover — it is never automatic.
 
 | Job                                                       | Who                         |
 | --------------------------------------------------------- | --------------------------- |
-| Watch the triggers (robot check, every 30 minutes)        | The check, on its own       |
+| Watch the triggers (robot check, every 6 hours)           | The check, on its own       |
 | Verify a trigger is real and the server is the bottleneck | Muse                        |
 | Decide to resize or split (spends money, causes downtime) | The founder                 |
 | Carry out the move, then verify the site is back and fast | Muse, on the founder's word |
