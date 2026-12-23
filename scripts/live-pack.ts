@@ -107,8 +107,11 @@ import {
   extractGiftToken,
   extractViewUrl,
   formatDiscardLine,
+  isIntentResponseUrl,
   isPackBuyerEmail,
+  orderRefFromIntentResponse,
   toLoopback,
+  unknownPackRefs,
   type DiscardKind,
   type DiscardStatus,
 } from "../lib/live-pack-records";
@@ -165,6 +168,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   void argv;
 
   const runId = `livepack-${Date.now()}`;
+  // BUG-509: the cleanup sweep's window opens here —
+  // any test order/claim for the pack's own emails
+  // standing from this moment is this run's to remove,
+  // recorded or not.
+  const runStartedAt = new Date();
   console.log(`${PREFIX}: run ref=${runId}`);
 
   // The discard registry, printed as the run goes:
@@ -231,7 +239,113 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const cleanupProblems: string[] = [];
   let code = 0;
 
+  // BUG-509: an order ref is recorded the moment it
+  // is known — from the checkout answer, before any
+  // success-page navigation — never only after
+  // waitForURL. Recording is idempotent: the URL read
+  // after navigation is a fallback, not a second
+  // registry entry.
+  const recordedRefs = new Set<string>();
+  const recordOrderRef = (leg: "paid" | "gifted", ref: string, detail: string): void => {
+    if (leg === "paid" && !created.paidRef) created.paidRef = ref;
+    if (leg === "gifted" && !created.giftedRef) created.giftedRef = ref;
+    if (recordedRefs.has(ref)) return;
+    recordedRefs.add(ref);
+    record("order", ref, detail, "created");
+    console.log(`${PREFIX}: ${leg} order ${ref} recorded for cleanup`);
+  };
+  // Checkout answers still being read when a leg
+  // throws: cleanup waits for these before sweeping,
+  // so a ref in flight is never missed.
+  const pendingRefReads: Promise<void>[] = [];
+  const sweepRefs: string[] = [];
+  const sweepDeliveries: { id: string; pdfKey: string; ref: string }[] = [];
+  const sweepGiftTokens: string[] = [];
+  let currentLeg: "paid" | "gifted" | null = null;
+  // The sweep runs only where the pack actually
+  // started its legs: a refused run created nothing,
+  // and must adopt nothing.
+  let packStarted = false;
+  const watchCheckoutAnswers = (page: Page): void => {
+    page.on("response", (response) => {
+      if (response.request().method() !== "POST") return;
+      if (!isIntentResponseUrl(response.url()) || !response.ok()) return;
+      const leg = currentLeg;
+      if (!leg) return;
+      pendingRefReads.push(
+        response
+          .json()
+          .then((body: unknown) => {
+            const found = orderRefFromIntentResponse(body);
+            if (found)
+              recordOrderRef(
+                leg,
+                found.ref,
+                leg === "paid"
+                  ? `paid test order, buyer ${BUYER_EMAIL}`
+                  : `gifted order, claimant ${CLAIMANT_EMAIL}`,
+              );
+          })
+          .catch(() => undefined),
+      );
+    });
+  };
+
   const cleanup = async (): Promise<void> => {
+    // BUG-509: adopt anything this run created but
+    // never recorded — a timeout between order
+    // creation and every recording point must not
+    // orphan a test order for the minute cron. The
+    // sweep is narrow by construction: test orders
+    // only, the pack's own two emails only, created
+    // since this run started only.
+    await Promise.allSettled(pendingRefReads);
+    if (packStarted)
+      try {
+        const standing = await pool.query(
+          `SELECT ref FROM orders
+          WHERE test_order = true AND email = ANY($1) AND created_at >= $2
+         UNION
+         SELECT ref FROM fulfilment_claims
+          WHERE test_order = true AND email = ANY($1) AND claimed_at >= $2`,
+          [[BUYER_EMAIL, CLAIMANT_EMAIL], runStartedAt],
+        );
+        const unknown = unknownPackRefs(standing.rows as { ref: string }[], [
+          created.paidRef,
+          created.giftedRef,
+        ]);
+        for (const ref of unknown) {
+          console.log(
+            `${PREFIX}: cleanup sweep found unrecorded test order ${ref} — adopting it for removal`,
+          );
+          record("order", ref, "test order found by the cleanup sweep (BUG-509)", "created");
+          recordedRefs.add(ref);
+          if (!created.paidRef) created.paidRef = ref;
+          else if (!created.giftedRef) created.giftedRef = ref;
+          else sweepRefs.push(ref);
+          // Its delivery and stored PDF, where the
+          // worker got that far, and its gift token /
+          // payment events ride along below.
+          const delivery = await pool.query(
+            `SELECT d.id, d.pdf_key FROM report_deliveries d
+             JOIN orders o ON o.delivery_id = d.id WHERE o.ref = $1`,
+            [ref],
+          );
+          const row = delivery.rows[0] as { id: string; pdf_key: string } | undefined;
+          if (row) {
+            sweepDeliveries.push({ id: row.id, pdfKey: row.pdf_key, ref });
+          }
+          const gifts = await pool.query(`SELECT token FROM gift_tokens WHERE order_ref = $1`, [
+            ref,
+          ]);
+          for (const gift of gifts.rows as { token: string }[]) sweepGiftTokens.push(gift.token);
+          if (!created.intentId) created.intentId = ref;
+        }
+      } catch (error) {
+        cleanupProblems.push(
+          `cleanup sweep: ${error instanceof Error ? error.message : "sweep failed"}`,
+        );
+      }
     const removePdf = async (key: string | null, label: string) => {
       if (!key) return;
       const r2Configured =
@@ -278,6 +392,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     };
     await removePdf(created.paidPdfKey, "paid");
     await removePdf(created.giftedPdfKey, "gifted");
+    for (const swept of sweepDeliveries) await removePdf(swept.pdfKey, `swept ${swept.ref}`);
     if (created.paidDeliveryId)
       await removeRows(
         `DELETE FROM report_deliveries WHERE id = $1`,
@@ -294,7 +409,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         created.giftedDeliveryId,
         "gifted delivery",
       );
-    for (const ref of [created.paidRef, created.giftedRef]) {
+    for (const swept of sweepDeliveries)
+      await removeRows(
+        `DELETE FROM report_deliveries WHERE id = $1`,
+        [swept.id],
+        "delivery",
+        swept.id,
+        `swept delivery for order ${swept.ref}`,
+      );
+    for (const ref of [created.paidRef, created.giftedRef, ...sweepRefs]) {
       if (!ref) continue;
       await removeRows(
         `DELETE FROM fulfilment_claims WHERE ref = $1`,
@@ -327,6 +450,27 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         "gift",
         created.giftToken,
         "gift token",
+      );
+    for (const token of sweepGiftTokens) {
+      if (token === created.giftToken) continue;
+      await removeRows(
+        `DELETE FROM gift_tokens WHERE token = $1`,
+        [token],
+        "gift",
+        token,
+        "gift token found by the cleanup sweep",
+      );
+    }
+    // Payment events for swept orders (the paid ref
+    // is its own intent id); the known paid order's
+    // events went with created.intentId above.
+    for (const ref of sweepRefs)
+      await removeRows(
+        `DELETE FROM payment_events WHERE intent_id = $1`,
+        [ref],
+        "payment-event",
+        ref,
+        "webhook events for swept order",
       );
   };
 
@@ -508,9 +652,11 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     } else {
       console.log(`${PREFIX}: pre-flight guard clear — no real claim or notice pending`);
 
+      packStarted = true;
       const service = getFulfilmentService();
       browser = await chromium.launch({ headless: true });
       const page = await browser.newPage();
+      watchCheckoutAnswers(page);
 
       // LEG 1 — landing search, timed.
       const { suggestMs, checkMs } = await searchLeg(page);
@@ -529,6 +675,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       });
       await page.locator("#payment-email").fill(BUYER_EMAIL);
       await page.locator("#payment-consent").check();
+      currentLeg = "paid";
       // The start click (Screen C's Pay button) creates
       // the intent and mounts the card element; the
       // form's submit button confirms once the card is
@@ -538,10 +685,12 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       await fillStripeCard(page);
       await page.locator("form button[type=submit].report-payment__pay").click();
       await page.waitForURL("**/report/success?order=**", { timeout: 60000 });
-      const paidRef = new URL(page.url()).searchParams.get("order");
+      const paidRef = new URL(page.url()).searchParams.get("order") ?? created.paidRef;
       if (!paidRef) throw fail("paid report landed on the success page with no order ref");
-      created.paidRef = paidRef;
-      record("order", paidRef, `paid test order, buyer ${BUYER_EMAIL}`, "created");
+      // Already recorded from the checkout answer
+      // (BUG-509); this call is the fallback and
+      // records nothing twice.
+      recordOrderRef("paid", paidRef, `paid test order, buyer ${BUYER_EMAIL}`);
       const orderRow = await pool.query(`SELECT provider_ref FROM orders WHERE ref = $1`, [
         paidRef,
       ]);
@@ -606,15 +755,15 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
       await page.locator(".report-payment__gift-pill").waitFor({ timeout: 30000 });
       await expectText(page, "Your full report is free");
       await page.locator("#payment-consent").check();
+      currentLeg = "gifted";
       // The gift has no card element: this one click
       // claims the gifted fulfilment and lands on the
       // success page.
       await page.getByRole("button", { name: "Get my free report" }).click();
       await page.waitForURL("**/report/success?order=**", { timeout: 60000 });
-      const giftedRef = new URL(page.url()).searchParams.get("order");
+      const giftedRef = new URL(page.url()).searchParams.get("order") ?? created.giftedRef;
       if (!giftedRef) throw fail("gifted report landed on the success page with no order ref");
-      created.giftedRef = giftedRef;
-      record("order", giftedRef, `gifted order, claimant ${CLAIMANT_EMAIL}`, "created");
+      recordOrderRef("gifted", giftedRef, `gifted order, claimant ${CLAIMANT_EMAIL}`);
       console.log(`${PREFIX}: gifted order ${giftedRef} placed on gift ${giftToken}`);
 
       const gifted = await fulfilAndVerify(service, giftedRef, "gifted", CLAIMANT_EMAIL);

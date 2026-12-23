@@ -4,8 +4,11 @@ import {
   extractGiftToken,
   extractViewUrl,
   formatDiscardLine,
+  isIntentResponseUrl,
   isPackBuyerEmail,
+  orderRefFromIntentResponse,
   toLoopback,
+  unknownPackRefs,
 } from "../lib/live-pack-records";
 
 // The live pack's record helpers (scripts/live-pack.ts):
@@ -79,5 +82,58 @@ describe("live-pack records", () => {
 
   it("the buyer gate: no allowlist at all fails closed", () => {
     expect(isPackBuyerEmail("aldrinpinto_atp2003@yahoo.com", {})).toBe(false);
+  });
+});
+
+// BUG-509: the order ref is recorded from the
+// checkout answer, before success-page navigation,
+// and the cleanup sweep adopts anything unrecorded.
+describe("live-pack order-ref recording (BUG-509)", () => {
+  it("reads the paid ref from the intent answer's intentId", () => {
+    expect(
+      orderRefFromIntentResponse({
+        clientSecret: "pi_123_secret_abc",
+        intentId: "pi_123",
+        publishableKey: "pk_test_x",
+      }),
+    ).toEqual({ ref: "pi_123", gifted: false });
+  });
+
+  it("reads the gifted ref from the gift-recognition answer", () => {
+    expect(orderRefFromIntentResponse({ gifted: true, ref: "gift-order-1" })).toEqual({
+      ref: "gift-order-1",
+      gifted: true,
+    });
+  });
+
+  it("reads no ref from an error answer or a malformed body", () => {
+    expect(orderRefFromIntentResponse({ error: "payment-start-failed" })).toBeNull();
+    expect(orderRefFromIntentResponse({ gifted: true })).toBeNull();
+    expect(orderRefFromIntentResponse({ intentId: "" })).toBeNull();
+    expect(orderRefFromIntentResponse(null)).toBeNull();
+    expect(orderRefFromIntentResponse("pi_123")).toBeNull();
+    expect(orderRefFromIntentResponse(undefined)).toBeNull();
+  });
+
+  it("recognises only the checkout answer's URL", () => {
+    expect(isIntentResponseUrl("http://127.0.0.1:3000/api/payments/intent")).toBe(true);
+    expect(isIntentResponseUrl("http://127.0.0.1:3000/api/payments/intent?x=1")).toBe(true);
+    expect(isIntentResponseUrl("http://127.0.0.1:3000/report/success?order=pi_123")).toBe(false);
+    expect(isIntentResponseUrl("not a url")).toBe(false);
+  });
+
+  it("the sweep adopts standing refs cleanup does not know, each once", () => {
+    const rows = [
+      { ref: "pi_known" },
+      { ref: "pi_orphan" },
+      { ref: "pi_orphan" },
+      { ref: "gift-1" },
+    ];
+    expect(unknownPackRefs(rows, ["pi_known", null])).toEqual(["pi_orphan", "gift-1"]);
+  });
+
+  it("the sweep adopts nothing where every standing ref is known", () => {
+    expect(unknownPackRefs([{ ref: "pi_1" }, { ref: "gift-1" }], ["pi_1", "gift-1"])).toEqual([]);
+    expect(unknownPackRefs([], [null, null])).toEqual([]);
   });
 });

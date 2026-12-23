@@ -89,3 +89,58 @@ export function isPackBuyerEmail(
 ): boolean {
   return testBuyerEmails(env).includes(canonicalEmail(email));
 }
+
+// BUG-509: the order ref, read from the checkout
+// answer itself — POST /api/payments/intent carries
+// it ({ intentId } for a paid start, { gifted: true,
+// ref } for a gift claim) BEFORE any navigation to
+// the success page. The pack records the ref the
+// moment this answer lands, so a success-page
+// timeout after order creation can no longer orphan
+// a test order cleanup cannot see. Anything else —
+// an error answer, a malformed body — reads null.
+export interface IntentOrderRef {
+  ref: string;
+  gifted: boolean;
+}
+
+export function orderRefFromIntentResponse(body: unknown): IntentOrderRef | null {
+  if (typeof body !== "object" || body === null) return null;
+  const data = body as { gifted?: unknown; ref?: unknown; intentId?: unknown };
+  if (data.gifted === true && typeof data.ref === "string" && data.ref.length > 0)
+    return { ref: data.ref, gifted: true };
+  if (typeof data.intentId === "string" && data.intentId.length > 0)
+    return { ref: data.intentId, gifted: false };
+  return null;
+}
+
+// Is this browser response the checkout answer the
+// pack records its order ref from? The path only —
+// the loopback origin is the pack's own.
+export function isIntentResponseUrl(url: string): boolean {
+  try {
+    return new URL(url).pathname === "/api/payments/intent";
+  } catch {
+    return false;
+  }
+}
+
+// BUG-509, the cleanup sweep's pure half: of the
+// test orders/claims standing for the pack's own
+// emails since the run started, the refs cleanup
+// does not already know — each once, in row order.
+// These are orders the run created but never
+// recorded (a timeout between creation and every
+// recording point); cleanup adopts and removes them
+// instead of leaving them for the minute cron.
+export function unknownPackRefs(
+  rows: ReadonlyArray<{ ref: string }>,
+  knownRefs: ReadonlyArray<string | null>,
+): string[] {
+  const known = new Set(knownRefs.filter((ref): ref is string => ref !== null));
+  const unknown: string[] = [];
+  for (const row of rows) {
+    if (!known.has(row.ref) && !unknown.includes(row.ref)) unknown.push(row.ref);
+  }
+  return unknown;
+}

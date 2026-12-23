@@ -142,6 +142,16 @@ report deliveries, delivery-log rows, payment events,
 gift tokens, stored PDFs. The wrapper greps those lines
 into `~/workspace/qa-cmnh/live-pack-discards.log` — the
 audit trail for every test order the pack places.
+Order refs are recorded from the checkout answer
+(`POST /api/payments/intent`) the moment it lands,
+before any success-page navigation, and cleanup
+opens with a sweep adopting any test order/claim for
+the pack's own emails created since the run started
+that was never recorded — so a timeout after order
+creation cannot orphan a test order (BUG-509). The
+wrapper retries only on a genuine SSH transport
+failure (exit 255); the pack's own exit 1/2 is a
+verdict, returned unretried with its output kept.
 
 ### Removed by cleanup (verified against the live tables)
 
